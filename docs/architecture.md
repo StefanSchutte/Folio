@@ -25,12 +25,16 @@ flowchart TD
     PhotosUI["Folio.Photos.UI (Pan/Zoom Canvas, Histogram, Inspector)"]
     PhotosCore["Folio.Photos.Core (SkiaSharp Pipeline, EXIF, PDF Export)"]
 
+    SlidesUI["Folio.Slides.UI (16:9 Stage, Rail, F5 Presenter)"]
+    SlidesCore["Folio.Slides.Core (OpenXML .pptx, Themes, PDF Export)"]
+
     Shell --> UI
     Shell --> PdfUI
     Shell --> SheetsUI
     Shell --> WriterUI
     Shell --> DocsUI
     Shell --> PhotosUI
+    Shell --> SlidesUI
     UI --> Core
     PdfUI --> PdfCore
     PdfUI --> UI
@@ -47,6 +51,9 @@ flowchart TD
     PhotosUI --> PhotosCore
     PhotosUI --> UI
     PhotosCore --> Core
+    SlidesUI --> SlidesCore
+    SlidesUI --> UI
+    SlidesCore --> Core
 ```
 
 ## Key Engineering Decisions (ADRs)

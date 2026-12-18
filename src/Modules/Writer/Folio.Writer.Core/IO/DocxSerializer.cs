@@ -3,6 +3,9 @@ using System.Text;
 using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
 using DocumentFormat.OpenXml.Wordprocessing;
+using A = DocumentFormat.OpenXml.Drawing;
+using DW = DocumentFormat.OpenXml.Drawing.Wordprocessing;
+using PIC = DocumentFormat.OpenXml.Drawing.Pictures;
 using Folio.Writer.Core.Models;
 
 namespace Folio.Writer.Core.IO;
@@ -36,7 +39,21 @@ public static class DocxSerializer
             switch (child)
             {
                 case Paragraph p:
-                    model.Blocks.Add(ReadParagraph(p));
+                    var blip = p.Descendants<A.Blip>().FirstOrDefault();
+                    if (blip?.Embed?.Value is { } relId &&
+                        doc.MainDocumentPart?.GetPartById(relId) is ImagePart imgPart)
+                    {
+                        using var s = imgPart.GetStream();
+                        using var ms = new MemoryStream();
+                        s.CopyTo(ms);
+                        var imgBlock = WriterBlock.Create(WriterBlockKind.Image, ExtractParagraphText(p));
+                        imgBlock.ImageBytes = ms.ToArray();
+                        model.Blocks.Add(imgBlock);
+                    }
+                    else
+                    {
+                        model.Blocks.Add(ReadParagraph(p));
+                    }
                     break;
                 case Table t:
                     model.Blocks.Add(ReadTable(t));
@@ -69,10 +86,13 @@ public static class DocxSerializer
                 AddMinimalNumbering(mainPart);
 
                 var body = new Body();
+                uint nextDocPrId = 1;
                 foreach (var block in model.Blocks)
                 {
                     if (block.Kind == WriterBlockKind.Table)
                         body.AppendChild(BuildTable(block));
+                    else if (block.Kind == WriterBlockKind.Image && block.ImageBytes is { Length: > 0 })
+                        body.AppendChild(BuildImageParagraph(mainPart, block, nextDocPrId++));
                     else
                         body.AppendChild(BuildParagraph(block, model.LineSpacing));
                 }
@@ -395,6 +415,45 @@ public static class DocxSerializer
             new NumberingInstance(new AbstractNumId { Val = 1 }) { NumberID = 1 },
             new NumberingInstance(new AbstractNumId { Val = 2 }) { NumberID = 2 });
         part.Numbering.Save();
+    }
+
+    private static Paragraph BuildImageParagraph(MainDocumentPart mainPart, WriterBlock block, uint id)
+    {
+        var partType = block.ImageBytes is { Length: >= 2 } && block.ImageBytes[0] == 0xFF && block.ImageBytes[1] == 0xD8
+            ? ImagePartType.Jpeg
+            : ImagePartType.Png;
+        var imgPart = mainPart.AddImagePart(partType);
+        using (var ms = new MemoryStream(block.ImageBytes!))
+            imgPart.FeedData(ms);
+        var relId = mainPart.GetIdOfPart(imgPart);
+
+        const long cx = 5029200L; // ~5.5 in
+        const long cy = 2828925L; // 16:9 default box
+        var drawing = new Drawing(
+            new DW.Inline(
+                new DW.Extent { Cx = cx, Cy = cy },
+                new DW.EffectExtent(),
+                new DW.DocProperties { Id = id, Name = $"Image{id}" },
+                new DW.NonVisualGraphicFrameDrawingProperties(new A.GraphicFrameLocks { NoChangeAspect = true }),
+                new A.Graphic(
+                    new A.GraphicData(
+                        new PIC.Picture(
+                            new PIC.NonVisualPictureProperties(
+                                new PIC.NonVisualDrawingProperties { Id = id, Name = $"Image{id}" },
+                                new PIC.NonVisualPictureDrawingProperties()),
+                            new PIC.BlipFill(
+                                new A.Blip { Embed = relId },
+                                new A.Stretch(new A.FillRectangle())),
+                            new PIC.ShapeProperties(
+                                new A.Transform2D(new A.Offset { X = 0, Y = 0 }, new A.Extents { Cx = cx, Cy = cy }),
+                                new A.PresetGeometry(new A.AdjustValueList()) { Preset = A.ShapeTypeValues.Rectangle })))
+                    { Uri = "http://schemas.openxmlformats.org/drawingml/2006/picture" }))
+            { DistanceFromTop = 0U, DistanceFromBottom = 0U, DistanceFromLeft = 0U, DistanceFromRight = 0U });
+
+        var pPr = new ParagraphProperties(
+            new Justification { Val = JustificationValues.Center },
+            new SpacingBetweenLines { Before = "120", After = "140" });
+        return new Paragraph(pPr, new Run(drawing));
     }
 
     private static string NormalizeHex6(string? hex)

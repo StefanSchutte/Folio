@@ -36,6 +36,9 @@
           <Button Classes="toolbar" Content="Task" FontSize="11" Padding="6,4" Click="OnFormatTask" ToolTip.Tip="Task Checkbox" />
           <Button Classes="toolbar" Content="Table" FontSize="11" Padding="6,4" Click="OnFormatTable" ToolTip.Tip="Insert GFM Table" />
           <Button Classes="toolbar" Content="“ ”" FontSize="12" Padding="6,4" Click="OnFormatQuote" ToolTip.Tip="Blockquote" />
+          <Button Classes="toolbar" Width="26" Padding="0" Click="OnOpenFind" ToolTip.Tip="Find &amp; Replace (Ctrl+F)">
+            <uiControls:FolioIcon Data="{StaticResource IconSearch}" Size="12" />
+          </Button>
         </StackPanel>
 
         <!-- Center: Editor / Split / Preview Switcher -->
@@ -105,15 +108,29 @@
       </Border>
       <Grid x:Name="PaneGrid" Grid.Column="1" ColumnDefinitions="*,Auto,*">
       <!-- Editor Pane -->
-      <Grid x:Name="EditorPane" Grid.Column="0" IsVisible="{Binding ShowEditor}" RowDefinitions="28,1,*"
+      <Grid x:Name="EditorPane" Grid.Column="0" IsVisible="{Binding ShowEditor}" RowDefinitions="28,Auto,1,*"
             Background="{DynamicResource FolioWindowBg}">
         <Border Grid.Row="0" Background="{DynamicResource FolioSurfaceBg}" Padding="16,0">
           <TextBlock Text="MARKDOWN" FontSize="9.5" FontWeight="SemiBold" LetterSpacing="0.9"
                      VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
         </Border>
-        <Border Grid.Row="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
+        <Border x:Name="FindBar" Grid.Row="1" IsVisible="False" Background="{DynamicResource FolioChromeBg}"
+                BorderBrush="{DynamicResource FolioBorderSubtleBrush}" BorderThickness="0,1,0,0" Padding="10,6">
+          <StackPanel Orientation="Horizontal" Spacing="5">
+            <TextBox x:Name="FindBox" Classes="compact" Width="135" Watermark="Find..." KeyDown="OnFindBoxKeyDown" />
+            <TextBox x:Name="ReplaceBox" Classes="compact" Width="125" Watermark="Replace..." />
+            <Button Classes="toolbar" Content="Next" FontSize="11" Padding="6,3" Click="OnFindNext" />
+            <Button Classes="toolbar" Content="Replace" FontSize="11" Padding="6,3" Click="OnReplaceOne" />
+            <Button Classes="toolbar" Content="All" FontSize="11" Padding="6,3" Click="OnReplaceAll" />
+            <TextBlock x:Name="FindStatusText" FontSize="10.5" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
+            <Button Classes="toolbar" Width="22" Padding="0" Click="OnCloseFind">
+              <uiControls:FolioIcon Data="{StaticResource IconClose}" Size="11" />
+            </Button>
+          </StackPanel>
+        </Border>
+        <Border Grid.Row="2" Background="{DynamicResource FolioBorderSubtleBrush}" />
         <TextBox x:Name="EditorBox"
-                 Grid.Row="2"
+                 Grid.Row="3"
                  Text="{Binding Content}"
                  AcceptsReturn="True"
                  AcceptsTab="True"

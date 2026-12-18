@@ -88,6 +88,13 @@
             </StackPanel>
           </Button>
           <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" Margin="4,0" />
+          <Button Classes="toolbar" Command="{Binding UndoCommand}" IsEnabled="{Binding CanUndo}" Width="24" Padding="0" ToolTip.Tip="Undo (Ctrl+Z)">
+            <uiControls:FolioIcon Data="{StaticResource IconUndo}" Size="12" />
+          </Button>
+          <Button Classes="toolbar" Command="{Binding RedoCommand}" IsEnabled="{Binding CanRedo}" Width="24" Padding="0" ToolTip.Tip="Redo (Ctrl+Y)">
+            <uiControls:FolioIcon Data="{StaticResource IconRedo}" Size="12" />
+          </Button>
+          <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" Margin="3,0" />
 
           <ComboBox ItemsSource="{x:Static vm:WriterViewModel.StyleOptions}"
                     SelectedItem="{Binding SelectedStyle}"
@@ -115,6 +122,15 @@
                     FontSize="11.5"
                     VerticalAlignment="Center"
                     ToolTip.Tip="Font Size (pt)" />
+
+          <ComboBox ItemsSource="{x:Static vm:WriterViewModel.LineSpacingOptions}"
+                    SelectedItem="{Binding SelectedLineSpacing}"
+                    Width="74"
+                    MinHeight="26"
+                    Padding="6,3"
+                    FontSize="11"
+                    VerticalAlignment="Center"
+                    ToolTip.Tip="Line Spacing" />
 
           <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" Margin="4,0" />
 
@@ -208,6 +224,12 @@
               <TextBlock Text="Table" FontSize="11" />
             </StackPanel>
           </Button>
+          <Button Classes="toolbar" Command="{Binding InsertImageCommand}" MinHeight="24" Padding="8,2">
+            <StackPanel Orientation="Horizontal" Spacing="4">
+              <uiControls:FolioIcon Data="{StaticResource IconImage}" Size="12" />
+              <TextBlock Text="Image" FontSize="11" />
+            </StackPanel>
+          </Button>
           <Button Classes="toolbar" Command="{Binding InsertDividerCommand}" Content="Divider" FontSize="11" MinHeight="24" Padding="8,2" />
 
           <StackPanel Orientation="Horizontal" Spacing="3" IsVisible="{Binding IsActiveTable}" Margin="8,0,0,0">
@@ -218,6 +240,9 @@
         </StackPanel>
 
         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+          <Button Classes="toolbar" Classes.active="{Binding IsFindOpen}" Command="{Binding OpenFindCommand}" Width="24" MinHeight="24" Padding="0" ToolTip.Tip="Find &amp; Replace (Ctrl+F)">
+            <uiControls:FolioIcon Data="{StaticResource IconSearch}" Size="12" />
+          </Button>
           <Button Classes="toolbar" Command="{Binding MoveBlockUpCommand}" Width="24" MinHeight="24" Padding="0" ToolTip.Tip="Move Block Up">
             <uiControls:FolioIcon Data="{StaticResource IconChevronUp}" Size="12" />
           </Button>
@@ -234,8 +259,8 @@
     <Border Grid.Row="3" Background="{DynamicResource FolioBorderBrush}" />
 
     <!-- Row 4: White A4 Paper Canvas -->
-    <ScrollViewer Grid.Row="4"
-                  Background="{DynamicResource FolioCanvasBg}"
+    <Panel Grid.Row="4">
+    <ScrollViewer Background="{DynamicResource FolioCanvasBg}"
                   VerticalScrollBarVisibility="Auto"
                   HorizontalScrollBarVisibility="Auto">
       <Border Width="794"
@@ -285,6 +310,12 @@
                     </Grid>
                   </Border>
 
+                  <!-- Embedded Image -->
+                  <Border IsVisible="{Binding IsImage}" Padding="0,6" HorizontalAlignment="Center">
+                    <Image Source="{Binding ImageBitmap}" MaxWidth="580" MaxHeight="380" Stretch="Uniform"
+                           RenderOptions.BitmapInterpolationMode="HighQuality" />
+                  </Border>
+
                   <!-- Horizontal Divider -->
                   <Border IsVisible="{Binding IsDivider}"
                           Height="14"
@@ -324,5 +355,21 @@
         </ItemsControl>
       </Border>
     </ScrollViewer>
+    <!-- Floating Find & Replace Bar (Ctrl+F) -->
+    <Border IsVisible="{Binding IsFindOpen}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="18"
+            Background="{DynamicResource FolioChromeBg}" BorderBrush="{DynamicResource FolioBorderBrush}"
+            BorderThickness="1" CornerRadius="8" Padding="8,6" BoxShadow="0 6 20 0 #44000000">
+      <StackPanel Orientation="Horizontal" Spacing="5">
+        <TextBox x:Name="WriterFindBox" Classes="compact" Width="140" Text="{Binding FindQuery}" Watermark="Find..." KeyDown="OnWriterFindKeyDown" />
+        <TextBox Classes="compact" Width="125" Text="{Binding ReplaceQuery}" Watermark="Replace..." />
+        <Button Classes="toolbar" Content="Next" FontSize="11" Padding="6,3" Command="{Binding FindNextCommand}" />
+        <Button Classes="toolbar" Content="Replace All" FontSize="11" Padding="6,3" Command="{Binding ReplaceAllCommand}" />
+        <TextBlock Text="{Binding FindStatus}" FontSize="10.5" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
+        <Button Classes="toolbar" Width="22" Padding="0" Command="{Binding CloseFindCommand}">
+          <uiControls:FolioIcon Data="{StaticResource IconClose}" Size="11" />
+        </Button>
+      </StackPanel>
+    </Border>
+    </Panel>
   </Grid>
 </UserControl>

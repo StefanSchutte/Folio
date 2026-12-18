@@ -72,11 +72,65 @@ public sealed class WriterDocumentSession : IDocumentSession
     public ICommandHistory CommandHistory { get; }
 
     public event EventHandler? StateChanged;
+    public event EventHandler? BlocksReplaced;
 
     public void MarkDirty()
     {
         _isDirty = true;
         StateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void ExecuteSnapshotCommand(string description, Action mutate)
+    {
+        var before = Model.Blocks.Select(b => b.Clone()).ToList();
+        var beforeSpacing = Model.LineSpacing;
+        mutate();
+        var after = Model.Blocks.Select(b => b.Clone()).ToList();
+        var afterSpacing = Model.LineSpacing;
+
+        CommandHistory.Execute(new DelegateWriterCommand(
+            description,
+            () =>
+            {
+                Model.Blocks.Clear();
+                Model.Blocks.AddRange(after.Select(b => b.Clone()));
+                Model.LineSpacing = afterSpacing;
+                _isDirty = true;
+            },
+            () =>
+            {
+                Model.Blocks.Clear();
+                Model.Blocks.AddRange(before.Select(b => b.Clone()));
+                Model.LineSpacing = beforeSpacing;
+                _isDirty = true;
+            },
+            skipFirstExecute: true));
+        _isDirty = true;
+        StateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public bool Undo()
+    {
+        if (!CommandHistory.Undo()) return false;
+        BlocksReplaced?.Invoke(this, EventArgs.Empty);
+        StateChanged?.Invoke(this, EventArgs.Empty);
+        return true;
+    }
+
+    public bool Redo()
+    {
+        if (!CommandHistory.Redo()) return false;
+        BlocksReplaced?.Invoke(this, EventArgs.Empty);
+        StateChanged?.Invoke(this, EventArgs.Empty);
+        return true;
+    }
+
+    private sealed class DelegateWriterCommand(string description, Action exec, Action undo, bool skipFirstExecute) : IUndoableCommand
+    {
+        private bool _skip = skipFirstExecute;
+        public string Description { get; } = description;
+        public void Execute() { if (_skip) { _skip = false; return; } exec(); }
+        public void Undo() => undo();
     }
 
     public Task SaveAsync(CancellationToken cancellationToken = default)

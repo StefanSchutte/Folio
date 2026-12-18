@@ -70,6 +70,16 @@ public sealed class PhotoDocumentSession : IDocumentSession
         }
     }
 
+    public PhotoFrame GetOriginalOrientedFrame()
+    {
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            using var oriented = PhotoProcessor.ApplyPipeline(_source, _rotationDegrees, _flipH, _flipV, PhotoAdjustments.Identity);
+            return PhotoProcessor.ToFrame(oriented);
+        }
+    }
+
     public PhotoMetadata GetMetadata()
     {
         lock (_gate)
@@ -403,8 +413,8 @@ public sealed class PhotoDocumentSession : IDocumentSession
         return Task.Run(() =>
         {
             var fullPath = Path.GetFullPath(filePath);
-            var bmp = PhotoProcessor.LoadBitmap(fullPath);
             var exif = ExifReader.ReadFromFile(fullPath);
+            var bmp = ApplyExifOrientation(PhotoProcessor.LoadBitmap(fullPath), exif);
             lock (_gate)
             {
                 if (_disposed) { bmp.Dispose(); return; }
@@ -429,6 +439,25 @@ public sealed class PhotoDocumentSession : IDocumentSession
             ImageChanged?.Invoke(this, EventArgs.Empty);
             StateChanged?.Invoke(this, EventArgs.Empty);
         }, cancellationToken);
+    }
+
+    internal static SKBitmap ApplyExifOrientation(SKBitmap bmp, IReadOnlyDictionary<string, string> exif)
+    {
+        if (!exif.TryGetValue("Orientation", out var raw) || !int.TryParse(raw, out var orient))
+            return bmp;
+        var (rot, flipH) = orient switch
+        {
+            2 => (0, true),
+            3 => (180, false),
+            4 => (180, true),
+            6 => (90, false),
+            8 => (270, false),
+            _ => (0, false)
+        };
+        if (rot == 0 && !flipH) return bmp;
+        var fixedBmp = PhotoProcessor.ApplyPipeline(bmp, rot, flipH, false, PhotoAdjustments.Identity);
+        bmp.Dispose();
+        return fixedBmp;
     }
 
     public ValueTask DisposeAsync()
@@ -469,8 +498,8 @@ public sealed class PhotoDocumentModule : IDocumentModule
         return Task.Run<IDocumentSession>(() =>
         {
             var fullPath = Path.GetFullPath(filePath);
-            var bmp = PhotoProcessor.LoadBitmap(fullPath);
             var exif = ExifReader.ReadFromFile(fullPath);
+            var bmp = PhotoDocumentSession.ApplyExifOrientation(PhotoProcessor.LoadBitmap(fullPath), exif);
             return new PhotoDocumentSession(bmp, fullPath, exif: exif);
         }, cancellationToken);
     }

@@ -22,6 +22,15 @@ public sealed class PhotoCanvasControl : Control, ICustomHitTest
     public static readonly StyledProperty<PhotoCropRect?> CropRectProperty =
         AvaloniaProperty.Register<PhotoCanvasControl, PhotoCropRect?>(nameof(CropRect));
 
+    public static readonly StyledProperty<double?> CropAspectRatioProperty =
+        AvaloniaProperty.Register<PhotoCanvasControl, double?>(nameof(CropAspectRatio));
+
+    public static readonly StyledProperty<bool> IsCompareModeProperty =
+        AvaloniaProperty.Register<PhotoCanvasControl, bool>(nameof(IsCompareMode));
+
+    public static readonly StyledProperty<Bitmap?> OriginalImageProperty =
+        AvaloniaProperty.Register<PhotoCanvasControl, Bitmap?>(nameof(OriginalImage));
+
     private static readonly IBrush CheckerA = new SolidColorBrush(Color.Parse("#1C2029"));
     private static readonly IBrush CheckerB = new SolidColorBrush(Color.Parse("#252A36"));
     private static readonly IBrush DimMask = new SolidColorBrush(Color.Parse("#99000000"));
@@ -37,10 +46,12 @@ public sealed class PhotoCanvasControl : Control, ICustomHitTest
 
     private bool _isDraggingCrop;
     private Point _cropStartNorm;
+    private bool _isDraggingCompare;
+    private double _comparePos = 0.5;
 
     static PhotoCanvasControl()
     {
-        AffectsRender<PhotoCanvasControl>(ImageProperty, ZoomProperty, IsCropModeProperty, CropRectProperty);
+        AffectsRender<PhotoCanvasControl>(ImageProperty, ZoomProperty, IsCropModeProperty, CropRectProperty, CropAspectRatioProperty, IsCompareModeProperty, OriginalImageProperty);
         ImageProperty.Changed.AddClassHandler<PhotoCanvasControl>((c, e) =>
         {
             if (e.OldValue is Bitmap oldBmp && e.NewValue is Bitmap newBmp &&
@@ -86,6 +97,24 @@ public sealed class PhotoCanvasControl : Control, ICustomHitTest
     {
         get => GetValue(CropRectProperty);
         set => SetValue(CropRectProperty, value);
+    }
+
+    public double? CropAspectRatio
+    {
+        get => GetValue(CropAspectRatioProperty);
+        set => SetValue(CropAspectRatioProperty, value);
+    }
+
+    public bool IsCompareMode
+    {
+        get => GetValue(IsCompareModeProperty);
+        set => SetValue(IsCompareModeProperty, value);
+    }
+
+    public Bitmap? OriginalImage
+    {
+        get => GetValue(OriginalImageProperty);
+        set => SetValue(OriginalImageProperty, value);
     }
 
     public event EventHandler<double>? ZoomChangedByUser;
@@ -175,6 +204,19 @@ public sealed class PhotoCanvasControl : Control, ICustomHitTest
         using (context.PushRenderOptions(new RenderOptions { BitmapInterpolationMode = interp }))
         {
             context.DrawImage(img, new Rect(0, 0, img.PixelSize.Width, img.PixelSize.Height), dest);
+
+            if (IsCompareMode && OriginalImage is { } orig && !IsCropMode)
+            {
+                var splitX = dest.X + dest.Width * _comparePos;
+                using (context.PushClip(new Rect(dest.X, dest.Y, Math.Max(0, splitX - dest.X), dest.Height)))
+                {
+                    context.DrawImage(orig, new Rect(0, 0, orig.PixelSize.Width, orig.PixelSize.Height), dest);
+                }
+                context.DrawLine(new Pen(Brushes.White, 2.0), new Point(splitX, dest.Y), new Point(splitX, dest.Bottom));
+                context.DrawEllipse(Brushes.White, new Pen(new SolidColorBrush(Color.Parse("#66000000")), 1.2), new Point(splitX, dest.Y + dest.Height / 2), 9, 9);
+                DrawCompareBadge(context, "BEFORE", dest.X + 10, dest.Y + 10);
+                DrawCompareBadge(context, "AFTER", dest.Right - 58, dest.Y + 10);
+            }
         }
 
         context.DrawRectangle(null, ImageBorderPen, dest);
@@ -228,6 +270,19 @@ public sealed class PhotoCanvasControl : Control, ICustomHitTest
             return;
         }
 
+        if (IsCompareMode && OriginalImage is not null)
+        {
+            var dest = GetImageRect();
+            var splitX = dest.X + dest.Width * _comparePos;
+            if (Math.Abs(pos.X - splitX) <= 18 && pos.Y >= dest.Y && pos.Y <= dest.Bottom)
+            {
+                _isDraggingCompare = true;
+                e.Pointer.Capture(this);
+                e.Handled = true;
+                return;
+            }
+        }
+
         _isPanning = true;
         _panStartPointer = pos;
         _panStartOffset = _panOffset;
@@ -240,12 +295,32 @@ public sealed class PhotoCanvasControl : Control, ICustomHitTest
         base.OnPointerMoved(e);
         var pos = e.GetPosition(this);
 
+        if (_isDraggingCompare)
+        {
+            var dest = GetImageRect();
+            if (dest.Width > 0)
+            {
+                _comparePos = Math.Clamp((pos.X - dest.X) / dest.Width, 0.02, 0.98);
+                InvalidateVisual();
+            }
+            e.Handled = true;
+            return;
+        }
+
         if (_isDraggingCrop)
         {
             var dest = GetImageRect();
             if (dest.Width <= 0 || dest.Height <= 0) return;
             var nx = Math.Clamp((pos.X - dest.X) / dest.Width, 0, 1);
             var ny = Math.Clamp((pos.Y - dest.Y) / dest.Height, 0, 1);
+            if (CropAspectRatio is { } ratio && ratio > 0 && Image is not null)
+            {
+                var imgAspect = Image.PixelSize.Width / (double)Image.PixelSize.Height;
+                var dx = nx - _cropStartNorm.X;
+                var signY = ny >= _cropStartNorm.Y ? 1.0 : -1.0;
+                var targetNormH = Math.Abs(dx) * imgAspect / ratio;
+                ny = Math.Clamp(_cropStartNorm.Y + signY * targetNormH, 0, 1);
+            }
             var rect = PhotoCropRect.FromPoints(_cropStartNorm.X, _cropStartNorm.Y, nx, ny);
             CropRect = rect;
             CropRectChanged?.Invoke(this, rect);
@@ -267,10 +342,11 @@ public sealed class PhotoCanvasControl : Control, ICustomHitTest
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
         base.OnPointerReleased(e);
-        if (_isDraggingCrop || _isPanning)
+        if (_isDraggingCrop || _isPanning || _isDraggingCompare)
         {
             _isDraggingCrop = false;
             _isPanning = false;
+            _isDraggingCompare = false;
             e.Pointer.Capture(null);
             e.Handled = true;
         }
@@ -295,5 +371,13 @@ public sealed class PhotoCanvasControl : Control, ICustomHitTest
         ZoomChangedByUser?.Invoke(this, nextZoom);
         InvalidateVisual();
         e.Handled = true;
+    }
+
+    private static void DrawCompareBadge(DrawingContext ctx, string label, double x, double y)
+    {
+        var ft = new FormattedText(label, System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
+            new Typeface(FontFamily.Default, FontStyle.Normal, FontWeight.Bold), 9.5, Brushes.White);
+        ctx.DrawRectangle(new SolidColorBrush(Color.Parse("#AA0F172A")), null, new Rect(x, y, ft.Width + 10, ft.Height + 5), 4, 4);
+        ctx.DrawText(ft, new Point(x + 5, y + 2.5));
     }
 }

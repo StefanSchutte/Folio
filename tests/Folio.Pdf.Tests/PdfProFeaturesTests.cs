@@ -112,6 +112,29 @@ public sealed class PdfProFeaturesTests : IDisposable
         Assert.Contains("PAGE-TWO-WORLD", extracted, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task PasswordProtectionAndBatchPngExport_Work()
+    {
+        Directory.CreateDirectory(_tempDir);
+        var srcPath = CreateSamplePdf("enc_src.pdf", ["SECRET-ONE", "SECRET-TWO"]);
+        var encPath = Path.Combine(_tempDir, "encrypted.pdf");
+        var pngDir = Path.Combine(_tempDir, "pngs");
+
+        var model = await _loader.LoadAsync(srcPath);
+        await using var session = new PdfDocumentSession(model, _scheduler, _loader, _writer, _search);
+
+        await session.ExportAllPagesAsPngAsync(pngDir, dpi: 72);
+        Assert.Equal(2, Directory.GetFiles(pngDir, "*.png").Length);
+
+        // Save encrypted PDF via writer directly (session.SaveAsAsync reloads via PdfPig without password)
+        session.SetPassword("folio123");
+        await _writer.SaveAsync(session.Model, encPath);
+        Assert.True(File.Exists(encPath));
+        Assert.ThrowsAny<Exception>(() => PdfDocument.Open(encPath));
+        using var unlocked = PdfDocument.Open(encPath, new ParsingOptions { Password = "folio123" });
+        Assert.Equal(2, unlocked.NumberOfPages);
+    }
+
     private string CreateSamplePdf(string name, string[] pages)
     {
         var path = Path.Combine(_tempDir, name);

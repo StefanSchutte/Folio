@@ -119,19 +119,47 @@ public sealed class SheetDocumentSession : IDocumentSession
 
     public void UpdateStyle(IEnumerable<CellAddress> addresses, Func<CellStyle, CellStyle> transform)
     {
-        foreach (var addr in addresses)
-            Model.SetStyle(addr, transform(Model.GetStyle(addr)));
+        var model = Model;
+        var list = addresses.ToList();
+        var before = list.ToDictionary(a => a, model.GetStyle);
+        var after = list.ToDictionary(a => a, a => transform(before[a]));
+        ExecuteSheetCommand("Format Cells",
+            () => { foreach (var (a, s) in after) model.SetStyle(a, s); },
+            () => { foreach (var (a, s) in before) model.SetStyle(a, s); });
+    }
+
+    public void SortColumn(int column, bool ascending)
+        => ExecuteSnapshotCommand(ascending ? "Sort Ascending" : "Sort Descending", m => m.SortByColumn(column, ascending));
+
+    public void InsertRow(int atRow) => ExecuteSnapshotCommand("Insert Row", m => m.InsertRow(atRow));
+    public void DeleteRow(int atRow) => ExecuteSnapshotCommand("Delete Row", m => m.DeleteRow(atRow));
+    public void InsertColumn(int atCol) => ExecuteSnapshotCommand("Insert Column", m => m.InsertColumn(atCol));
+    public void DeleteColumn(int atCol) => ExecuteSnapshotCommand("Delete Column", m => m.DeleteColumn(atCol));
+
+    private void ExecuteSnapshotCommand(string desc, Action<SheetModel> mutate)
+    {
+        var model = Model;
+        var before = model.CreateSnapshot();
+        ExecuteSheetCommand(desc,
+            () => mutate(model),
+            () => model.LoadBulk(before.Cells, before.Styles));
+    }
+
+    private void ExecuteSheetCommand(string desc, Action exec, Action undo)
+    {
+        if (_mutationVersion < _cleanMutationVersion)
+            _cleanMutationVersion = int.MinValue;
+        CommandHistory.Execute(new DelegateSheetCommand(desc, exec, undo));
         _mutationVersion++;
         CellsChanged?.Invoke(this, EventArgs.Empty);
         StateChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    public void SortColumn(int column, bool ascending)
+    private sealed class DelegateSheetCommand(string description, Action exec, Action undo) : IUndoableCommand
     {
-        Model.SortByColumn(column, ascending);
-        _mutationVersion++;
-        CellsChanged?.Invoke(this, EventArgs.Empty);
-        StateChanged?.Invoke(this, EventArgs.Empty);
+        public string Description { get; } = description;
+        public void Execute() => exec();
+        public void Undo() => undo();
     }
 
     public void LoadSampleBudget()

@@ -18,6 +18,25 @@ public partial class SheetView : UserControl
     {
         InitializeComponent();
         AttachedToVisualTree += (_, _) => Dispatcher.UIThread.Post(() => GridControl.Focus(), DispatcherPriority.Loaded);
+        DataContextChanged += (_, _) =>
+        {
+            if (ViewModel is not null)
+            {
+                ViewModel.FocusFindRequested -= OnFocusFindRequested;
+                ViewModel.FocusFindRequested += OnFocusFindRequested;
+            }
+        };
+    }
+
+    private void OnFocusFindRequested(object? sender, EventArgs e)
+    {
+        Dispatcher.UIThread.Post(() => { SheetFindBox.Focus(); SheetFindBox.SelectAll(); });
+    }
+
+    private void OnFindBoxKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter) { ViewModel?.FindNext(); e.Handled = true; }
+        else if (e.Key == Key.Escape) { ViewModel?.CloseFind(); GridControl.Focus(); e.Handled = true; }
     }
 
     private SheetViewModel? ViewModel => DataContext as SheetViewModel;
@@ -39,6 +58,13 @@ public partial class SheetView : UserControl
         if (ViewModel is null || _isInlineEditing) return;
         var ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Meta);
         if (!ctrl) return;
+
+        if (e.Key == Key.F)
+        {
+            ViewModel.OpenFind();
+            e.Handled = true;
+            return;
+        }
 
         var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
         if (clipboard is null) return;

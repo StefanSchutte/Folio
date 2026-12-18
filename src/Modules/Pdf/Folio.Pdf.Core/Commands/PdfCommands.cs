@@ -159,6 +159,7 @@ public sealed class MoveAnnotationCommand(PdfPageInfo page, string annotationId,
             RedactionAnnotation d => d with { Rect = OffsetRect(d.Rect, dx, dy) },
             TextAnnotation t => t with { X = Math.Clamp(t.X + dx, 0, 0.98), Y = Math.Clamp(t.Y + dy, 0, 0.98) },
             StampAnnotation s => s with { X = Math.Clamp(s.X + dx, 0, 0.95), Y = Math.Clamp(s.Y + dy, 0, 0.95) },
+            ImageStampAnnotation img => img with { Rect = OffsetRect(img.Rect, dx, dy) },
             ArrowAnnotation a => a with
             {
                 Start = new NormalizedPoint(Math.Clamp(a.Start.X + dx, 0, 1), Math.Clamp(a.Start.Y + dy, 0, 1)),

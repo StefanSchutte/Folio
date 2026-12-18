@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Text;
+using Avalonia.Media;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -8,6 +9,7 @@ using Folio.Core.Abstractions;
 using Folio.Sheets.Core.Engine;
 using Folio.Sheets.Core.Models;
 using Folio.Sheets.Core.Services;
+using Folio.Sheets.UI.Controls;
 using Folio.UI.Abstractions;
 
 namespace Folio.Sheets.UI.ViewModels;
@@ -39,6 +41,36 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
 
     [ObservableProperty]
     private string _selectionStatsText = string.Empty;
+
+    [ObservableProperty]
+    private bool _isChartVisible;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsBarChart))]
+    [NotifyPropertyChangedFor(nameof(IsLineChart))]
+    [NotifyPropertyChangedFor(nameof(IsPieChart))]
+    private SheetChartKind _chartKind = SheetChartKind.Bar;
+
+    [ObservableProperty]
+    private SheetChartData? _chartData;
+
+    [ObservableProperty]
+    private bool _isFindOpen;
+
+    [ObservableProperty]
+    private string _findQuery = string.Empty;
+
+    [ObservableProperty]
+    private string _findStatus = string.Empty;
+
+    private List<CellAddress> _findMatches = [];
+    private int _findIndex = -1;
+
+    private static readonly Color[] SeriesColors =
+    [
+        Color.Parse("#4F8CFF"), Color.Parse("#34D399"), Color.Parse("#F59E0B"),
+        Color.Parse("#A78BFA"), Color.Parse("#F87171"), Color.Parse("#2DD4BF")
+    ];
 
     public SheetViewModel(
         SheetDocumentSession session,
@@ -76,6 +108,11 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
     public bool IsBold => Model.GetStyle(SelectedCell).Bold;
     public bool IsItalic => Model.GetStyle(SelectedCell).Italic;
     public bool HasSelectionStats => !string.IsNullOrEmpty(SelectionStatsText);
+    public bool IsBarChart => ChartKind == SheetChartKind.Bar;
+    public bool IsLineChart => ChartKind == SheetChartKind.Line;
+    public bool IsPieChart => ChartKind == SheetChartKind.Pie;
+
+    public event EventHandler? FocusFindRequested;
 
     public void SelectCell(CellAddress address)
     {
@@ -137,6 +174,138 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
 
     [RelayCommand] public void SortAsc() => _session.SortColumn(SelectedCell.Column, ascending: true);
     [RelayCommand] public void SortDesc() => _session.SortColumn(SelectedCell.Column, ascending: false);
+
+    [RelayCommand] public void InsertRow() => _session.InsertRow(SelectedCell.Row);
+    [RelayCommand] public void DeleteRow() => _session.DeleteRow(SelectedCell.Row);
+    [RelayCommand] public void InsertColumn() => _session.InsertColumn(SelectedCell.Column);
+    [RelayCommand] public void DeleteColumn() => _session.DeleteColumn(SelectedCell.Column);
+
+    [RelayCommand]
+    public void SetTextColor(string? hex)
+    {
+        var next = string.IsNullOrWhiteSpace(hex) || hex == "clear" ? null : hex;
+        _session.UpdateStyle(_selection.Expand(), s => s with { TextColorHex = next });
+    }
+
+    [RelayCommand]
+    public void SetFillColor(string? hex)
+    {
+        var next = string.IsNullOrWhiteSpace(hex) || hex == "clear" ? null : hex;
+        _session.UpdateStyle(_selection.Expand(), s => s with { FillColorHex = next });
+    }
+
+    [RelayCommand]
+    public void ToggleChart()
+    {
+        IsChartVisible = !IsChartVisible;
+        if (IsChartVisible) RebuildChartData();
+    }
+
+    [RelayCommand]
+    public void SetChartKind(string kind)
+    {
+        if (Enum.TryParse<SheetChartKind>(kind, true, out var parsed))
+            ChartKind = parsed;
+    }
+
+    [RelayCommand]
+    public void OpenFind()
+    {
+        IsFindOpen = true;
+        FocusFindRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    [RelayCommand]
+    public void CloseFind()
+    {
+        IsFindOpen = false;
+        _findMatches.Clear();
+        _findIndex = -1;
+        FindStatus = string.Empty;
+    }
+
+    partial void OnFindQueryChanged(string value)
+    {
+        _findMatches.Clear();
+        _findIndex = -1;
+        if (string.IsNullOrWhiteSpace(value)) { FindStatus = string.Empty; return; }
+        foreach (var (addr, _) in Model.GetAllRawCells().OrderBy(kv => kv.Key.Row).ThenBy(kv => kv.Key.Column))
+        {
+            var disp = Model.GetValue(addr).FormatDisplay();
+            if (disp.Contains(value, StringComparison.OrdinalIgnoreCase))
+                _findMatches.Add(addr);
+        }
+        if (_findMatches.Count == 0) { FindStatus = "0 matches"; return; }
+        _findIndex = 0;
+        SelectCell(_findMatches[0]);
+        FindStatus = string.Create(CultureInfo.InvariantCulture, $"1 / {_findMatches.Count}");
+    }
+
+    [RelayCommand]
+    public void FindNext()
+    {
+        if (_findMatches.Count == 0) return;
+        _findIndex = (_findIndex + 1) % _findMatches.Count;
+        SelectCell(_findMatches[_findIndex]);
+        FindStatus = string.Create(CultureInfo.InvariantCulture, $"{_findIndex + 1} / {_findMatches.Count}");
+    }
+
+    private void RebuildChartData()
+    {
+        if (!IsChartVisible) return;
+        var r0 = Math.Min(_selection.Start.Row, _selection.End.Row);
+        var r1 = Math.Max(_selection.Start.Row, _selection.End.Row);
+        var c0 = Math.Min(_selection.Start.Column, _selection.End.Column);
+        var c1 = Math.Max(_selection.Start.Column, _selection.End.Column);
+
+        // If only a single cell is selected, auto-detect contiguous header + data table at top-left
+        if (r0 == r1 && c0 == c1)
+        {
+            var (maxR, maxC) = Model.GetUsedBounds();
+            r0 = 0; c0 = 0;
+            c1 = Math.Min(maxC, 2);
+            r1 = 0;
+            for (var r = 1; r <= Math.Min(maxR, 12); r++)
+            {
+                if (Model.GetValue(new CellAddress(r, 0)).Kind == CellValueKind.Empty) break;
+                r1 = r;
+            }
+        }
+
+        if (r1 <= r0 && c1 <= c0) { ChartData = null; return; }
+
+        var firstRowIsHeader = false;
+        for (var c = c0 + (c1 > c0 ? 1 : 0); c <= c1; c++)
+        {
+            if (Model.GetValue(new CellAddress(r0, c)).Kind == CellValueKind.Text) { firstRowIsHeader = true; break; }
+        }
+        var dataStartRow = firstRowIsHeader && r1 > r0 ? r0 + 1 : r0;
+        var hasLabelCol = c1 > c0 && Model.GetValue(new CellAddress(dataStartRow, c0)).Kind == CellValueKind.Text;
+        var seriesStartCol = hasLabelCol ? c0 + 1 : c0;
+
+        var labels = new List<string>();
+        for (var r = dataStartRow; r <= r1; r++)
+            labels.Add(hasLabelCol ? Model.GetValue(new CellAddress(r, c0)).FormatDisplay() : string.Create(CultureInfo.InvariantCulture, $"R{r + 1}"));
+
+        var series = new List<SheetChartSeries>();
+        var colorIdx = 0;
+        for (var c = seriesStartCol; c <= c1; c++)
+        {
+            var vals = new List<double>();
+            var hasNumeric = false;
+            for (var r = dataStartRow; r <= r1; r++)
+            {
+                var v = Model.GetValue(new CellAddress(r, c));
+                if (v.IsNumber) { vals.Add(v.Number); hasNumeric = true; }
+                else vals.Add(0);
+            }
+            if (!hasNumeric) continue;
+            var name = firstRowIsHeader ? Model.GetValue(new CellAddress(r0, c)).FormatDisplay() : CellAddress.ColumnToLetters(c);
+            series.Add(new SheetChartSeries(string.IsNullOrWhiteSpace(name) ? $"S{c + 1}" : name, vals, SeriesColors[colorIdx++ % SeriesColors.Length]));
+        }
+
+        ChartData = series.Count > 0 ? new SheetChartData("Chart", labels, series) : null;
+    }
 
     [RelayCommand]
     public void AutoSum()
@@ -259,6 +428,7 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
             OnPropertyChanged(nameof(CanDeleteSheet));
             UpdateTelemetry();
             UpdateSelectionStats();
+            if (IsChartVisible) RebuildChartData();
         });
     }
 
@@ -299,6 +469,7 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
             ? string.Create(CultureInfo.InvariantCulture, $"Sum: {nums.Sum():#,##0.##}  ·  Avg: {nums.Average():#,##0.##}  ·  Min: {nums.Min():#,##0.##}  ·  Max: {nums.Max():#,##0.##}  ·  Count: {count}")
             : string.Create(CultureInfo.InvariantCulture, $"Count: {count}");
         OnPropertyChanged(nameof(HasSelectionStats));
+        if (IsChartVisible) RebuildChartData();
     }
 
     private void UpdateTelemetry()

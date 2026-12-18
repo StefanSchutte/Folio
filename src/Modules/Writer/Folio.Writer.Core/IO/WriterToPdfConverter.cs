@@ -136,6 +136,24 @@ public sealed class WriterToPdfConverter : IDocumentConverter
                 if (block.Kind != WriterBlockKind.NumberedItem)
                     numberedIndex = 0;
 
+                if (block.Kind == WriterBlockKind.Image && block.ImageBytes is { Length: > 0 })
+                {
+                    try
+                    {
+                        using var ms = new MemoryStream(block.ImageBytes);
+                        using var xImg = XImage.FromStream(ms);
+                        var aspect = xImg.PixelHeight > 0 ? xImg.PixelWidth / (double)xImg.PixelHeight : 1.6;
+                        var drawW = Math.Min(contentW, 420.0);
+                        var drawH = Math.Min(drawW / aspect, 360.0);
+                        drawW = drawH * aspect;
+                        EnsureSpace(drawH + 14);
+                        gfx.DrawImage(xImg, marginX + (contentW - drawW) / 2.0, y + 4, drawW, drawH);
+                        y += drawH + 14;
+                    }
+                    catch { /* ignore corrupt image bytes */ }
+                    continue;
+                }
+
                 if (block.Kind == WriterBlockKind.Divider)
                 {
                     EnsureSpace(18);

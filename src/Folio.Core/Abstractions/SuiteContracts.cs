@@ -51,6 +51,7 @@ public sealed record RecentFileEntry(
     public bool IsMarkdown => Extension is ".md" or ".txt";
     public bool IsWriter => Extension == ".docx";
     public bool IsPhoto => Extension is ".png" or ".jpg" or ".jpeg" or ".webp" or ".bmp" or ".gif";
+    public bool IsSlides => Extension == ".pptx";
 }
 
 public interface IRecentFilesService

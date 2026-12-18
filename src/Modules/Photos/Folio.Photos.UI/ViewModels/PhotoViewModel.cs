@@ -32,6 +32,18 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
     private WriteableBitmap? _displayBitmap;
 
     [ObservableProperty]
+    private WriteableBitmap? _originalBitmap;
+
+    [ObservableProperty]
+    private bool _isCompareMode;
+
+    [ObservableProperty]
+    private double? _cropAspectRatio;
+
+    [ObservableProperty]
+    private string _activeCropRatioLabel = "Free";
+
+    [ObservableProperty]
     private PhotoHistogram? _histogram;
 
     [ObservableProperty]
@@ -147,6 +159,8 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
         DisplayBitmap = nextBmp;
         old?.Dispose();
         Histogram = hist;
+
+        if (IsCompareMode) RefreshOriginalBitmap();
 
         SyncSlidersFromSession();
         RefreshMetadataAndSiblings();
@@ -320,6 +334,50 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
     public void FlipVertical() => _session.FlipVertical();
 
     [RelayCommand]
+    public void ToggleCompare()
+    {
+        IsCompareMode = !IsCompareMode;
+        if (IsCompareMode) RefreshOriginalBitmap();
+    }
+
+    [RelayCommand]
+    public void SetCropRatio(string label)
+    {
+        ActiveCropRatioLabel = label;
+        CropAspectRatio = label switch
+        {
+            "1:1" => 1.0,
+            "4:3" => 4.0 / 3.0,
+            "16:9" => 16.0 / 9.0,
+            "3:2" => 3.0 / 2.0,
+            _ => null
+        };
+        if (IsCropMode && CropAspectRatio is { } ratio && _session.Width > 0 && _session.Height > 0)
+        {
+            var imgAspect = _session.Width / (double)_session.Height;
+            var nw = 0.8;
+            var nh = nw * imgAspect / ratio;
+            if (nh > 0.8) { nh = 0.8; nw = nh * ratio / imgAspect; }
+            PendingCrop = new PhotoCropRect((1 - nw) / 2, (1 - nh) / 2, nw, nh);
+        }
+    }
+
+    private void RefreshOriginalBitmap()
+    {
+        var origFrame = _session.GetOriginalOrientedFrame();
+        var nextOrig = new WriteableBitmap(new PixelSize(origFrame.Width, origFrame.Height), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
+        using (var fb = nextOrig.Lock())
+        {
+            var copyBytes = Math.Min(fb.RowBytes, origFrame.Stride);
+            for (var y = 0; y < origFrame.Height; y++)
+                Marshal.Copy(origFrame.BgraPixels, y * origFrame.Stride, fb.Address + y * fb.RowBytes, copyBytes);
+        }
+        var oldOrig = OriginalBitmap;
+        OriginalBitmap = nextOrig;
+        oldOrig?.Dispose();
+    }
+
+    [RelayCommand]
     public void ToggleCrop()
     {
         IsCropMode = !IsCropMode;
@@ -481,5 +539,6 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
         _session.ImageChanged -= OnSessionImageChanged;
         _session.StateChanged -= OnSessionStateChanged;
         DisplayBitmap?.Dispose();
+        OriginalBitmap?.Dispose();
     }
 }

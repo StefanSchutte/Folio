@@ -1,0 +1,430 @@
+using System.Text;
+using DocumentFormat.OpenXml;
+using DocumentFormat.OpenXml.Packaging;
+using Folio.Slides.Core.Models;
+using A = DocumentFormat.OpenXml.Drawing;
+using P = DocumentFormat.OpenXml.Presentation;
+
+namespace Folio.Slides.Core.IO;
+
+/// <summary>
+/// Reads and writes standard 16:9 OpenXML (.pptx) presentations via DocumentFormat.OpenXml (MIT).
+/// </summary>
+public static class PptxSerializer
+{
+    private const long SlideWidthEmu = 12192000L;  // 13.333 in (16:9 widescreen)
+    private const long SlideHeightEmu = 6858000L;  // 7.5 in
+
+    public static SlideDeckModel Load(string filePath)
+    {
+        var deck = new SlideDeckModel { Title = Path.GetFileNameWithoutExtension(filePath) };
+        using var doc = PresentationDocument.Open(filePath, isEditable: false);
+        var presPart = doc.PresentationPart;
+        var pres = presPart?.Presentation;
+        if (presPart is null || pres is null)
+        {
+            deck.Slides.Add(new SlidePage());
+            return deck;
+        }
+
+        if (!string.IsNullOrWhiteSpace(doc.PackageProperties.Title))
+            deck.Title = doc.PackageProperties.Title;
+
+        long sldW = pres.SlideSize?.Cx?.Value ?? SlideWidthEmu;
+        long sldH = pres.SlideSize?.Cy?.Value ?? SlideHeightEmu;
+        if (sldW <= 0) sldW = SlideWidthEmu;
+        if (sldH <= 0) sldH = SlideHeightEmu;
+
+        var slideIds = pres.SlideIdList?.Elements<P.SlideId>() ?? [];
+        foreach (var sid in slideIds)
+        {
+            if (sid.RelationshipId?.Value is not { } rId) continue;
+            if (presPart.GetPartById(rId) is not SlidePart slidePart) continue;
+
+            var page = new SlidePage();
+            var bgHex = slidePart.Slide?.CommonSlideData?.Background?.BackgroundProperties?
+                .GetFirstChild<A.SolidFill>()?.RgbColorModelHex?.Val?.Value;
+            if (!string.IsNullOrWhiteSpace(bgHex) && bgHex.Length == 6)
+                page.BackgroundHex = "#" + bgHex.ToUpperInvariant();
+            else
+                page.BackgroundHex = "#FFFFFF";
+
+            var spTree = slidePart.Slide?.CommonSlideData?.ShapeTree;
+            if (spTree is not null)
+            {
+                foreach (var child in spTree.ChildElements)
+                {
+                    switch (child)
+                    {
+                        case P.Shape sp:
+                            if (ReadShape(sp, sldW, sldH) is { } el) page.Elements.Add(el);
+                            break;
+                        case P.Picture pic:
+                            if (ReadPicture(pic, slidePart, sldW, sldH) is { } imgEl) page.Elements.Add(imgEl);
+                            break;
+                    }
+                }
+            }
+
+            // Speaker notes
+            var notesPart = slidePart.NotesSlidePart;
+            if (notesPart?.NotesSlide is not null)
+            {
+                var notesTexts = notesPart.NotesSlide.Descendants<P.Shape>()
+                    .Where(s => s.NonVisualShapeProperties?.ApplicationNonVisualDrawingProperties?.PlaceholderShape?.Type?.Value == P.PlaceholderValues.Body)
+                    .SelectMany(s => s.TextBody?.Elements<A.Paragraph>() ?? [])
+                    .Select(p => string.Concat(p.Descendants<A.Text>().Select(t => t.Text)))
+                    .ToList();
+                page.Notes = string.Join("\n", notesTexts).Trim();
+            }
+
+            deck.Slides.Add(page);
+        }
+
+        if (deck.Slides.Count == 0)
+            deck.Slides.Add(new SlidePage());
+
+        return deck;
+    }
+
+    public static void Save(SlideDeckModel deck, string destinationPath)
+    {
+        var fullDest = Path.GetFullPath(destinationPath);
+        var dir = Path.GetDirectoryName(fullDest) ?? ".";
+        Directory.CreateDirectory(dir);
+        var tempPath = Path.Combine(dir, $".{Path.GetFileName(fullDest)}.{Guid.NewGuid():N}.folio.tmp");
+
+        try
+        {
+            using (var doc = PresentationDocument.Create(tempPath, PresentationDocumentType.Presentation))
+            {
+                doc.PackageProperties.Title = deck.Title;
+                doc.PackageProperties.Creator = "Folio Slides";
+
+                var presPart = doc.AddPresentationPart();
+                var slideMasterPart = presPart.AddNewPart<SlideMasterPart>("rIdMaster1");
+                var slideLayoutPart = slideMasterPart.AddNewPart<SlideLayoutPart>("rIdLayout1");
+
+                slideLayoutPart.SlideLayout = new P.SlideLayout(
+                    new P.CommonSlideData(new P.ShapeTree(
+                        new P.NonVisualGroupShapeProperties(
+                            new P.NonVisualDrawingProperties { Id = 1U, Name = "" },
+                            new P.NonVisualGroupShapeDrawingProperties(),
+                            new P.ApplicationNonVisualDrawingProperties()),
+                        new P.GroupShapeProperties(new A.TransformGroup()))),
+                    new P.ColorMapOverride(new A.MasterColorMapping()))
+                { Type = P.SlideLayoutValues.Blank, Preserve = true };
+                slideLayoutPart.SlideLayout.Save();
+                slideLayoutPart.AddPart(slideMasterPart, "rIdMasterRef");
+
+                var themePart = slideMasterPart.AddNewPart<ThemePart>("rIdTheme1");
+                themePart.Theme = BuildMinimalTheme();
+                themePart.Theme.Save();
+
+                slideMasterPart.SlideMaster = new P.SlideMaster(
+                    new P.CommonSlideData(new P.ShapeTree(
+                        new P.NonVisualGroupShapeProperties(
+                            new P.NonVisualDrawingProperties { Id = 1U, Name = "" },
+                            new P.NonVisualGroupShapeDrawingProperties(),
+                            new P.ApplicationNonVisualDrawingProperties()),
+                        new P.GroupShapeProperties(new A.TransformGroup()))),
+                    new P.ColorMap
+                    {
+                        Background1 = A.ColorSchemeIndexValues.Light1,
+                        Text1 = A.ColorSchemeIndexValues.Dark1,
+                        Background2 = A.ColorSchemeIndexValues.Light2,
+                        Text2 = A.ColorSchemeIndexValues.Dark2,
+                        Accent1 = A.ColorSchemeIndexValues.Accent1,
+                        Accent2 = A.ColorSchemeIndexValues.Accent2,
+                        Accent3 = A.ColorSchemeIndexValues.Accent3,
+                        Accent4 = A.ColorSchemeIndexValues.Accent4,
+                        Accent5 = A.ColorSchemeIndexValues.Accent5,
+                        Accent6 = A.ColorSchemeIndexValues.Accent6,
+                        Hyperlink = A.ColorSchemeIndexValues.Hyperlink,
+                        FollowedHyperlink = A.ColorSchemeIndexValues.FollowedHyperlink
+                    },
+                    new P.SlideLayoutIdList(new P.SlideLayoutId { Id = 2147483649U, RelationshipId = "rIdLayout1" }));
+                slideMasterPart.SlideMaster.Save();
+
+                var slideIdList = new P.SlideIdList();
+                uint slideId = 256U;
+
+                for (var i = 0; i < deck.Slides.Count; i++)
+                {
+                    var page = deck.Slides[i];
+                    var sldPart = presPart.AddNewPart<SlidePart>($"rIdSlide{i + 1}");
+                    sldPart.AddPart(slideLayoutPart, "rIdLayout");
+
+                    var spTree = new P.ShapeTree(
+                        new P.NonVisualGroupShapeProperties(
+                            new P.NonVisualDrawingProperties { Id = 1U, Name = "" },
+                            new P.NonVisualGroupShapeDrawingProperties(),
+                            new P.ApplicationNonVisualDrawingProperties()),
+                        new P.GroupShapeProperties(new A.TransformGroup()));
+
+                    uint shapeId = 2U;
+                    foreach (var el in page.Elements)
+                    {
+                        if (el.Kind == SlideElementKind.Image && el.ImageBytes is { Length: > 0 })
+                            spTree.AppendChild(BuildPicture(sldPart, el, shapeId++));
+                        else
+                            spTree.AppendChild(BuildShape(el, shapeId++));
+                    }
+
+                    var cSld = new P.CommonSlideData(
+                        new P.Background(new P.BackgroundProperties(
+                            new A.SolidFill(new A.RgbColorModelHex { Val = Hex6(page.BackgroundHex) }))),
+                        spTree);
+
+                    sldPart.Slide = new P.Slide(cSld, new P.ColorMapOverride(new A.MasterColorMapping()));
+                    sldPart.Slide.Save();
+
+                    if (!string.IsNullOrWhiteSpace(page.Notes))
+                    {
+                        var notesPart = sldPart.AddNewPart<NotesSlidePart>("rIdNotes");
+                        notesPart.NotesSlide = new P.NotesSlide(
+                            new P.CommonSlideData(new P.ShapeTree(
+                                new P.NonVisualGroupShapeProperties(
+                                    new P.NonVisualDrawingProperties { Id = 1U, Name = "" },
+                                    new P.NonVisualGroupShapeDrawingProperties(),
+                                    new P.ApplicationNonVisualDrawingProperties()),
+                                new P.GroupShapeProperties(new A.TransformGroup()),
+                                new P.Shape(
+                                    new P.NonVisualShapeProperties(
+                                        new P.NonVisualDrawingProperties { Id = 2U, Name = "Notes" },
+                                        new P.NonVisualShapeDrawingProperties(),
+                                        new P.ApplicationNonVisualDrawingProperties(new P.PlaceholderShape { Type = P.PlaceholderValues.Body, Index = 1U })),
+                                    new P.ShapeProperties(),
+                                    new P.TextBody(
+                                        new A.BodyProperties(),
+                                        new A.ListStyle(),
+                                        new A.Paragraph(new A.Run(new A.Text(page.Notes))))))));
+                        notesPart.NotesSlide.Save();
+                    }
+
+                    slideIdList.AppendChild(new P.SlideId { Id = slideId++, RelationshipId = $"rIdSlide{i + 1}" });
+                }
+
+                presPart.Presentation = new P.Presentation(
+                    new P.SlideMasterIdList(new P.SlideMasterId { Id = 2147483648U, RelationshipId = "rIdMaster1" }),
+                    slideIdList,
+                    new P.SlideSize { Cx = (int)SlideWidthEmu, Cy = (int)SlideHeightEmu, Type = P.SlideSizeValues.Screen16x9 },
+                    new P.NotesSize { Cx = 6858000, Cy = 9144000 });
+                presPart.Presentation.Save();
+            }
+
+            File.Move(tempPath, fullDest, overwrite: true);
+        }
+        catch
+        {
+            if (File.Exists(tempPath))
+            {
+                try { File.Delete(tempPath); } catch { /* best-effort */ }
+            }
+            throw;
+        }
+    }
+
+    private static P.Shape BuildShape(SlideElement el, uint id)
+    {
+        var x = (long)Math.Round(el.X * SlideWidthEmu);
+        var y = (long)Math.Round(el.Y * SlideHeightEmu);
+        var cx = Math.Max(12700L, (long)Math.Round(el.Width * SlideWidthEmu));
+        var cy = Math.Max(12700L, (long)Math.Round(el.Height * SlideHeightEmu));
+
+        var preset = el.Kind switch
+        {
+            SlideElementKind.Ellipse => A.ShapeTypeValues.Ellipse,
+            SlideElementKind.Rectangle when el.CornerRadius > 2 => A.ShapeTypeValues.RoundRectangle,
+            _ => A.ShapeTypeValues.Rectangle
+        };
+
+        var spPr = new P.ShapeProperties(
+            new A.Transform2D(
+                new A.Offset { X = x, Y = y },
+                new A.Extents { Cx = cx, Cy = cy }),
+            new A.PresetGeometry(new A.AdjustValueList()) { Preset = preset });
+
+        if (!string.IsNullOrWhiteSpace(el.FillColorHex))
+            spPr.AppendChild(new A.SolidFill(new A.RgbColorModelHex { Val = Hex6(el.FillColorHex) }));
+        else
+            spPr.AppendChild(new A.NoFill());
+
+        if (!string.IsNullOrWhiteSpace(el.StrokeColorHex))
+            spPr.AppendChild(new A.Outline(new A.SolidFill(new A.RgbColorModelHex { Val = Hex6(el.StrokeColorHex) })) { Width = 15875 });
+
+        var textBody = new P.TextBody(
+            new A.BodyProperties { Wrap = A.TextWrappingValues.Square, Anchor = el.Kind == SlideElementKind.Text ? A.TextAnchoringTypeValues.Top : A.TextAnchoringTypeValues.Center },
+            new A.ListStyle());
+
+        var align = el.Alignment switch
+        {
+            SlideAlignment.Center => A.TextAlignmentTypeValues.Center,
+            SlideAlignment.Right => A.TextAlignmentTypeValues.Right,
+            _ => A.TextAlignmentTypeValues.Left
+        };
+        var fontSz = (int)Math.Round(Math.Clamp(el.FontSize, 8, 96) * 100);
+        var lines = (el.Text ?? string.Empty).Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+        foreach (var line in lines)
+        {
+            var rPr = new A.RunProperties { Language = "en-US", FontSize = fontSz, Bold = el.Bold, Italic = el.Italic };
+            rPr.AppendChild(new A.SolidFill(new A.RgbColorModelHex { Val = Hex6(el.TextColorHex) }));
+            textBody.AppendChild(new A.Paragraph(
+                new A.ParagraphProperties { Alignment = align },
+                new A.Run(rPr, new A.Text(line))));
+        }
+
+        return new P.Shape(
+            new P.NonVisualShapeProperties(
+                new P.NonVisualDrawingProperties { Id = id, Name = $"{el.Kind}_{id}" },
+                new P.NonVisualShapeDrawingProperties { TextBox = el.Kind == SlideElementKind.Text },
+                new P.ApplicationNonVisualDrawingProperties()),
+            spPr,
+            textBody);
+    }
+
+    private static P.Picture BuildPicture(SlidePart slidePart, SlideElement el, uint id)
+    {
+        var partType = el.ImageBytes is { Length: >= 2 } && el.ImageBytes[0] == 0xFF && el.ImageBytes[1] == 0xD8
+            ? ImagePartType.Jpeg
+            : ImagePartType.Png;
+        var imgPart = slidePart.AddImagePart(partType);
+        using (var ms = new MemoryStream(el.ImageBytes!))
+            imgPart.FeedData(ms);
+        var rId = slidePart.GetIdOfPart(imgPart);
+
+        var x = (long)Math.Round(el.X * SlideWidthEmu);
+        var y = (long)Math.Round(el.Y * SlideHeightEmu);
+        var cx = Math.Max(12700L, (long)Math.Round(el.Width * SlideWidthEmu));
+        var cy = Math.Max(12700L, (long)Math.Round(el.Height * SlideHeightEmu));
+
+        return new P.Picture(
+            new P.NonVisualPictureProperties(
+                new P.NonVisualDrawingProperties { Id = id, Name = $"Image_{id}" },
+                new P.NonVisualPictureDrawingProperties(new A.PictureLocks { NoChangeAspect = true }),
+                new P.ApplicationNonVisualDrawingProperties()),
+            new P.BlipFill(new A.Blip { Embed = rId }, new A.Stretch(new A.FillRectangle())),
+            new P.ShapeProperties(
+                new A.Transform2D(new A.Offset { X = x, Y = y }, new A.Extents { Cx = cx, Cy = cy }),
+                new A.PresetGeometry(new A.AdjustValueList()) { Preset = A.ShapeTypeValues.Rectangle }));
+    }
+
+    private static SlideElement? ReadShape(P.Shape sp, long sldW, long sldH)
+    {
+        var xfrm = sp.ShapeProperties?.Transform2D;
+        if (xfrm?.Offset is null || xfrm.Extents is null) return null;
+
+        var isTextBox = sp.NonVisualShapeProperties?.NonVisualShapeDrawingProperties?.TextBox?.Value == true;
+        var preset = sp.ShapeProperties?.GetFirstChild<A.PresetGeometry>()?.Preset?.Value;
+        var fillHex = sp.ShapeProperties?.GetFirstChild<A.SolidFill>()?.RgbColorModelHex?.Val?.Value;
+        var strokeHex = sp.ShapeProperties?.GetFirstChild<A.Outline>()?.GetFirstChild<A.SolidFill>()?.RgbColorModelHex?.Val?.Value;
+
+        var kind = preset == A.ShapeTypeValues.Ellipse ? SlideElementKind.Ellipse
+            : (!isTextBox && !string.IsNullOrWhiteSpace(fillHex)) ? SlideElementKind.Rectangle
+            : SlideElementKind.Text;
+
+        var sb = new StringBuilder();
+        double fontSize = 20;
+        var bold = false;
+        var italic = false;
+        var textHex = "#0F172A";
+        var align = SlideAlignment.Left;
+
+        var paras = sp.TextBody?.Elements<A.Paragraph>().ToList();
+        if (paras is { Count: > 0 })
+        {
+            var firstAlign = paras[0].ParagraphProperties?.Alignment?.Value;
+            if (firstAlign == A.TextAlignmentTypeValues.Center) align = SlideAlignment.Center;
+            else if (firstAlign == A.TextAlignmentTypeValues.Right) align = SlideAlignment.Right;
+
+            var firstRpr = paras.SelectMany(p => p.Elements<A.Run>()).FirstOrDefault()?.RunProperties;
+            if (firstRpr is not null)
+            {
+                if (firstRpr.FontSize?.Value is { } sz && sz > 0) fontSize = sz / 100.0;
+                bold = firstRpr.Bold?.Value == true;
+                italic = firstRpr.Italic?.Value == true;
+                var tc = firstRpr.GetFirstChild<A.SolidFill>()?.RgbColorModelHex?.Val?.Value;
+                if (!string.IsNullOrWhiteSpace(tc) && tc.Length == 6) textHex = "#" + tc.ToUpperInvariant();
+            }
+
+            for (var i = 0; i < paras.Count; i++)
+            {
+                if (i > 0) sb.Append('\n');
+                sb.Append(string.Concat(paras[i].Descendants<A.Text>().Select(t => t.Text)));
+            }
+        }
+
+        return new SlideElement
+        {
+            Kind = kind,
+            X = (xfrm.Offset.X?.Value ?? 0) / (double)sldW,
+            Y = (xfrm.Offset.Y?.Value ?? 0) / (double)sldH,
+            Width = (xfrm.Extents.Cx?.Value ?? sldW / 4) / (double)sldW,
+            Height = (xfrm.Extents.Cy?.Value ?? sldH / 6) / (double)sldH,
+            Text = sb.ToString(),
+            FontSize = fontSize,
+            Bold = bold,
+            Italic = italic,
+            TextColorHex = textHex,
+            FillColorHex = !string.IsNullOrWhiteSpace(fillHex) && fillHex.Length == 6 ? "#" + fillHex.ToUpperInvariant() : null,
+            StrokeColorHex = !string.IsNullOrWhiteSpace(strokeHex) && strokeHex.Length == 6 ? "#" + strokeHex.ToUpperInvariant() : null,
+            CornerRadius = preset == A.ShapeTypeValues.RoundRectangle ? 10 : 0,
+            Alignment = align
+        };
+    }
+
+    private static SlideElement? ReadPicture(P.Picture pic, SlidePart slidePart, long sldW, long sldH)
+    {
+        var xfrm = pic.ShapeProperties?.Transform2D;
+        var rId = pic.BlipFill?.Blip?.Embed?.Value;
+        if (xfrm?.Offset is null || xfrm.Extents is null || rId is null) return null;
+        if (slidePart.GetPartById(rId) is not ImagePart imgPart) return null;
+        using var s = imgPart.GetStream();
+        using var ms = new MemoryStream();
+        s.CopyTo(ms);
+        return new SlideElement
+        {
+            Kind = SlideElementKind.Image,
+            X = (xfrm.Offset.X?.Value ?? 0) / (double)sldW,
+            Y = (xfrm.Offset.Y?.Value ?? 0) / (double)sldH,
+            Width = (xfrm.Extents.Cx?.Value ?? sldW / 3) / (double)sldW,
+            Height = (xfrm.Extents.Cy?.Value ?? sldH / 3) / (double)sldH,
+            ImageBytes = ms.ToArray()
+        };
+    }
+
+    private static A.Theme BuildMinimalTheme() => new(
+        new A.ThemeElements(
+            new A.ColorScheme(
+                new A.Dark1Color(new A.SystemColor { Val = A.SystemColorValues.WindowText, LastColor = "000000" }),
+                new A.Light1Color(new A.SystemColor { Val = A.SystemColorValues.Window, LastColor = "FFFFFF" }),
+                new A.Dark2Color(new A.RgbColorModelHex { Val = "1E293B" }),
+                new A.Light2Color(new A.RgbColorModelHex { Val = "F1F5F9" }),
+                new A.Accent1Color(new A.RgbColorModelHex { Val = "2DD4BF" }),
+                new A.Accent2Color(new A.RgbColorModelHex { Val = "4F8CFF" }),
+                new A.Accent3Color(new A.RgbColorModelHex { Val = "A78BFA" }),
+                new A.Accent4Color(new A.RgbColorModelHex { Val = "F59E0B" }),
+                new A.Accent5Color(new A.RgbColorModelHex { Val = "34D399" }),
+                new A.Accent6Color(new A.RgbColorModelHex { Val = "F87171" }),
+                new A.Hyperlink(new A.RgbColorModelHex { Val = "38BDF8" }),
+                new A.FollowedHyperlinkColor(new A.RgbColorModelHex { Val = "818CF8" }))
+            { Name = "Folio" },
+            new A.FontScheme(
+                new A.MajorFont(new A.LatinFont { Typeface = "Segoe UI" }, new A.EastAsianFont { Typeface = "" }, new A.ComplexScriptFont { Typeface = "" }),
+                new A.MinorFont(new A.LatinFont { Typeface = "Segoe UI" }, new A.EastAsianFont { Typeface = "" }, new A.ComplexScriptFont { Typeface = "" }))
+            { Name = "Folio" },
+            new A.FormatScheme(
+                new A.FillStyleList(new A.SolidFill(new A.SchemeColor { Val = A.SchemeColorValues.PhColor })),
+                new A.LineStyleList(new A.Outline(new A.SolidFill(new A.SchemeColor { Val = A.SchemeColorValues.PhColor })) { Width = 12700 }),
+                new A.EffectStyleList(new A.EffectStyle(new A.EffectList())),
+                new A.BackgroundFillStyleList(new A.SolidFill(new A.SchemeColor { Val = A.SchemeColorValues.PhColor })))
+            { Name = "Folio" }))
+    { Name = "Folio Theme" };
+
+    private static string Hex6(string? hex)
+    {
+        var clean = (hex ?? "0F172A").Trim().TrimStart('#');
+        if (clean.Length == 8) clean = clean[2..];
+        return clean.Length == 6 ? clean.ToUpperInvariant() : "0F172A";
+    }
+}

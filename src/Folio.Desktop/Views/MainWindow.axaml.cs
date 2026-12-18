@@ -8,12 +8,38 @@ namespace Folio.Desktop.Views;
 
 public partial class MainWindow : Window
 {
+    private bool _allowClose;
+
     public MainWindow()
     {
         InitializeComponent();
         AddHandler(DragDrop.DragOverEvent, OnDragOver);
         AddHandler(DragDrop.DragLeaveEvent, OnDragLeave);
         AddHandler(DragDrop.DropEvent, OnDrop);
+        Closing += OnWindowClosing;
+    }
+
+    private async void OnWindowClosing(object? sender, WindowClosingEventArgs e)
+    {
+        if (_allowClose || ViewModel is null)
+            return;
+
+        if (!ViewModel.Tabs.Any(t => !t.IsHome && t.IsDirty && t.Session.CanSave))
+            return;
+
+        e.Cancel = true;
+        foreach (var tab in ViewModel.Tabs.ToList())
+        {
+            if (!tab.IsHome && tab.IsDirty && tab.Session.CanSave)
+            {
+                var ok = await ViewModel.CloseTabAsync(tab);
+                if (!ok)
+                    return;
+            }
+        }
+
+        _allowClose = true;
+        Close();
     }
 
     private MainWindowViewModel? ViewModel => DataContext as MainWindowViewModel;

@@ -16,6 +16,9 @@ using Folio.Photos.UI;
 using Folio.Sheets.Core;
 using Folio.Sheets.Core.Services;
 using Folio.Sheets.UI;
+using Folio.Slides.Core;
+using Folio.Slides.Core.Services;
+using Folio.Slides.UI;
 using Folio.UI.Abstractions;
 using Folio.UI.ViewModels;
 using Folio.Writer.Core;
@@ -52,6 +55,7 @@ public partial class App : Application
             viewModel.NewDocumentFactory = sample => DocDocumentModule.CreateNew(sample);
             viewModel.NewWriterFactory = sample => WriterDocumentModule.CreateNew(sample);
             viewModel.NewPhotoFactory = sample => PhotoDocumentModule.CreateNew(sample);
+            viewModel.NewSlidesFactory = sample => SlideDocumentModule.CreateNew(sample);
             mainWindow.DataContext = viewModel;
             desktop.MainWindow = mainWindow;
 
@@ -69,6 +73,7 @@ public partial class App : Application
                 var openSampleDoc = false;
                 var openSampleWriter = false;
                 var openSamplePhoto = false;
+                var openSampleSlides = false;
                 for (var i = 0; i < desktop.Args.Length; i++)
                 {
                     var arg = desktop.Args[i];
@@ -93,13 +98,17 @@ public partial class App : Application
                     {
                         openSamplePhoto = true;
                     }
+                    else if (string.Equals(arg, "--sample-slides", StringComparison.OrdinalIgnoreCase))
+                    {
+                        openSampleSlides = true;
+                    }
                     else if (File.Exists(arg))
                     {
                         filesToOpen.Add(arg);
                     }
                 }
 
-                if (filesToOpen.Count > 0 || openSampleSheet || openSampleDoc || openSampleWriter || openSamplePhoto)
+                if (filesToOpen.Count > 0 || openSampleSheet || openSampleDoc || openSampleWriter || openSamplePhoto || openSampleSlides)
                 {
                     mainWindow.Opened += async (_, _) =>
                     {
@@ -111,6 +120,8 @@ public partial class App : Application
                             viewModel.OpenSampleWriterDocument();
                         if (openSamplePhoto)
                             viewModel.OpenSamplePhoto();
+                        if (openSampleSlides)
+                            viewModel.OpenSampleSlides();
                         foreach (var file in filesToOpen)
                             await viewModel.OpenFileAsync(file);
                     };
@@ -143,5 +154,7 @@ public partial class App : Application
         services.AddFolioWriterUI(sp => path => sp.GetRequiredService<MainWindowViewModel>().OpenFileAsync(path));
         services.AddFolioPhotosCore();
         services.AddFolioPhotosUI(sp => path => sp.GetRequiredService<MainWindowViewModel>().OpenFileAsync(path));
+        services.AddFolioSlidesCore();
+        services.AddFolioSlidesUI(sp => path => sp.GetRequiredService<MainWindowViewModel>().OpenFileAsync(path));
     }
 }

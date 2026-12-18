@@ -12,7 +12,8 @@ public enum WriterBlockKind
     BulletItem,
     NumberedItem,
     Divider,
-    Table
+    Table,
+    Image
 }
 
 public enum WriterAlignment
@@ -38,6 +39,7 @@ public sealed class WriterBlock
     public string TextColorHex { get; set; } = "#111827";
     public WriterAlignment Alignment { get; set; } = WriterAlignment.Left;
     public List<List<string>> TableRows { get; set; } = [];
+    public byte[]? ImageBytes { get; set; }
 
     public static WriterBlock Create(WriterBlockKind kind, string text = "")
     {
@@ -131,7 +133,8 @@ public sealed class WriterBlock
             Strikethrough = Strikethrough,
             TextColorHex = TextColorHex,
             Alignment = Alignment,
-            TableRows = TableRows.Select(r => new List<string>(r)).ToList()
+            TableRows = TableRows.Select(r => new List<string>(r)).ToList(),
+            ImageBytes = ImageBytes is not null ? (byte[])ImageBytes.Clone() : null
         };
     }
 }
@@ -159,7 +162,7 @@ public sealed class WriterDocumentModel
                     }
                 }
             }
-            else if (block.Kind != WriterBlockKind.Divider)
+            else if (block.Kind is not (WriterBlockKind.Divider or WriterBlockKind.Image))
             {
                 CountText(block.Text, ref words, ref chars);
             }

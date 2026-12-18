@@ -174,15 +174,17 @@ public sealed class MarkdownPreviewControl : StackPanel
                             Foreground = textMuted
                         });
                     }
-                    container.Children.Add(new TextBlock
+                    var codeTb = new TextBlock
                     {
-                        Text = cb.Code,
                         FontFamily = MonoFont,
                         FontSize = 12.5,
                         LineHeight = 19,
                         TextWrapping = TextWrapping.NoWrap,
-                        Foreground = textPrimary
-                    });
+                        Foreground = textPrimary,
+                        Inlines = new InlineCollection()
+                    };
+                    Folio.Docs.UI.Helpers.SyntaxHighlighter.PopulateInlines(codeTb.Inlines, cb.Code, cb.Language, textPrimary);
+                    container.Children.Add(codeTb);
                     Children.Add(new Border
                     {
                         Background = surface,

@@ -151,6 +151,40 @@ public sealed class SheetsProFeaturesTests : IDisposable
         Assert.All(reopened.Sheets, s => Assert.True(s.Name.Length <= 31));
     }
 
+    [Fact]
+    public async Task LookupFormulasAndUndoableRowColAndStyleOps_Work()
+    {
+        await using var session = SheetDocumentModule.CreateNew(withSampleBudget: false);
+        session.SetCell(new CellAddress(0, 0), "SKU");
+        session.SetCell(new CellAddress(0, 1), "Price");
+        session.SetCell(new CellAddress(1, 0), "A10");
+        session.SetCell(new CellAddress(1, 1), "25");
+        session.SetCell(new CellAddress(2, 0), "B20");
+        session.SetCell(new CellAddress(2, 1), "40");
+
+        session.SetCell(new CellAddress(4, 0), "=VLOOKUP(\"B20\", A2:B3, 2, FALSE)");
+        session.SetCell(new CellAddress(4, 1), "=MATCH(\"B20\", A2:A3, 0)");
+        session.SetCell(new CellAddress(4, 2), "=INDEX(A2:B3, 1, 2)");
+        session.SetCell(new CellAddress(4, 3), "=DATE(2026, 12, 18)");
+
+        Assert.Equal(40, session.Model.GetValue(new CellAddress(4, 0)).Number);
+        Assert.Equal(2, session.Model.GetValue(new CellAddress(4, 1)).Number);
+        Assert.Equal(25, session.Model.GetValue(new CellAddress(4, 2)).Number);
+        Assert.Equal("2026-12-18", session.Model.GetValue(new CellAddress(4, 3)).Text);
+
+        // Undoable InsertRow & UpdateStyle
+        session.InsertRow(1);
+        Assert.Equal("", session.Model.GetRaw(new CellAddress(1, 0)));
+        Assert.Equal("A10", session.Model.GetRaw(new CellAddress(2, 0)));
+        Assert.True(session.Undo());
+        Assert.Equal("A10", session.Model.GetRaw(new CellAddress(1, 0)));
+
+        session.UpdateStyle([new CellAddress(0, 0)], s => s with { Bold = true, FillColorHex = "#2563EB" });
+        Assert.True(session.Model.GetStyle(new CellAddress(0, 0)).Bold);
+        Assert.True(session.Undo());
+        Assert.False(session.Model.GetStyle(new CellAddress(0, 0)).Bold);
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_tempDir))

@@ -281,6 +281,57 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
             await _openFileInShell(dest);
     }
 
+    [ObservableProperty]
+    private string _passwordInput = string.Empty;
+
+    public bool HasPassword => !string.IsNullOrEmpty(_session.Model.UserPassword);
+
+    [RelayCommand]
+    public void ApplyPassword()
+    {
+        _session.SetPassword(PasswordInput);
+        OnPropertyChanged(nameof(HasPassword));
+    }
+
+    [RelayCommand]
+    public void ClearPassword()
+    {
+        PasswordInput = string.Empty;
+        _session.SetPassword(null, null);
+        OnPropertyChanged(nameof(HasPassword));
+    }
+
+    [RelayCommand]
+    public async Task ExportAllPagesPngAsync()
+    {
+        var folder = await _fileDialogService.ShowOpenFolderAsync("Export All Pages as PNG");
+        if (string.IsNullOrWhiteSpace(folder)) return;
+        await _session.ExportAllPagesAsPngAsync(folder, dpi: 150);
+    }
+
+    [RelayCommand]
+    public async Task InsertImageStampAsync()
+    {
+        if (CurrentPage < 1 || CurrentPage > _session.PageCount) return;
+        var path = await _fileDialogService.ShowOpenFileAsync([".png", ".jpg", ".jpeg"]);
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
+        var bytes = await File.ReadAllBytesAsync(path);
+        var page = _session.Model.Pages[CurrentPage - 1];
+        double aspect = 2.0;
+        try
+        {
+            using var ms = new MemoryStream(bytes);
+            using var bmp = new Avalonia.Media.Imaging.Bitmap(ms);
+            if (bmp.PixelSize.Height > 0) aspect = bmp.PixelSize.Width / (double)bmp.PixelSize.Height;
+        }
+        catch { /* fallback */ }
+        var nw = 0.28;
+        var nh = Math.Clamp((nw * page.EffectiveWidthPoints / aspect) / page.EffectiveHeightPoints, 0.04, 0.45);
+        var ann = new ImageStampAnnotation(Guid.NewGuid().ToString("N"), new NormalizedRect(0.36, 0.40, nw, nh), bytes);
+        _session.AddAnnotation(page.Id, ann);
+        ActiveTool = PdfEditTool.Select;
+    }
+
     [RelayCommand]
     public async Task ExportCurrentPagePngAsync()
     {

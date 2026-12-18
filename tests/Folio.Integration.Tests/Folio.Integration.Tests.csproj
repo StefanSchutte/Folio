@@ -11,6 +11,7 @@
     <ProjectReference Include="..\..\src\Modules\Docs\Folio.Docs.Core\Folio.Docs.Core.csproj" />
     <ProjectReference Include="..\..\src\Modules\Writer\Folio.Writer.Core\Folio.Writer.Core.csproj" />
     <ProjectReference Include="..\..\src\Modules\Photos\Folio.Photos.Core\Folio.Photos.Core.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Slides\Folio.Slides.Core\Folio.Slides.Core.csproj" />
   </ItemGroup>
 
   <ItemGroup>

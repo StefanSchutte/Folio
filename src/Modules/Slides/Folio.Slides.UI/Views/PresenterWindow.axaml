@@ -1,0 +1,20 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:slideControls="using:Folio.Slides.UI.Controls"
+        x:Class="Folio.Slides.UI.Views.PresenterWindow"
+        Title="Folio Slides — Present"
+        Background="#000000"
+        WindowState="FullScreen"
+        SystemDecorations="None"
+        KeyDown="OnKeyDown"
+        PointerPressed="OnPointerPressed">
+  <Panel Background="#000000">
+    <Viewbox Stretch="Uniform">
+      <slideControls:SlideCanvasControl x:Name="SlideCanvas" Width="960" Height="540" IsInteractive="False" />
+    </Viewbox>
+    <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="20"
+            Background="#880F172A" CornerRadius="12" Padding="10,4" IsHitTestVisible="False">
+      <TextBlock x:Name="CounterText" FontSize="12" Foreground="#CBD5E1" />
+    </Border>
+  </Panel>
+</Window>

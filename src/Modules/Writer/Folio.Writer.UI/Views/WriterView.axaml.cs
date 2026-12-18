@@ -26,7 +26,20 @@ public partial class WriterView : UserControl
         {
             ViewModel.FocusBlockRequested -= OnFocusBlockRequested;
             ViewModel.FocusBlockRequested += OnFocusBlockRequested;
+            ViewModel.FocusFindRequested -= OnFocusFindRequested;
+            ViewModel.FocusFindRequested += OnFocusFindRequested;
         }
+    }
+
+    private void OnFocusFindRequested(object? sender, EventArgs e)
+    {
+        Dispatcher.UIThread.Post(() => { WriterFindBox.Focus(); WriterFindBox.SelectAll(); });
+    }
+
+    private void OnWriterFindKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter) { ViewModel?.FindNext(); e.Handled = true; }
+        else if (e.Key == Key.Escape) { ViewModel?.CloseFind(); e.Handled = true; }
     }
 
     private void OnViewKeyDown(object? sender, KeyEventArgs e)
@@ -48,6 +61,10 @@ public partial class WriterView : UserControl
                     break;
                 case Key.U:
                     ViewModel.ToggleUnderline();
+                    e.Handled = true;
+                    break;
+                case Key.F:
+                    ViewModel.OpenFind();
                     e.Handled = true;
                     break;
             }

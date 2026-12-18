@@ -1,0 +1,236 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Folio.Slides.UI.ViewModels"
+             xmlns:uiControls="using:Folio.UI.Controls"
+             xmlns:slideControls="using:Folio.Slides.UI.Controls"
+             x:Class="Folio.Slides.UI.Views.SlidesView"
+             x:DataType="vm:SlidesViewModel"
+             Focusable="True"
+             KeyDown="OnViewKeyDown">
+  <Grid RowDefinitions="40,1,*">
+    <!-- Row 0: Slides Toolbar -->
+    <Border Grid.Row="0" Background="{DynamicResource FolioChromeBg}" Padding="12,0">
+      <Grid ColumnDefinitions="Auto,*,Auto">
+        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+          <Button Classes="toolbar" Classes.dirty="{Binding IsDirty}" Command="{Binding SaveCommand}" Padding="9,4" FontWeight="Medium" ToolTip.Tip="Save Presentation (Ctrl+S)">
+            <StackPanel Orientation="Horizontal" Spacing="5">
+              <uiControls:FolioIcon Data="{StaticResource IconSave}" Size="13" />
+              <TextBlock Text="Save" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+          <Button Classes="toolbar" Command="{Binding UndoCommand}" IsEnabled="{Binding CanUndo}" Width="26" Padding="0" ToolTip.Tip="Undo (Ctrl+Z)">
+            <uiControls:FolioIcon Data="{StaticResource IconUndo}" Size="13" />
+          </Button>
+          <Button Classes="toolbar" Command="{Binding RedoCommand}" IsEnabled="{Binding CanRedo}" Width="26" Padding="0" ToolTip.Tip="Redo (Ctrl+Y)">
+            <uiControls:FolioIcon Data="{StaticResource IconRedo}" Size="13" />
+          </Button>
+
+          <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" Margin="5,0" />
+
+          <Button Classes="toolbar" Command="{Binding AddTextCommand}" Padding="7,4" ToolTip.Tip="Insert Text Box">
+            <StackPanel Orientation="Horizontal" Spacing="4">
+              <uiControls:FolioIcon Data="{StaticResource IconType}" Size="12" />
+              <TextBlock Text="Text" FontSize="11.5" />
+            </StackPanel>
+          </Button>
+          <Button Classes="toolbar" Command="{Binding AddRectangleCommand}" Padding="7,4" ToolTip.Tip="Insert Rounded Card">
+            <StackPanel Orientation="Horizontal" Spacing="4">
+              <uiControls:FolioIcon Data="{StaticResource IconSquare}" Size="12" />
+              <TextBlock Text="Card" FontSize="11.5" />
+            </StackPanel>
+          </Button>
+          <Button Classes="toolbar" Command="{Binding AddEllipseCommand}" Padding="7,4" ToolTip.Tip="Insert Circle">
+            <StackPanel Orientation="Horizontal" Spacing="4">
+              <uiControls:FolioIcon Data="{StaticResource IconCircle}" Size="12" />
+              <TextBlock Text="Circle" FontSize="11.5" />
+            </StackPanel>
+          </Button>
+          <Button Classes="toolbar" Command="{Binding AddImageCommand}" Padding="7,4" ToolTip.Tip="Insert Image">
+            <StackPanel Orientation="Horizontal" Spacing="4">
+              <uiControls:FolioIcon Data="{StaticResource IconImage}" Size="12" />
+              <TextBlock Text="Image" FontSize="11.5" />
+            </StackPanel>
+          </Button>
+
+          <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" Margin="5,0" />
+
+          <TextBlock Text="Theme" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" VerticalAlignment="Center" Margin="2,0,4,0" />
+          <ComboBox ItemsSource="{x:Static vm:SlidesViewModel.ThemeNames}"
+                    SelectedItem="{Binding SelectedTheme}"
+                    Width="106" MinHeight="26" Padding="8,3" FontSize="11.5" VerticalAlignment="Center" />
+        </StackPanel>
+
+        <!-- Right: Present, Export PDF, Telemetry -->
+        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+          <Button Classes="primary" Command="{Binding PresentCommand}" Padding="10,4" MinHeight="26" ToolTip.Tip="Start Fullscreen Presentation (F5)">
+            <StackPanel Orientation="Horizontal" Spacing="5">
+              <uiControls:FolioIcon Data="{StaticResource IconPlay}" Size="12" Stroke="White" />
+              <TextBlock Text="Present" FontSize="11.5" FontWeight="SemiBold" />
+            </StackPanel>
+          </Button>
+          <Button Classes="toolbar" Command="{Binding ExportPdfCommand}" Padding="8,4" ToolTip.Tip="Export 16:9 PDF">
+            <StackPanel Orientation="Horizontal" Spacing="4">
+              <uiControls:FolioIcon Data="{StaticResource IconFilePdf}" Size="12" />
+              <TextBlock Text="PDF" FontSize="11.5" />
+            </StackPanel>
+          </Button>
+          <Border Background="{DynamicResource FolioSurfaceBg}" BorderBrush="{DynamicResource FolioBorderBrush}"
+                  BorderThickness="1" CornerRadius="6" Padding="9,4" VerticalAlignment="Center">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <Ellipse Width="6" Height="6" Fill="{DynamicResource FolioBadgeSlidesFg}" VerticalAlignment="Center" />
+              <TextBlock Text="{Binding TelemetryText}" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" />
+            </StackPanel>
+          </Border>
+        </StackPanel>
+      </Grid>
+    </Border>
+
+    <Border Grid.Row="1" Background="{DynamicResource FolioBorderBrush}" />
+
+    <!-- Row 2: Thumbnail Rail | Stage + Notes | Element Inspector -->
+    <Grid Grid.Row="2" ColumnDefinitions="184,1,*,1,224">
+      <!-- Left: Slide Thumbnails -->
+      <Grid Grid.Column="0" RowDefinitions="32,1,*" Background="{DynamicResource FolioSurfaceBg}">
+        <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="8,0">
+          <Button Grid.Column="0" Classes="toolbar" Command="{Binding AddSlideCommand}" Padding="6,2" MinHeight="22" HorizontalAlignment="Left">
+            <StackPanel Orientation="Horizontal" Spacing="4">
+              <uiControls:FolioIcon Data="{StaticResource IconPlus}" Size="11" />
+              <TextBlock Text="Slide" FontSize="11" />
+            </StackPanel>
+          </Button>
+          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="1" VerticalAlignment="Center">
+            <Button Classes="toolbar" Command="{Binding DuplicateSlideCommand}" Width="22" MinHeight="22" Padding="0" ToolTip.Tip="Duplicate Slide">
+              <uiControls:FolioIcon Data="{StaticResource IconCopy}" Size="11" />
+            </Button>
+            <Button Classes="toolbar" Command="{Binding MoveSlideUpCommand}" Width="20" MinHeight="22" Padding="0" ToolTip.Tip="Move Up">
+              <uiControls:FolioIcon Data="{StaticResource IconChevronUp}" Size="11" />
+            </Button>
+            <Button Classes="toolbar" Command="{Binding MoveSlideDownCommand}" Width="20" MinHeight="22" Padding="0" ToolTip.Tip="Move Down">
+              <uiControls:FolioIcon Data="{StaticResource IconChevronDown}" Size="11" />
+            </Button>
+            <Button Classes="toolbar" IsEnabled="{Binding CanDeleteSlide}" Command="{Binding DeleteSlideCommand}" Width="22" MinHeight="22" Padding="0" ToolTip.Tip="Delete Slide">
+              <uiControls:FolioIcon Data="{StaticResource IconTrash}" Size="11" />
+            </Button>
+          </StackPanel>
+        </Grid>
+        <Border Grid.Row="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
+        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+          <ItemsControl ItemsSource="{Binding Thumbnails}" Margin="8,10">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:SlideThumbnailItem">
+                <Button Classes="toolbar" Padding="4" Margin="0,0,0,8" Click="OnThumbnailClicked" Tag="{Binding Index}"
+                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                        Classes.active="{Binding IsActive}">
+                  <Grid ColumnDefinitions="16,*">
+                    <TextBlock Grid.Column="0" Text="{Binding NumberLabel}" FontSize="10" Foreground="{DynamicResource FolioTextMuted}" VerticalAlignment="Top" Margin="0,2,0,0" />
+                    <Border Grid.Column="1" CornerRadius="4" ClipToBounds="True" BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1" Height="78">
+                      <slideControls:SlideCanvasControl Slide="{Binding Slide}" RenderVersion="{Binding Version}" IsInteractive="False" />
+                    </Border>
+                  </Grid>
+                </Button>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
+      </Grid>
+
+      <Border Grid.Column="1" Background="{DynamicResource FolioBorderBrush}" />
+
+      <!-- Center: 16:9 Stage + Speaker Notes -->
+      <Grid Grid.Column="2" RowDefinitions="*,1,76" Background="{DynamicResource FolioCanvasBg}">
+        <Viewbox Grid.Row="0" Margin="32,26" Stretch="Uniform" StretchDirection="Both">
+          <Border Width="960" Height="540" CornerRadius="4" ClipToBounds="True"
+                  BoxShadow="0 14 42 0 #55000000"
+                  BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1">
+            <Panel>
+              <slideControls:SlideCanvasControl x:Name="StageCanvas"
+                                                Width="960" Height="540"
+                                                Slide="{Binding ActiveSlide}"
+                                                RenderVersion="{Binding RenderVersion}"
+                                                SelectedElementId="{Binding SelectedElementId, Mode=TwoWay}"
+                                                IsInteractive="True" />
+              <Canvas IsHitTestVisible="{Binding #InlineTextBox.IsVisible}">
+                <TextBox x:Name="InlineTextBox" IsVisible="False"
+                         AcceptsReturn="True" TextWrapping="Wrap"
+                         Background="#EE0F172A" Foreground="White"
+                         BorderBrush="#2DD4BF" BorderThickness="2" Padding="8,6"
+                         LostFocus="OnInlineTextLostFocus" KeyDown="OnInlineTextKeyDown" />
+              </Canvas>
+            </Panel>
+          </Border>
+        </Viewbox>
+
+        <Border Grid.Row="1" Background="{DynamicResource FolioBorderBrush}" />
+
+        <Border Grid.Row="2" Background="{DynamicResource FolioSurfaceBg}" Padding="14,6">
+          <Grid RowDefinitions="Auto,*">
+            <TextBlock Grid.Row="0" Text="SPEAKER NOTES" FontSize="9" FontWeight="SemiBold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+            <TextBox Grid.Row="1" Text="{Binding SpeakerNotes}" AcceptsReturn="True" TextWrapping="Wrap"
+                     Watermark="Add speaker notes for this slide..."
+                     FontSize="12" BorderThickness="0" Background="Transparent" Padding="0,3" />
+          </Grid>
+        </Border>
+      </Grid>
+
+      <Border Grid.Column="3" Background="{DynamicResource FolioBorderBrush}" />
+
+      <!-- Right: Element Inspector -->
+      <Border Grid.Column="4" Background="{DynamicResource FolioSurfaceBg}">
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+          <StackPanel Margin="12,12" Spacing="12">
+            <TextBlock Text="ELEMENT" FontSize="9.5" FontWeight="SemiBold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+            <TextBlock IsVisible="{Binding !HasSelectedElement}"
+                       Text="Click any element on the slide to move, resize, or style it. Double-click text to edit inline."
+                       FontSize="11.5" TextWrapping="Wrap" LineHeight="17" Foreground="{DynamicResource FolioTextMuted}" />
+
+            <StackPanel IsVisible="{Binding HasSelectedElement}" Spacing="10">
+              <StackPanel IsVisible="{Binding IsSelectedTextCapable}" Spacing="8">
+                <TextBox Text="{Binding SelectedElementText}" AcceptsReturn="True" TextWrapping="Wrap"
+                         MinHeight="64" MaxHeight="140" FontSize="11.5" Watermark="Element text..." />
+                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
+                  <ComboBox Grid.Column="0" ItemsSource="{x:Static vm:SlidesViewModel.FontSizeOptions}"
+                            SelectedItem="{Binding SelectedFontSize}" MinHeight="26" Padding="6,2" FontSize="11" HorizontalAlignment="Stretch" />
+                  <Button Grid.Column="1" Classes="toolbar" Classes.active="{Binding IsSelectedBold}" Command="{Binding ToggleBoldCommand}" Content="B" FontWeight="Bold" Width="26" Padding="0" />
+                  <Button Grid.Column="2" Classes="toolbar" Classes.active="{Binding IsSelectedItalic}" Command="{Binding ToggleItalicCommand}" Content="I" FontStyle="Italic" Width="26" Padding="0" />
+                </Grid>
+                <UniformGrid Columns="3">
+                  <Button Classes="toolbar" Command="{Binding SetAlignmentCommand}" CommandParameter="Left" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Margin="0,0,2,0">
+                    <uiControls:FolioIcon Data="{StaticResource IconAlignLeft}" Size="12" />
+                  </Button>
+                  <Button Classes="toolbar" Command="{Binding SetAlignmentCommand}" CommandParameter="Center" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Margin="1,0">
+                    <uiControls:FolioIcon Data="{StaticResource IconAlignCenter}" Size="12" />
+                  </Button>
+                  <Button Classes="toolbar" Command="{Binding SetAlignmentCommand}" CommandParameter="Right" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Margin="2,0,0,0">
+                    <uiControls:FolioIcon Data="{StaticResource IconAlignRight}" Size="12" />
+                  </Button>
+                </UniformGrid>
+                <TextBlock Text="TEXT COLOR" FontSize="9.5" FontWeight="SemiBold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+                <StackPanel Orientation="Horizontal" Spacing="4">
+                  <Button Classes="toolbar" Width="22" Height="22" MinHeight="22" Padding="0" Command="{Binding SetTextColorCommand}" CommandParameter="#F8FAFC"><Ellipse Width="12" Height="12" Fill="#F8FAFC" Stroke="#64748B" StrokeThickness="1" /></Button>
+                  <Button Classes="toolbar" Width="22" Height="22" MinHeight="22" Padding="0" Command="{Binding SetTextColorCommand}" CommandParameter="#0F172A"><Ellipse Width="12" Height="12" Fill="#0F172A" Stroke="#64748B" StrokeThickness="1" /></Button>
+                  <Button Classes="toolbar" Width="22" Height="22" MinHeight="22" Padding="0" Command="{Binding SetTextColorCommand}" CommandParameter="#2DD4BF"><Ellipse Width="12" Height="12" Fill="#2DD4BF" /></Button>
+                  <Button Classes="toolbar" Width="22" Height="22" MinHeight="22" Padding="0" Command="{Binding SetTextColorCommand}" CommandParameter="#60A5FA"><Ellipse Width="12" Height="12" Fill="#60A5FA" /></Button>
+                  <Button Classes="toolbar" Width="22" Height="22" MinHeight="22" Padding="0" Command="{Binding SetTextColorCommand}" CommandParameter="#FBBF24"><Ellipse Width="12" Height="12" Fill="#FBBF24" /></Button>
+                  <Button Classes="toolbar" Width="22" Height="22" MinHeight="22" Padding="0" Command="{Binding SetTextColorCommand}" CommandParameter="#F87171"><Ellipse Width="12" Height="12" Fill="#F87171" /></Button>
+                </StackPanel>
+                <TextBlock Text="SHAPE FILL" FontSize="9.5" FontWeight="SemiBold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+                <StackPanel Orientation="Horizontal" Spacing="4">
+                  <Button Classes="toolbar" Width="22" Height="22" MinHeight="22" Padding="0" Command="{Binding SetFillColorCommand}" CommandParameter="none" Content="×" FontSize="11" />
+                  <Button Classes="toolbar" Width="22" Height="22" MinHeight="22" Padding="0" Command="{Binding SetFillColorCommand}" CommandParameter="#1E293B"><Ellipse Width="12" Height="12" Fill="#1E293B" Stroke="#64748B" StrokeThickness="1" /></Button>
+                  <Button Classes="toolbar" Width="22" Height="22" MinHeight="22" Padding="0" Command="{Binding SetFillColorCommand}" CommandParameter="#2DD4BF"><Ellipse Width="12" Height="12" Fill="#2DD4BF" /></Button>
+                  <Button Classes="toolbar" Width="22" Height="22" MinHeight="22" Padding="0" Command="{Binding SetFillColorCommand}" CommandParameter="#4F8CFF"><Ellipse Width="12" Height="12" Fill="#4F8CFF" /></Button>
+                  <Button Classes="toolbar" Width="22" Height="22" MinHeight="22" Padding="0" Command="{Binding SetFillColorCommand}" CommandParameter="#A78BFA"><Ellipse Width="12" Height="12" Fill="#A78BFA" /></Button>
+                  <Button Classes="toolbar" Width="22" Height="22" MinHeight="22" Padding="0" Command="{Binding SetFillColorCommand}" CommandParameter="#F59E0B"><Ellipse Width="12" Height="12" Fill="#F59E0B" /></Button>
+                </StackPanel>
+              </StackPanel>
+
+              <Button Classes="toolbar" Command="{Binding DeleteSelectedElementCommand}" Content="Delete Element"
+                      HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                      BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1" FontSize="11" Padding="6,4" />
+            </StackPanel>
+          </StackPanel>
+        </ScrollViewer>
+      </Border>
+    </Grid>
+  </Grid>
+</UserControl>

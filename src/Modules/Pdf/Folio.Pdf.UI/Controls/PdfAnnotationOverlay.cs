@@ -455,6 +455,19 @@ public sealed class PdfAnnotationOverlay : Control, ICustomHitTest
                 context.DrawGeometry(null, pen, geo);
                 break;
 
+            case ImageStampAnnotation img when img.ImageBytes.Length > 0:
+            {
+                try
+                {
+                    using var ms = new MemoryStream(img.ImageBytes);
+                    using var bmp = new Avalonia.Media.Imaging.Bitmap(ms);
+                    var ir = new Rect(img.Rect.X * w, img.Rect.Y * h, img.Rect.Width * w, img.Rect.Height * h);
+                    context.DrawImage(bmp, ir);
+                }
+                catch { /* ignore corrupt embedded bytes */ }
+                break;
+            }
+
             case RedactionAnnotation red:
                 var box = new Rect(red.Rect.X * w, red.Rect.Y * h, red.Rect.Width * w, red.Rect.Height * h);
                 context.DrawRectangle(RedactFillBrush, RedactBorderPen, box);
@@ -485,6 +498,7 @@ public sealed class PdfAnnotationOverlay : Control, ICustomHitTest
         HighlightAnnotation h => h.Rect,
         RectAnnotation r => r.Rect,
         EllipseAnnotation el => el.Rect,
+        ImageStampAnnotation img => img.Rect,
         RedactionAnnotation d => d.Rect,
         ArrowAnnotation a => NormalizedRect.FromPoints(a.Start, a.End),
         StampAnnotation s => new NormalizedRect(s.X, s.Y, Math.Clamp(s.Label.Length * 0.015 + 0.04, 0.1, 0.4), 0.045),

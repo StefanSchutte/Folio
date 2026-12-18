@@ -50,10 +50,20 @@
               <TextBlock Text="Crop" FontSize="11.5" />
             </StackPanel>
           </Button>
-          <Button Classes="primary" IsVisible="{Binding IsCropMode}" Command="{Binding ApplyCropCommand}"
-                  Padding="9,3" MinHeight="24" FontSize="11" Content="Apply" />
-          <Button Classes="toolbar" IsVisible="{Binding IsCropMode}" Command="{Binding CancelCropCommand}"
-                  Padding="8,3" MinHeight="24" FontSize="11" Content="Cancel" />
+          <Button Classes="toolbar" Classes.active="{Binding IsCompareMode}" Command="{Binding ToggleCompareCommand}" Padding="7,4" ToolTip.Tip="Before / After Split Compare">
+            <StackPanel Orientation="Horizontal" Spacing="4">
+              <uiControls:FolioIcon Data="{StaticResource IconColumns}" Size="13" />
+              <TextBlock Text="Compare" FontSize="11" />
+            </StackPanel>
+          </Button>
+          <StackPanel Orientation="Horizontal" Spacing="2" IsVisible="{Binding IsCropMode}" Margin="4,0,0,0">
+            <Button Classes="toolbar" Command="{Binding SetCropRatioCommand}" CommandParameter="Free" Content="Free" FontSize="10" MinHeight="22" Padding="5,2" />
+            <Button Classes="toolbar" Command="{Binding SetCropRatioCommand}" CommandParameter="1:1" Content="1:1" FontSize="10" MinHeight="22" Padding="5,2" />
+            <Button Classes="toolbar" Command="{Binding SetCropRatioCommand}" CommandParameter="4:3" Content="4:3" FontSize="10" MinHeight="22" Padding="5,2" />
+            <Button Classes="toolbar" Command="{Binding SetCropRatioCommand}" CommandParameter="16:9" Content="16:9" FontSize="10" MinHeight="22" Padding="5,2" />
+            <Button Classes="primary" Command="{Binding ApplyCropCommand}" Padding="8,2" MinHeight="22" FontSize="10.5" Content="Apply" Margin="3,0,0,0" />
+            <Button Classes="toolbar" Command="{Binding CancelCropCommand}" Padding="6,2" MinHeight="22" FontSize="10.5" Content="Cancel" />
+          </StackPanel>
         </StackPanel>
 
         <!-- Center: Zoom Controls -->
@@ -119,9 +129,12 @@
       <Panel Grid.Column="0" Background="{DynamicResource FolioCanvasBg}">
         <photoControls:PhotoCanvasControl x:Name="Canvas"
                                           Image="{Binding DisplayBitmap}"
+                                          OriginalImage="{Binding OriginalBitmap}"
+                                          IsCompareMode="{Binding IsCompareMode}"
                                           Zoom="{Binding Zoom, Mode=OneWay}"
                                           IsCropMode="{Binding IsCropMode}"
-                                          CropRect="{Binding PendingCrop, Mode=TwoWay}" />
+                                          CropRect="{Binding PendingCrop, Mode=TwoWay}"
+                                          CropAspectRatio="{Binding CropAspectRatio}" />
 
         <!-- Floating Sibling Navigation (< / >) when viewing a folder image -->
         <Button IsVisible="{Binding CanNavigateSiblings}"

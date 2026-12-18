@@ -66,6 +66,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public Func<bool, IDocumentSession>? NewDocumentFactory { get; set; }
     public Func<bool, IDocumentSession>? NewWriterFactory { get; set; }
     public Func<bool, IDocumentSession>? NewPhotoFactory { get; set; }
+    public Func<bool, IDocumentSession>? NewSlidesFactory { get; set; }
 
     public bool HasOpenTabs => Tabs.Count > 0 && ActiveTab is { IsHome: false };
     public bool ShowWelcome => Tabs.Count == 0 || ActiveTab is { IsHome: true };
@@ -168,15 +169,29 @@ public sealed partial class MainWindowViewModel : ObservableObject
     }
 
     [RelayCommand]
-    public async Task CloseTabAsync(DocumentTabViewModel? tab)
+    public async Task<bool> CloseTabAsync(DocumentTabViewModel? tab)
     {
         tab ??= ActiveTab;
         if (tab is null)
-            return;
+            return true;
 
         var index = Tabs.IndexOf(tab);
         if (index < 0)
-            return;
+            return true;
+
+        if (!tab.IsHome && tab.IsDirty && tab.Session.CanSave)
+        {
+            var choice = await _fileDialogService.ShowConfirmUnsavedAsync(tab.Title);
+            if (choice == UnsavedChangesChoice.Cancel)
+                return false;
+            if (choice == UnsavedChangesChoice.Save)
+            {
+                ActiveTab = tab;
+                await SaveActiveAsync();
+                if (tab.IsDirty)
+                    return false; // user cancelled Save As or save failed
+            }
+        }
 
         Tabs.RemoveAt(index);
         if (ReferenceEquals(ActiveTab, tab))
@@ -187,6 +202,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         await tab.DisposeAsync();
         NotifyTabCollectionState();
         StatusMessage = Tabs.Count == 0 ? "Ready" : $"Viewing {ActiveTab?.Title}";
+        return true;
     }
 
     [RelayCommand]
@@ -234,6 +250,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     [RelayCommand]
     public void OpenSamplePhoto() => OpenCreatedSession(NewPhotoFactory, true, "Opened sample Landscape photo");
+
+    [RelayCommand]
+    public void NewSlides() => OpenCreatedSession(NewSlidesFactory, false, "Created new presentation");
+
+    [RelayCommand]
+    public void OpenSampleSlides() => OpenCreatedSession(NewSlidesFactory, true, "Opened sample Folio Suite Pitch deck");
 
     private void InsertOrReplaceHomeTab(DocumentTabViewModel newTab)
     {
@@ -325,10 +347,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
             new("file.home", "New Home Tab", "File", "Ctrl+T", _ => { OpenHomeTab(); return Task.CompletedTask; }),
             new("file.open", "Open File...", "File", "Ctrl+O", _ => OpenFileDialogAsync()),
             new("file.newWriter", "New Word Document (.docx)", "File", null, _ => { NewWriterDocument(); return Task.CompletedTask; }, () => NewWriterFactory is not null),
+            new("file.newSlides", "New Presentation (.pptx)", "File", null, _ => { NewSlides(); return Task.CompletedTask; }, () => NewSlidesFactory is not null),
             new("file.newSheet", "New Spreadsheet", "File", null, _ => { NewSpreadsheet(); return Task.CompletedTask; }, () => NewSpreadsheetFactory is not null),
             new("file.newDoc", "New Markdown Document", "File", null, _ => { NewDocument(); return Task.CompletedTask; }, () => NewDocumentFactory is not null),
             new("file.sampleSheet", "Open Sample Budget Spreadsheet", "File", null, _ => { OpenSampleSpreadsheet(); return Task.CompletedTask; }, () => NewSpreadsheetFactory is not null),
             new("file.sampleWriter", "Open Sample Project Proposal", "File", null, _ => { OpenSampleWriterDocument(); return Task.CompletedTask; }, () => NewWriterFactory is not null),
+            new("file.sampleSlides", "Open Sample Pitch Deck", "File", null, _ => { OpenSampleSlides(); return Task.CompletedTask; }, () => NewSlidesFactory is not null),
             new("file.sampleDoc", "Open Sample Markdown Brief", "File", null, _ => { OpenSampleDocument(); return Task.CompletedTask; }, () => NewDocumentFactory is not null),
             new("file.samplePhoto", "Open Sample Photo", "File", null, _ => { OpenSamplePhoto(); return Task.CompletedTask; }, () => NewPhotoFactory is not null),
             new("file.save", "Save", "File", "Ctrl+S", _ => SaveActiveAsync(), () => ActiveTab?.Session.CanSave == true),
@@ -394,6 +418,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 "folio.docs" => ".md",
                 "folio.writer" => ".docx",
                 "folio.photos" => ".png",
+                "folio.slides" => ".pptx",
                 _ => ".pdf"
             };
         }

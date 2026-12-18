@@ -13,9 +13,18 @@ public interface IDocumentViewFactory
     Control CreateView(IDocumentSession session);
 }
 
+public enum UnsavedChangesChoice
+{
+    Save,
+    DontSave,
+    Cancel
+}
+
 public interface IFileDialogService
 {
     Task<string?> ShowOpenFileAsync(IReadOnlyList<string> extensions);
     Task<string?> ShowSaveFileAsync(string defaultFileName, string extension);
     Task<string?> ShowOpenFolderAsync(string title = "Select Folder");
+    Task<UnsavedChangesChoice> ShowConfirmUnsavedAsync(string documentTitle)
+        => Task.FromResult(UnsavedChangesChoice.DontSave);
 }

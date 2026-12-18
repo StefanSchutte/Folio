@@ -102,6 +102,8 @@
                   <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
                           Command="{Binding ExportCurrentPagePngCommand}" Content="Current Page as PNG..." />
                   <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                          Command="{Binding ExportAllPagesPngCommand}" Content="All Pages as PNGs..." />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
                           Command="{Binding ExtractAllTextCommand}" Content="Extract All Text (.txt)..." />
                 </StackPanel>
               </Flyout>
@@ -269,6 +271,24 @@
           </Button>
           <Button Classes="toolbar" Command="{Binding RotateRightCommand}" Width="26" Padding="0" ToolTip.Tip="Rotate Page Right">
             <uiControls:FolioIcon Data="{StaticResource IconRotateCw}" Size="13" />
+          </Button>
+          <Button Classes="toolbar" Command="{Binding InsertImageStampCommand}" Width="26" Padding="0" ToolTip.Tip="Insert Signature / Image Stamp">
+            <uiControls:FolioIcon Data="{StaticResource IconImage}" Size="13" />
+          </Button>
+          <Button Classes="toolbar" Classes.active="{Binding HasPassword}" Width="26" Padding="0" ToolTip.Tip="Password-Protect PDF on Save">
+            <uiControls:FolioIcon Data="{StaticResource IconLock}" Size="13" />
+            <Button.Flyout>
+              <Flyout Placement="BottomEdgeAlignedRight" FlyoutPresenterClasses="folio-popover">
+                <StackPanel Width="225" Spacing="10">
+                  <TextBlock Text="PROTECT PDF (ON SAVE)" FontSize="10" FontWeight="Bold" LetterSpacing="0.9" Foreground="{DynamicResource FolioTextMuted}" />
+                  <TextBox Classes="compact" PasswordChar="•" Text="{Binding PasswordInput}" HorizontalContentAlignment="Left" Watermark="Open password..." />
+                  <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
+                    <Button Classes="toolbar" Content="Clear" Command="{Binding ClearPasswordCommand}" />
+                    <Button Classes="primary" Content="Set Password" Command="{Binding ApplyPasswordCommand}" Padding="10,5" FontSize="11.5" />
+                  </StackPanel>
+                </StackPanel>
+              </Flyout>
+            </Button.Flyout>
           </Button>
           <Button Classes="toolbar" Command="{Binding InsertPdfCommand}" Padding="7,4" ToolTip.Tip="Insert / Merge Another PDF">
             <StackPanel Orientation="Horizontal" Spacing="4">

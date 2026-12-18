@@ -91,6 +91,11 @@ public sealed record StampAnnotation(
     string Label,
     string ColorHex = "#DC2626") : PdfAnnotation(Id);
 
+public sealed record ImageStampAnnotation(
+    string Id,
+    NormalizedRect Rect,
+    byte[] ImageBytes) : PdfAnnotation(Id);
+
 public sealed record PdfBookmarkItem(string Title, int PageNumber, int Level)
 {
     public double Indent => Level * 12.0;
@@ -235,5 +240,7 @@ public sealed class PdfDocumentModel
     public List<PdfBookmarkItem> Bookmarks { get; } = [];
     public PdfWatermarkOptions? Watermark { get; set; }
     public bool AddPageNumbers { get; set; }
+    public string? UserPassword { get; set; }
+    public string? OwnerPassword { get; set; }
     public bool HasPendingRedactions => Pages.Any(p => p.HasRedactions);
 }

@@ -101,6 +101,49 @@ public sealed class SheetModel
         LoadBulk(rebuilt, rebuiltStyles);
     }
 
+    public (Dictionary<CellAddress, string> Cells, Dictionary<CellAddress, CellStyle> Styles) CreateSnapshot()
+        => (new Dictionary<CellAddress, string>(_raw), new Dictionary<CellAddress, CellStyle>(_styles));
+
+    public void InsertRow(int atRow)
+    {
+        var cells = _raw.Select(kv => new KeyValuePair<CellAddress, string>(
+            kv.Key.Row >= atRow ? new CellAddress(kv.Key.Row + 1, kv.Key.Column) : kv.Key, kv.Value)).ToList();
+        var styles = _styles.ToDictionary(
+            kv => kv.Key.Row >= atRow ? new CellAddress(kv.Key.Row + 1, kv.Key.Column) : kv.Key,
+            kv => kv.Value);
+        LoadBulk(cells, styles);
+    }
+
+    public void DeleteRow(int atRow)
+    {
+        var cells = _raw.Where(kv => kv.Key.Row != atRow).Select(kv => new KeyValuePair<CellAddress, string>(
+            kv.Key.Row > atRow ? new CellAddress(kv.Key.Row - 1, kv.Key.Column) : kv.Key, kv.Value)).ToList();
+        var styles = _styles.Where(kv => kv.Key.Row != atRow).ToDictionary(
+            kv => kv.Key.Row > atRow ? new CellAddress(kv.Key.Row - 1, kv.Key.Column) : kv.Key,
+            kv => kv.Value);
+        LoadBulk(cells, styles);
+    }
+
+    public void InsertColumn(int atCol)
+    {
+        var cells = _raw.Select(kv => new KeyValuePair<CellAddress, string>(
+            kv.Key.Column >= atCol ? new CellAddress(kv.Key.Row, kv.Key.Column + 1) : kv.Key, kv.Value)).ToList();
+        var styles = _styles.ToDictionary(
+            kv => kv.Key.Column >= atCol ? new CellAddress(kv.Key.Row, kv.Key.Column + 1) : kv.Key,
+            kv => kv.Value);
+        LoadBulk(cells, styles);
+    }
+
+    public void DeleteColumn(int atCol)
+    {
+        var cells = _raw.Where(kv => kv.Key.Column != atCol).Select(kv => new KeyValuePair<CellAddress, string>(
+            kv.Key.Column > atCol ? new CellAddress(kv.Key.Row, kv.Key.Column - 1) : kv.Key, kv.Value)).ToList();
+        var styles = _styles.Where(kv => kv.Key.Column != atCol).ToDictionary(
+            kv => kv.Key.Column > atCol ? new CellAddress(kv.Key.Row, kv.Key.Column - 1) : kv.Key,
+            kv => kv.Value);
+        LoadBulk(cells, styles);
+    }
+
     public IReadOnlySet<CellAddress> SetCell(CellAddress address, string? rawInput)
     {
         var sw = Stopwatch.StartNew();

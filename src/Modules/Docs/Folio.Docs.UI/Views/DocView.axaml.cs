@@ -30,6 +30,69 @@ public partial class DocView : UserControl
             WrapSelection("*", "*", "italic text");
             e.Handled = true;
         }
+        else if (e.Key == Key.F)
+        {
+            OpenFindBar();
+            e.Handled = true;
+        }
+    }
+
+    private void OpenFindBar()
+    {
+        FindBar.IsVisible = true;
+        FindBox.Focus();
+        FindBox.SelectAll();
+    }
+
+    private void OnOpenFind(object? sender, RoutedEventArgs e) => OpenFindBar();
+    private void OnCloseFind(object? sender, RoutedEventArgs e) { FindBar.IsVisible = false; EditorBox.Focus(); }
+    private void OnFindBoxKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter) { FindNextMatch(); e.Handled = true; }
+        else if (e.Key == Key.Escape) { FindBar.IsVisible = false; EditorBox.Focus(); e.Handled = true; }
+    }
+    private void OnFindNext(object? sender, RoutedEventArgs e) => FindNextMatch();
+
+    private void FindNextMatch()
+    {
+        var query = FindBox.Text ?? string.Empty;
+        var text = EditorBox.Text ?? string.Empty;
+        if (string.IsNullOrEmpty(query) || string.IsNullOrEmpty(text)) { FindStatusText.Text = string.Empty; return; }
+        var start = Math.Clamp(Math.Max(EditorBox.SelectionStart, EditorBox.SelectionEnd), 0, text.Length);
+        var idx = text.IndexOf(query, start, StringComparison.OrdinalIgnoreCase);
+        if (idx < 0 && start > 0) idx = text.IndexOf(query, 0, StringComparison.OrdinalIgnoreCase);
+        if (idx < 0) { FindStatusText.Text = "0"; return; }
+        EditorBox.SelectionStart = idx;
+        EditorBox.SelectionEnd = idx + query.Length;
+        EditorBox.CaretIndex = idx + query.Length;
+        FindStatusText.Text = "Found";
+    }
+
+    private void OnReplaceOne(object? sender, RoutedEventArgs e)
+    {
+        var query = FindBox.Text ?? string.Empty;
+        var repl = ReplaceBox.Text ?? string.Empty;
+        var text = EditorBox.Text ?? string.Empty;
+        if (string.IsNullOrEmpty(query)) return;
+        var s = Math.Min(EditorBox.SelectionStart, EditorBox.SelectionEnd);
+        var len = Math.Abs(EditorBox.SelectionEnd - EditorBox.SelectionStart);
+        if (len == query.Length && string.Equals(text.Substring(s, len), query, StringComparison.OrdinalIgnoreCase))
+        {
+            EditorBox.Text = text[..s] + repl + text[(s + len)..];
+            EditorBox.SelectionStart = s + repl.Length;
+            EditorBox.SelectionEnd = s + repl.Length;
+        }
+        FindNextMatch();
+    }
+
+    private void OnReplaceAll(object? sender, RoutedEventArgs e)
+    {
+        var query = FindBox.Text ?? string.Empty;
+        var repl = ReplaceBox.Text ?? string.Empty;
+        var text = EditorBox.Text ?? string.Empty;
+        if (string.IsNullOrEmpty(query) || string.IsNullOrEmpty(text)) return;
+        EditorBox.Text = text.Replace(query, repl, StringComparison.OrdinalIgnoreCase);
+        FindStatusText.Text = "Done";
     }
 
     private DocViewModel? ViewModel => DataContext as DocViewModel;

@@ -139,6 +139,26 @@ public sealed class PdfDocumentSession : IDocumentSession
         ExecuteEdit(new UpdateMetadataCommand(Model, title, author, subject), notifyPages: false);
     }
 
+    public void SetPassword(string? userPassword, string? ownerPassword = null)
+    {
+        Model.UserPassword = string.IsNullOrEmpty(userPassword) ? null : userPassword;
+        Model.OwnerPassword = string.IsNullOrEmpty(ownerPassword) ? null : ownerPassword;
+        _mutationVersion++;
+        StateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public async Task ExportAllPagesAsPngAsync(string outputFolder, int dpi = 150, CancellationToken cancellationToken = default)
+    {
+        Directory.CreateDirectory(outputFolder);
+        var baseName = Path.GetFileNameWithoutExtension(Title);
+        for (var i = 0; i < PageCount; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var dest = Path.Combine(outputFolder, string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{baseName}_page_{i + 1:000}.png"));
+            await ExportPageAsPngAsync(i, dest, dpi, cancellationToken);
+        }
+    }
+
     public void SetAddPageNumbers(bool enabled)
     {
         if (Model.AddPageNumbers == enabled) return;
@@ -255,11 +275,25 @@ public sealed class PdfDocumentSession : IDocumentSession
             concreteSearch.InvalidateFile(fullDest);
         }
 
+        if (!string.IsNullOrEmpty(Model.UserPassword) || !string.IsNullOrEmpty(Model.OwnerPassword))
+        {
+            Model.FilePath = fullDest;
+            Model.UserPassword = null;
+            Model.OwnerPassword = null;
+            CommandHistory.Clear();
+            _mutationVersion = 0;
+            _cleanMutationVersion = 0;
+            StateChanged?.Invoke(this, EventArgs.Empty);
+            return;
+        }
+
         var reloaded = await _loader.LoadAsync(fullDest, cancellationToken);
         Model.FilePath = reloaded.FilePath;
         Model.Metadata = reloaded.Metadata;
         Model.Watermark = null;
         Model.AddPageNumbers = false;
+        Model.UserPassword = null;
+        Model.OwnerPassword = null;
         Model.Bookmarks.Clear();
         Model.Bookmarks.AddRange(reloaded.Bookmarks);
         Model.Pages.Clear();

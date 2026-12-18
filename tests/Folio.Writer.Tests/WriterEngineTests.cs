@@ -135,6 +135,34 @@ public sealed class WriterEngineTests : IDisposable
         Assert.False(block.Bold);
     }
 
+    [Fact]
+    public async Task WriterSession_UndoRedoAndImageRoundTripWork()
+    {
+        Directory.CreateDirectory(_tempDir);
+        var path = Path.Combine(_tempDir, "with_image.docx");
+
+        // Minimal valid 1x1 PNG
+        var tinyPng = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==");
+
+        await using var session = WriterDocumentModule.CreateNew(withSample: false);
+        var initialCount = session.Model.Blocks.Count;
+        session.ExecuteSnapshotCommand("Add Image", () =>
+        {
+            var img = WriterBlock.Create(WriterBlockKind.Image);
+            img.ImageBytes = tinyPng;
+            session.Model.Blocks.Add(img);
+        });
+        Assert.Equal(initialCount + 1, session.Model.Blocks.Count);
+        Assert.True(session.Undo());
+        Assert.Equal(initialCount, session.Model.Blocks.Count);
+        Assert.True(session.Redo());
+        Assert.Equal(initialCount + 1, session.Model.Blocks.Count);
+
+        await session.SaveAsAsync(path);
+        var loaded = DocxSerializer.Load(path);
+        Assert.Contains(loaded.Blocks, b => b.Kind == WriterBlockKind.Image && b.ImageBytes is { Length: > 20 });
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_tempDir))

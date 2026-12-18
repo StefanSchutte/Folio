@@ -33,7 +33,7 @@ public sealed partial class WriterTableCellViewModel : ObservableObject
     partial void OnValueChanged(string value) => _onValueChanged(Row, Column, value ?? string.Empty);
 }
 
-public sealed partial class WriterBlockViewModel : ObservableObject
+public sealed partial class WriterBlockViewModel : ObservableObject, IDisposable
 {
     private readonly Action _onChanged;
     private bool _suppressNotify;
@@ -66,9 +66,31 @@ public sealed partial class WriterBlockViewModel : ObservableObject
 
     public bool IsDivider => Model.Kind == WriterBlockKind.Divider;
     public bool IsTable => Model.Kind == WriterBlockKind.Table;
-    public bool IsTextBlock => !IsDivider && !IsTable;
+    public bool IsImage => Model.Kind == WriterBlockKind.Image;
+    public bool IsTextBlock => !IsDivider && !IsTable && !IsImage;
     public bool IsListItem => Model.Kind is WriterBlockKind.BulletItem or WriterBlockKind.NumberedItem;
     public bool IsQuote => Model.Kind == WriterBlockKind.Quote;
+    public bool IsUnderlined => Model.Underline;
+    public bool IsStruck => Model.Strikethrough;
+
+    private Avalonia.Media.Imaging.Bitmap? _cachedBitmap;
+    public Avalonia.Media.Imaging.Bitmap? ImageBitmap
+    {
+        get
+        {
+            if (!IsImage || Model.ImageBytes is not { Length: > 0 }) return null;
+            if (_cachedBitmap is null)
+            {
+                try
+                {
+                    using var ms = new MemoryStream(Model.ImageBytes);
+                    _cachedBitmap = new Avalonia.Media.Imaging.Bitmap(ms);
+                }
+                catch { return null; }
+            }
+            return _cachedBitmap;
+        }
+    }
 
     public FontFamily AvaloniaFontFamily => Model.FontFamily switch
     {
@@ -196,9 +218,12 @@ public sealed partial class WriterBlockViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(IsDivider));
         OnPropertyChanged(nameof(IsTable));
+        OnPropertyChanged(nameof(IsImage));
         OnPropertyChanged(nameof(IsTextBlock));
         OnPropertyChanged(nameof(IsListItem));
         OnPropertyChanged(nameof(IsQuote));
+        OnPropertyChanged(nameof(IsUnderlined));
+        OnPropertyChanged(nameof(IsStruck));
         OnPropertyChanged(nameof(AvaloniaFontFamily));
         OnPropertyChanged(nameof(DisplayFontSize));
         OnPropertyChanged(nameof(DisplayLineHeight));
@@ -212,5 +237,11 @@ public sealed partial class WriterBlockViewModel : ObservableObject
         OnPropertyChanged(nameof(QuotePadding));
         OnPropertyChanged(nameof(Watermark));
         OnPropertyChanged(nameof(ColumnCount));
+    }
+
+    public void Dispose()
+    {
+        _cachedBitmap?.Dispose();
+        _cachedBitmap = null;
     }
 }

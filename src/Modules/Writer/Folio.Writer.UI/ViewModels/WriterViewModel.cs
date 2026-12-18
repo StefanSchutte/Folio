@@ -44,6 +44,28 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
         9, 10, 10.5, 11.5, 12, 13.5, 14.5, 16, 18, 22, 26, 32
     ];
 
+    public static IReadOnlyList<double> LineSpacingOptions { get; } =
+    [
+        1.15, 1.45, 1.75, 2.0
+    ];
+
+    [ObservableProperty]
+    private double _selectedLineSpacing = 1.45;
+
+    [ObservableProperty]
+    private bool _isFindOpen;
+
+    [ObservableProperty]
+    private string _findQuery = string.Empty;
+
+    [ObservableProperty]
+    private string _replaceQuery = string.Empty;
+
+    [ObservableProperty]
+    private string _findStatus = string.Empty;
+
+    private int _findBlockIndex = -1;
+
     [ObservableProperty]
     private WriterBlockViewModel? _activeBlock;
 
@@ -95,6 +117,8 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
         _fileDialogService = fileDialogService;
         _openFileInShell = openFileInShell;
         _session.StateChanged += OnSessionStateChanged;
+        _session.BlocksReplaced += OnSessionBlocksReplaced;
+        _selectedLineSpacing = session.Model.LineSpacing;
 
         RebuildBlocks();
         if (Blocks.Count > 0)
@@ -104,8 +128,106 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
 
     public ObservableCollection<WriterBlockViewModel> Blocks { get; } = [];
     public bool IsDirty => _session.IsDirty;
+    public bool CanUndo => _session.CommandHistory.CanUndo;
+    public bool CanRedo => _session.CommandHistory.CanRedo;
 
     public event EventHandler<WriterBlockViewModel>? FocusBlockRequested;
+    public event EventHandler? FocusFindRequested;
+
+    partial void OnSelectedLineSpacingChanged(double value)
+    {
+        if (_syncingRibbon || value < 1.0) return;
+        _session.ExecuteSnapshotCommand("Change Line Spacing", () =>
+        {
+            _session.Model.LineSpacing = value;
+            foreach (var b in Blocks) b.LineSpacing = value;
+        });
+    }
+
+    [RelayCommand] public void Undo() => _session.Undo();
+    [RelayCommand] public void Redo() => _session.Redo();
+
+    [RelayCommand]
+    public async Task InsertImageAsync()
+    {
+        var path = await _fileDialogService.ShowOpenFileAsync([".png", ".jpg", ".jpeg"]);
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
+        var bytes = await File.ReadAllBytesAsync(path);
+        var idx = ActiveBlock is not null ? Blocks.IndexOf(ActiveBlock) : Blocks.Count - 1;
+        if (idx < 0) idx = Blocks.Count - 1;
+        var insertAt = idx + 1;
+        var model = WriterBlock.Create(WriterBlockKind.Image);
+        model.ImageBytes = bytes;
+        _session.ExecuteSnapshotCommand("Insert Image", () =>
+        {
+            _session.Model.Blocks.Insert(insertAt, model);
+        });
+        var vm = new WriterBlockViewModel(model, _session.Model.LineSpacing, OnDocumentMutated);
+        Blocks.Insert(insertAt, vm);
+        SelectBlock(vm);
+        UpdateTelemetry();
+    }
+
+    [RelayCommand]
+    public void OpenFind()
+    {
+        IsFindOpen = true;
+        FocusFindRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    [RelayCommand]
+    public void CloseFind() { IsFindOpen = false; FindStatus = string.Empty; }
+
+    [RelayCommand]
+    public void FindNext()
+    {
+        if (string.IsNullOrEmpty(FindQuery) || Blocks.Count == 0) { FindStatus = string.Empty; return; }
+        for (var step = 1; step <= Blocks.Count; step++)
+        {
+            var i = (_findBlockIndex + step) % Blocks.Count;
+            if (Blocks[i].IsTextBlock && Blocks[i].Text.Contains(FindQuery, StringComparison.OrdinalIgnoreCase))
+            {
+                _findBlockIndex = i;
+                SelectBlock(Blocks[i]);
+                FocusBlockRequested?.Invoke(this, Blocks[i]);
+                FindStatus = $"Block {i + 1}";
+                return;
+            }
+        }
+        FindStatus = "0";
+    }
+
+    [RelayCommand]
+    public void ReplaceAll()
+    {
+        if (string.IsNullOrEmpty(FindQuery)) return;
+        var count = 0;
+        _session.ExecuteSnapshotCommand("Replace All", () =>
+        {
+            foreach (var b in Blocks)
+            {
+                if (!b.IsTextBlock || !b.Text.Contains(FindQuery, StringComparison.OrdinalIgnoreCase)) continue;
+                var updated = b.Text.Replace(FindQuery, ReplaceQuery ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+                b.SetTextSilently(updated);
+                count++;
+            }
+        });
+        UpdateTelemetry();
+        FindStatus = string.Create(CultureInfo.InvariantCulture, $"{count} blocks");
+    }
+
+    private void OnSessionBlocksReplaced(object? sender, EventArgs e)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            _syncingRibbon = true;
+            SelectedLineSpacing = _session.Model.LineSpacing;
+            _syncingRibbon = false;
+            RebuildBlocks();
+            if (Blocks.Count > 0) SelectBlock(Blocks[0]);
+            UpdateTelemetry();
+        });
+    }
 
     private void RebuildBlocks()
     {
@@ -305,12 +427,12 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
             model.FontFamily = ActiveBlock.Model.FontFamily;
 
         var insertAt = idx + 1;
-        _session.Model.Blocks.Insert(insertAt, model);
+        _session.ExecuteSnapshotCommand($"Insert {kind}", () => _session.Model.Blocks.Insert(insertAt, model));
         var vm = new WriterBlockViewModel(model, _session.Model.LineSpacing, OnDocumentMutated);
         Blocks.Insert(insertAt, vm);
         RefreshListMarkers();
         SelectBlock(vm);
-        OnDocumentMutated();
+        UpdateTelemetry();
         FocusBlockRequested?.Invoke(this, vm);
     }
 
@@ -372,12 +494,12 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
         if (ActiveBlock is null || Blocks.Count <= 1) return;
         var idx = Blocks.IndexOf(ActiveBlock);
         if (idx < 0) return;
-        _session.Model.Blocks.RemoveAt(idx);
+        _session.ExecuteSnapshotCommand("Delete Block", () => _session.Model.Blocks.RemoveAt(idx));
         Blocks.RemoveAt(idx);
         var next = Blocks[Math.Max(0, idx - 1)];
         SelectBlock(next);
         RefreshListMarkers();
-        OnDocumentMutated();
+        UpdateTelemetry();
         FocusBlockRequested?.Invoke(this, next);
     }
 
@@ -444,7 +566,12 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
 
     private void OnSessionStateChanged(object? sender, EventArgs e)
     {
-        Dispatcher.UIThread.Post(() => OnPropertyChanged(nameof(IsDirty)));
+        Dispatcher.UIThread.Post(() =>
+        {
+            OnPropertyChanged(nameof(IsDirty));
+            OnPropertyChanged(nameof(CanUndo));
+            OnPropertyChanged(nameof(CanRedo));
+        });
     }
 
     public IReadOnlyList<SuiteCommand> GetContextualCommands() =>
@@ -459,5 +586,6 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
     public void Dispose()
     {
         _session.StateChanged -= OnSessionStateChanged;
+        _session.BlocksReplaced -= OnSessionBlocksReplaced;
     }
 }

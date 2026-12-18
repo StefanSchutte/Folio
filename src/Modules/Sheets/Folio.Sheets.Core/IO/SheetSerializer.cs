@@ -103,7 +103,21 @@ public static class SheetSerializer
                     XLAlignmentHorizontalValues.Right => "right",
                     _ => null
                 };
-                var st = new CellStyle(Bold: cell.Style.Font.Bold, Italic: cell.Style.Font.Italic, Alignment: align, NumberFormat: numFmt);
+                string? textHex = null;
+                if (cell.Style.Font.FontColor.ColorType == XLColorType.Color)
+                {
+                    var fc = cell.Style.Font.FontColor.Color;
+                    if (!(fc.R == 0 && fc.G == 0 && fc.B == 0))
+                        textHex = $"#{fc.R:X2}{fc.G:X2}{fc.B:X2}";
+                }
+                string? fillHex = null;
+                if (cell.Style.Fill.PatternType == XLFillPatternValues.Solid && cell.Style.Fill.BackgroundColor.ColorType == XLColorType.Color)
+                {
+                    var bc = cell.Style.Fill.BackgroundColor.Color;
+                    if (bc.A > 0)
+                        fillHex = $"#{bc.R:X2}{bc.G:X2}{bc.B:X2}";
+                }
+                var st = new CellStyle(Bold: cell.Style.Font.Bold, Italic: cell.Style.Font.Italic, TextColorHex: textHex, FillColorHex: fillHex, Alignment: align, NumberFormat: numFmt);
                 if (!st.IsDefault)
                     styles[addr] = st;
             }
@@ -148,6 +162,14 @@ public static class SheetSerializer
                 var cell = ws.Cell(addr.Row + 1, addr.Column + 1);
                 cell.Style.Font.Bold = st.Bold;
                 cell.Style.Font.Italic = st.Italic;
+                if (!string.IsNullOrWhiteSpace(st.TextColorHex))
+                {
+                    try { cell.Style.Font.FontColor = XLColor.FromHtml(st.TextColorHex); } catch { /* ignore */ }
+                }
+                if (!string.IsNullOrWhiteSpace(st.FillColorHex))
+                {
+                    try { cell.Style.Fill.BackgroundColor = XLColor.FromHtml(st.FillColorHex); } catch { /* ignore */ }
+                }
                 if (st.Alignment == "left") cell.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Left;
                 else if (st.Alignment == "center") cell.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
                 else if (st.Alignment == "right") cell.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Right;

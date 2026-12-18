@@ -124,6 +124,15 @@ public sealed class PdfDocumentWriter(IPdfRenderScheduler renderScheduler) : IPd
                     }
                 }
 
+                if (!string.IsNullOrEmpty(model.UserPassword) || !string.IsNullOrEmpty(model.OwnerPassword))
+                {
+                    var sec = output.SecuritySettings;
+                    if (!string.IsNullOrEmpty(model.UserPassword)) sec.UserPassword = model.UserPassword;
+                    sec.OwnerPassword = string.IsNullOrEmpty(model.OwnerPassword) ? model.UserPassword! : model.OwnerPassword;
+                    sec.PermitPrint = true;
+                    sec.PermitExtractContent = true;
+                }
+
                 output.Save(tempPath);
             }
 
@@ -350,6 +359,13 @@ public sealed class PdfDocumentWriter(IPdfRenderScheduler renderScheduler) : IPd
                     };
                     var pts = ink.Points.Select(p => new XPoint(p.X * dispW, p.Y * dispH)).ToArray();
                     gfx.DrawLines(pen, pts);
+                    break;
+                }
+                case ImageStampAnnotation img when img.ImageBytes.Length > 0:
+                {
+                    using var ms = new MemoryStream(img.ImageBytes);
+                    using var xImg = XImage.FromStream(ms);
+                    gfx.DrawImage(xImg, img.Rect.X * dispW, img.Rect.Y * dispH, img.Rect.Width * dispW, img.Rect.Height * dispH);
                     break;
                 }
                 case RedactionAnnotation red when includeRedactions:
