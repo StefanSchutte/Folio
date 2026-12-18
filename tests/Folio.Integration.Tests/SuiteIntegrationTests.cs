@@ -1,6 +1,11 @@
+using Folio.Archive.Core;
+using Folio.Archive.Core.Services;
 using Folio.Core;
 using Folio.Core.Abstractions;
 using Folio.Core.Services;
+using Folio.Diff.Core;
+using Folio.Diff.Core.Engine;
+using Folio.Diff.Core.IO;
 using Folio.Docs.Core;
 using Folio.Docs.Core.Services;
 using Folio.Pdf.Core;
@@ -36,12 +41,16 @@ public sealed class SuiteIntegrationTests : IDisposable
         services.AddFolioWriterCore();
         services.AddFolioPhotosCore();
         services.AddFolioSlidesCore();
+        services.AddFolioArchiveCore();
+        services.AddFolioDiffCore();
         await using var sp = services.BuildServiceProvider();
 
-        // 1. Module registry has all 6 decoupled modules and all 14 extensions
+        // 1. Module registry has all 8 decoupled modules and all 20 extensions
         var modules = sp.GetRequiredService<IModuleRegistry>();
-        Assert.Equal(6, modules.Modules.Count);
-        Assert.Equal([".bmp", ".csv", ".docx", ".fsheet", ".gif", ".jpeg", ".jpg", ".md", ".pdf", ".png", ".pptx", ".txt", ".webp", ".xlsx"], modules.GetAllSupportedExtensions());
+        Assert.Equal(8, modules.Modules.Count);
+        Assert.Equal(
+            [".bmp", ".csv", ".diff", ".docx", ".fsheet", ".gif", ".gz", ".jpeg", ".jpg", ".md", ".patch", ".pdf", ".png", ".pptx", ".tar", ".tgz", ".txt", ".webp", ".xlsx", ".zip"],
+            modules.GetAllSupportedExtensions());
         Assert.NotNull(modules.FindById("folio.pdf"));
         Assert.NotNull(modules.FindById("folio.sheets"));
         Assert.NotNull(modules.FindById("folio.docs"));
@@ -49,6 +58,8 @@ public sealed class SuiteIntegrationTests : IDisposable
         Assert.NotNull(modules.FindById("folio.writer"));
         Assert.NotNull(modules.FindById("folio.photos"));
         Assert.NotNull(modules.FindById("folio.slides"));
+        Assert.NotNull(modules.FindById("folio.archive"));
+        Assert.NotNull(modules.FindById("folio.diff"));
 
         // 2. Conversion registry has all 12 cross-suite PDF converters
         var converters = sp.GetRequiredService<IConversionRegistry>();
@@ -161,6 +172,25 @@ public sealed class SuiteIntegrationTests : IDisposable
         {
             Assert.Equal(4, pdfSession.PageCount);
         }
+
+        // 9. Cross-suite pipeline: Archive -> open .zip -> extract CSV -> open in Folio Sheets
+        var zipPath = Path.Combine(_tempDir, "bundle.zip");
+        ArchiveService.CreateSampleZip(zipPath);
+        await using (var arcSession = (ArchiveDocumentSession)await modules.FindForFile(zipPath)!.OpenAsync(zipPath))
+        {
+            var csvEntry = arcSession.Entries.First(e => e.FullName == "data/benchmarks.csv");
+            var previewCsv = await arcSession.ExtractEntryForPreviewAsync(csvEntry);
+            await using var csvSession = (SheetDocumentSession)await modules.FindForFile(previewCsv)!.OpenAsync(previewCsv);
+            Assert.Equal("Operation", csvSession.Model.GetRaw(new(0, 0)));
+        }
+
+        // 10. Cross-suite pipeline: Diff compares two generated PDFs via PdfPig text extraction
+        var pdfTextA = DiffTextLoader.LoadFileText(docPdfPath);
+        var pdfTextB = DiffTextLoader.LoadFileText(pptxPdfPath);
+        var pdfDiff = MyersDiff.Compute(pdfTextA, pdfTextB);
+        Assert.False(pdfDiff.IsIdentical);
+        Assert.Contains("--- Page 1 ---", pdfTextA, StringComparison.Ordinal);
+        Assert.Contains("Folio", pdfTextA, StringComparison.Ordinal);
     }
 
     public void Dispose()

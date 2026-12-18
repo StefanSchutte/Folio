@@ -65,6 +65,7 @@ public sealed class PdfAnnotationOverlay : Control, ICustomHitTest
         1.5,
         dashStyle: new DashStyle([4, 3], 0));
 
+    private readonly Dictionary<string, (int Length, Avalonia.Media.Imaging.Bitmap Bitmap)> _stampBitmapCache = [];
     private bool _isDragging;
     private bool _isMovingSelection;
     private string? _movingAnnotationId;
@@ -87,6 +88,13 @@ public sealed class PdfAnnotationOverlay : Control, ICustomHitTest
     public PdfAnnotationOverlay()
     {
         ClipToBounds = true;
+        DetachedFromVisualTree += (_, _) => ClearStampCache();
+    }
+
+    private void ClearStampCache()
+    {
+        foreach (var entry in _stampBitmapCache.Values) entry.Bitmap.Dispose();
+        _stampBitmapCache.Clear();
     }
 
     public event EventHandler<AnnotationCreatedEventArgs>? AnnotationCreated;
@@ -350,7 +358,7 @@ public sealed class PdfAnnotationOverlay : Control, ICustomHitTest
         }
     }
 
-    private static void DrawAnnotation(DrawingContext context, PdfAnnotation annotation, double w, double h, double fontScale)
+    private void DrawAnnotation(DrawingContext context, PdfAnnotation annotation, double w, double h, double fontScale)
     {
         switch (annotation)
         {
@@ -459,10 +467,16 @@ public sealed class PdfAnnotationOverlay : Control, ICustomHitTest
             {
                 try
                 {
-                    using var ms = new MemoryStream(img.ImageBytes);
-                    using var bmp = new Avalonia.Media.Imaging.Bitmap(ms);
+                    if (!_stampBitmapCache.TryGetValue(img.Id, out var cached) || cached.Length != img.ImageBytes.Length)
+                    {
+                        using var ms = new MemoryStream(img.ImageBytes);
+                        var created = new Avalonia.Media.Imaging.Bitmap(ms);
+                        if (_stampBitmapCache.TryGetValue(img.Id, out var old)) old.Bitmap.Dispose();
+                        cached = (img.ImageBytes.Length, created);
+                        _stampBitmapCache[img.Id] = cached;
+                    }
                     var ir = new Rect(img.Rect.X * w, img.Rect.Y * h, img.Rect.Width * w, img.Rect.Height * h);
-                    context.DrawImage(bmp, ir);
+                    context.DrawImage(cached.Bitmap, ir);
                 }
                 catch { /* ignore corrupt embedded bytes */ }
                 break;

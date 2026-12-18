@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Folio.Archive.Core</RootNamespace>
+    <AssemblyName>Folio.Archive.Core</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\Folio.Core\Folio.Core.csproj" />
+  </ItemGroup>
+</Project>

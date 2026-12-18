@@ -1,10 +1,16 @@
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
+using Folio.Archive.Core;
+using Folio.Archive.Core.Services;
+using Folio.Archive.UI;
 using Folio.Core;
 using Folio.Core.Abstractions;
 using Folio.Desktop.Services;
 using Folio.Desktop.Views;
+using Folio.Diff.Core;
+using Folio.Diff.Core.Services;
+using Folio.Diff.UI;
 using Folio.Docs.Core;
 using Folio.Docs.Core.Services;
 using Folio.Docs.UI;
@@ -56,6 +62,8 @@ public partial class App : Application
             viewModel.NewWriterFactory = sample => WriterDocumentModule.CreateNew(sample);
             viewModel.NewPhotoFactory = sample => PhotoDocumentModule.CreateNew(sample);
             viewModel.NewSlidesFactory = sample => SlideDocumentModule.CreateNew(sample);
+            viewModel.NewArchiveFactory = _ => ArchiveDocumentModule.CreateSample();
+            viewModel.NewDiffFactory = sample => DiffDocumentModule.CreateNew(sample);
             mainWindow.DataContext = viewModel;
             desktop.MainWindow = mainWindow;
 
@@ -74,6 +82,8 @@ public partial class App : Application
                 var openSampleWriter = false;
                 var openSamplePhoto = false;
                 var openSampleSlides = false;
+                var openSampleArchive = false;
+                var openSampleDiff = false;
                 for (var i = 0; i < desktop.Args.Length; i++)
                 {
                     var arg = desktop.Args[i];
@@ -102,13 +112,21 @@ public partial class App : Application
                     {
                         openSampleSlides = true;
                     }
+                    else if (string.Equals(arg, "--sample-archive", StringComparison.OrdinalIgnoreCase))
+                    {
+                        openSampleArchive = true;
+                    }
+                    else if (string.Equals(arg, "--sample-diff", StringComparison.OrdinalIgnoreCase))
+                    {
+                        openSampleDiff = true;
+                    }
                     else if (File.Exists(arg))
                     {
                         filesToOpen.Add(arg);
                     }
                 }
 
-                if (filesToOpen.Count > 0 || openSampleSheet || openSampleDoc || openSampleWriter || openSamplePhoto || openSampleSlides)
+                if (filesToOpen.Count > 0 || openSampleSheet || openSampleDoc || openSampleWriter || openSamplePhoto || openSampleSlides || openSampleArchive || openSampleDiff)
                 {
                     mainWindow.Opened += async (_, _) =>
                     {
@@ -122,6 +140,10 @@ public partial class App : Application
                             viewModel.OpenSamplePhoto();
                         if (openSampleSlides)
                             viewModel.OpenSampleSlides();
+                        if (openSampleArchive)
+                            viewModel.OpenSampleArchive();
+                        if (openSampleDiff)
+                            viewModel.OpenSampleDiff();
                         foreach (var file in filesToOpen)
                             await viewModel.OpenFileAsync(file);
                     };
@@ -156,5 +178,9 @@ public partial class App : Application
         services.AddFolioPhotosUI(sp => path => sp.GetRequiredService<MainWindowViewModel>().OpenFileAsync(path));
         services.AddFolioSlidesCore();
         services.AddFolioSlidesUI(sp => path => sp.GetRequiredService<MainWindowViewModel>().OpenFileAsync(path));
+        services.AddFolioArchiveCore();
+        services.AddFolioArchiveUI(sp => path => sp.GetRequiredService<MainWindowViewModel>().OpenFileAsync(path));
+        services.AddFolioDiffCore();
+        services.AddFolioDiffUI();
     }
 }

@@ -137,6 +137,12 @@ public sealed class SlideDocumentSession : IDocumentSession
         StateChanged?.Invoke(this, EventArgs.Empty);
     }
 
+    public void MarkDirtyOnly()
+    {
+        if (_mutationVersion == _cleanMutationVersion) _mutationVersion++;
+        StateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
     public void NotifyMutatedWithoutUndo()
     {
         _mutationVersion++;

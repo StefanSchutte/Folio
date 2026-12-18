@@ -1,0 +1,251 @@
+using System.Text;
+using Folio.Core.Abstractions;
+using Folio.Core.Services;
+using Folio.Diff.Core.Engine;
+using Folio.Diff.Core.IO;
+using Folio.Diff.Core.Models;
+
+namespace Folio.Diff.Core.Services;
+
+public sealed class DiffDocumentSession : IDocumentSession
+{
+    private string? _filePath;
+    private string _title;
+    private bool _isDirty;
+
+    public DiffDocumentSession(
+        string leftTitle,
+        string rightTitle,
+        string leftText,
+        string rightText,
+        string? filePath = null,
+        string? displayTitle = null)
+    {
+        SessionId = Guid.NewGuid().ToString("N");
+        CommandHistory = new CommandHistory();
+        _filePath = filePath is null ? null : Path.GetFullPath(filePath);
+        LeftTitle = string.IsNullOrWhiteSpace(leftTitle) ? "Original" : leftTitle;
+        RightTitle = string.IsNullOrWhiteSpace(rightTitle) ? "Modified" : rightTitle;
+        LeftText = leftText ?? string.Empty;
+        RightText = rightText ?? string.Empty;
+        _title = displayTitle ?? (filePath is not null ? Path.GetFileName(filePath) : $"{LeftTitle} ↔ {RightTitle}");
+        Options = new DiffOptions();
+        Result = MyersDiff.Compute(LeftText, RightText, Options);
+    }
+
+    public string SessionId { get; }
+    public string ModuleId => DiffDocumentModule.Id;
+    public string? FilePath => _filePath;
+    public string Title => _title;
+    public bool IsDirty => _isDirty;
+    public bool CanSave => true;
+    public bool CanPrint => false;
+    public ICommandHistory CommandHistory { get; }
+
+    public string LeftTitle { get; private set; }
+    public string RightTitle { get; private set; }
+    public string LeftText { get; private set; }
+    public string RightText { get; private set; }
+    public DiffOptions Options { get; private set; }
+    public DiffResult Result { get; private set; }
+
+    public event EventHandler? StateChanged;
+    public event EventHandler? DiffChanged;
+
+    public void SetLeft(string title, string text, bool markDirty = true)
+    {
+        LeftTitle = string.IsNullOrWhiteSpace(title) ? "Original" : title;
+        LeftText = text ?? string.Empty;
+        if (_filePath is null)
+            _title = $"{LeftTitle} ↔ {RightTitle}";
+        Recompute(markDirty);
+    }
+
+    public void SetRight(string title, string text, bool markDirty = true)
+    {
+        RightTitle = string.IsNullOrWhiteSpace(title) ? "Modified" : title;
+        RightText = text ?? string.Empty;
+        if (_filePath is null)
+            _title = $"{LeftTitle} ↔ {RightTitle}";
+        Recompute(markDirty);
+    }
+
+    public void SetOptions(DiffOptions options)
+    {
+        if (Options == options) return;
+        Options = options;
+        Recompute(markDirty: false);
+    }
+
+    public void Swap()
+    {
+        (LeftTitle, RightTitle) = (RightTitle, LeftTitle);
+        (LeftText, RightText) = (RightText, LeftText);
+        if (_filePath is null)
+            _title = $"{LeftTitle} ↔ {RightTitle}";
+        Recompute(markDirty: true);
+    }
+
+    public void Recompute(bool markDirty = false)
+    {
+        Result = MyersDiff.Compute(LeftText, RightText, Options);
+        if (markDirty)
+            _isDirty = true;
+        DiffChanged?.Invoke(this, EventArgs.Empty);
+        StateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public string ToUnifiedPatch() => MyersDiff.FormatUnifiedPatch(LeftTitle, RightTitle, Result);
+
+    public async Task SaveAsync(CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(_filePath))
+            throw new InvalidOperationException("Use SaveAsAsync when the diff has no target file path.");
+        await SaveAsAsync(_filePath, cancellationToken);
+    }
+
+    public async Task SaveAsAsync(string destinationPath, CancellationToken cancellationToken = default)
+    {
+        var full = Path.GetFullPath(destinationPath);
+        var dir = Path.GetDirectoryName(full);
+        if (!string.IsNullOrEmpty(dir))
+            Directory.CreateDirectory(dir);
+
+        var patch = ToUnifiedPatch();
+        await File.WriteAllTextAsync(full, patch, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), cancellationToken);
+        _filePath = full;
+        _title = Path.GetFileName(full);
+        _isDirty = false;
+        StateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+}
+
+public sealed class DiffDocumentModule : IDocumentModule
+{
+    public const string Id = "folio.diff";
+    private static readonly string[] Extensions = [".diff", ".patch"];
+
+    public string ModuleId => Id;
+    public string DisplayName => "Folio Diff";
+    public string Description => "Compare text, code, and PDF documents side-by-side or unified using a native Myers diff engine, and export .patch files.";
+    public IReadOnlyList<string> SupportedExtensions => Extensions;
+
+    public Task<IDocumentSession> OpenAsync(string filePath, CancellationToken cancellationToken = default)
+    {
+        return Task.Run<IDocumentSession>(() =>
+        {
+            var raw = File.ReadAllText(filePath, Encoding.UTF8);
+            var parsed = DiffTextLoader.ParseUnifiedPatch(raw, Path.GetFileName(filePath));
+            return new DiffDocumentSession(
+                parsed.LeftTitle,
+                parsed.RightTitle,
+                parsed.LeftText,
+                parsed.RightText,
+                filePath: filePath,
+                displayTitle: Path.GetFileName(filePath));
+        }, cancellationToken);
+    }
+
+    public static DiffDocumentSession CreateNew(bool sample = false)
+    {
+        if (!sample)
+        {
+            return new DiffDocumentSession(
+                "Original.txt",
+                "Modified.txt",
+                string.Empty,
+                string.Empty,
+                displayTitle: "Untitled Diff");
+        }
+
+        const string before = """
+            namespace Folio.Pdf.Services;
+
+            public sealed class RenderCache
+            {
+                private readonly Dictionary<int, byte[]> _pages = new();
+
+                public byte[]? TryGet(int pageIndex)
+                {
+                    if (_pages.ContainsKey(pageIndex))
+                        return _pages[pageIndex];
+                    return null;
+                }
+
+                public void Store(int pageIndex, byte[] pngBytes)
+                {
+                    _pages[pageIndex] = pngBytes;
+                }
+
+                public void Clear()
+                {
+                    _pages.Clear();
+                }
+
+                public int Count => _pages.Count;
+            }
+            """;
+
+        const string after = """
+            namespace Folio.Pdf.Services;
+
+            public sealed class RenderCache(int maxEntries = 24)
+            {
+                private readonly Dictionary<int, LinkedListNode<(int Key, byte[] Data)>> _index = new();
+                private readonly LinkedList<(int Key, byte[] Data)> _lru = new();
+                private readonly Lock _gate = new();
+
+                public byte[]? TryGet(int pageIndex)
+                {
+                    lock (_gate)
+                    {
+                        if (!_index.TryGetValue(pageIndex, out var node))
+                            return null;
+
+                        _lru.Remove(node);
+                        _lru.AddFirst(node);
+                        return node.Value.Data;
+                    }
+                }
+
+                public void Store(int pageIndex, byte[] pngBytes)
+                {
+                    lock (_gate)
+                    {
+                        if (_index.TryGetValue(pageIndex, out var existing))
+                            _lru.Remove(existing);
+
+                        var node = _lru.AddFirst((pageIndex, pngBytes));
+                        _index[pageIndex] = node;
+
+                        while (_lru.Count > maxEntries && _lru.Last is { } oldest)
+                        {
+                            _index.Remove(oldest.Value.Key);
+                            _lru.RemoveLast();
+                        }
+                    }
+                }
+
+                public void Clear()
+                {
+                    lock (_gate)
+                    {
+                        _index.Clear();
+                        _lru.Clear();
+                    }
+                }
+
+                public int Count => _index.Count;
+            }
+            """;
+
+        return new DiffDocumentSession(
+            "RenderCache.v1.cs",
+            "RenderCache.v2.cs",
+            before,
+            after,
+            displayTitle: "RenderCache.diff");
+    }
+}

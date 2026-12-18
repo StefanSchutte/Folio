@@ -1,0 +1,229 @@
+using System.Collections.ObjectModel;
+using System.Globalization;
+using Avalonia.Threading;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Folio.Archive.Core.Models;
+using Folio.Archive.Core.Services;
+using Folio.Core.Abstractions;
+using Folio.UI.Abstractions;
+
+namespace Folio.Archive.UI.ViewModels;
+
+public sealed record BreadcrumbSegment(string Label, string FolderPath);
+
+public sealed partial class ArchiveViewModel : ObservableObject, ISessionCommandContributor, IDisposable
+{
+    private readonly ArchiveDocumentSession _session;
+    private readonly IFileDialogService _fileDialogService;
+    private readonly Func<string, Task>? _openFileInShell;
+
+    [ObservableProperty]
+    private string _currentFolder = string.Empty;
+
+    [ObservableProperty]
+    private string _searchQuery = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasSelectedFile))]
+    [NotifyPropertyChangedFor(nameof(HasSelection))]
+    private ArchiveEntryInfo? _selectedEntry;
+
+    [ObservableProperty]
+    private string _telemetryText = string.Empty;
+
+    [ObservableProperty]
+    private string _statusNote = "Double-click a folder to enter, or a file to open it directly in Folio.";
+
+    public ArchiveViewModel(
+        ArchiveDocumentSession session,
+        IFileDialogService fileDialogService,
+        Func<string, Task>? openFileInShell = null)
+    {
+        _session = session;
+        _fileDialogService = fileDialogService;
+        _openFileInShell = openFileInShell;
+        _session.EntriesChanged += OnEntriesChanged;
+        RefreshView();
+    }
+
+    public ObservableCollection<ArchiveEntryInfo> VisibleEntries { get; } = [];
+    public ObservableCollection<BreadcrumbSegment> Breadcrumbs { get; } = [];
+    public bool CanModify => _session.CanModify;
+    public bool CanGoUp => !string.IsNullOrEmpty(CurrentFolder);
+    public bool HasSelection => SelectedEntry is not null;
+    public bool HasSelectedFile => SelectedEntry is { IsDirectory: false };
+
+    partial void OnCurrentFolderChanged(string value)
+    {
+        OnPropertyChanged(nameof(CanGoUp));
+        RefreshView();
+    }
+
+    partial void OnSearchQueryChanged(string value) => RefreshView();
+
+    private void RefreshView()
+    {
+        var query = (SearchQuery ?? string.Empty).Trim();
+        var prefix = CurrentFolder;
+
+        VisibleEntries.Clear();
+        if (!string.IsNullOrEmpty(query))
+        {
+            foreach (var e in _session.Entries)
+            {
+                if (e.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                    e.FullName.Contains(query, StringComparison.OrdinalIgnoreCase))
+                    VisibleEntries.Add(e);
+            }
+        }
+        else
+        {
+            foreach (var e in _session.Entries)
+            {
+                var trimmed = e.FullName.TrimEnd('/');
+                var parentSlash = trimmed.LastIndexOf('/');
+                var parent = parentSlash < 0 ? string.Empty : trimmed[..(parentSlash + 1)];
+                if (string.Equals(parent, prefix, StringComparison.OrdinalIgnoreCase))
+                    VisibleEntries.Add(e);
+            }
+        }
+
+        Breadcrumbs.Clear();
+        Breadcrumbs.Add(new(_session.Title, string.Empty));
+        if (!string.IsNullOrEmpty(prefix))
+        {
+            var parts = prefix.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            var acc = string.Empty;
+            foreach (var p in parts)
+            {
+                acc += p + "/";
+                Breadcrumbs.Add(new(p, acc));
+            }
+        }
+
+        var st = _session.Stats;
+        TelemetryText = string.Create(CultureInfo.InvariantCulture,
+            $"{st.FileCount} files · {ArchiveEntryInfo.FormatBytes(st.TotalCompressedBytes)} / {ArchiveEntryInfo.FormatBytes(st.TotalSizeBytes)} ({st.SavedPercent:0}% saved)");
+    }
+
+    [RelayCommand]
+    public void NavigateTo(string folderPath)
+    {
+        SearchQuery = string.Empty;
+        CurrentFolder = folderPath ?? string.Empty;
+        SelectedEntry = null;
+    }
+
+    [RelayCommand]
+    public void GoUp()
+    {
+        if (string.IsNullOrEmpty(CurrentFolder)) return;
+        var trimmed = CurrentFolder.TrimEnd('/');
+        var slash = trimmed.LastIndexOf('/');
+        CurrentFolder = slash < 0 ? string.Empty : trimmed[..(slash + 1)];
+        SelectedEntry = null;
+    }
+
+    [RelayCommand]
+    public async Task OpenSelectedAsync()
+    {
+        if (SelectedEntry is null) return;
+        if (SelectedEntry.IsDirectory)
+        {
+            NavigateTo(SelectedEntry.FullName);
+            return;
+        }
+        try
+        {
+            var extracted = await _session.ExtractEntryForPreviewAsync(SelectedEntry);
+            if (_openFileInShell is not null)
+                await _openFileInShell(extracted);
+            StatusNote = $"Opened {SelectedEntry.Name}";
+        }
+        catch (Exception ex)
+        {
+            StatusNote = $"Could not open {SelectedEntry.Name}: {ex.Message}";
+        }
+    }
+
+    [RelayCommand]
+    public async Task ExtractAllAsync()
+    {
+        var folder = await _fileDialogService.ShowOpenFolderAsync($"Extract {_session.Title}");
+        if (string.IsNullOrWhiteSpace(folder)) return;
+        try
+        {
+            var count = await _session.ExtractAllAsync(folder);
+            StatusNote = string.Create(CultureInfo.InvariantCulture, $"Extracted {count} files to {folder}");
+        }
+        catch (Exception ex)
+        {
+            StatusNote = $"Extract failed: {ex.Message}";
+        }
+    }
+
+    [RelayCommand]
+    public async Task ExtractSelectedAsync()
+    {
+        if (SelectedEntry is not { IsDirectory: false } entry) return;
+        var dest = await _fileDialogService.ShowSaveFileAsync(entry.Name, string.IsNullOrEmpty(entry.Extension) ? ".bin" : entry.Extension);
+        if (string.IsNullOrWhiteSpace(dest)) return;
+        try
+        {
+            await _session.ExtractEntryAsync(entry, dest);
+            StatusNote = $"Extracted {entry.Name}";
+        }
+        catch (Exception ex)
+        {
+            StatusNote = $"Extract failed: {ex.Message}";
+        }
+    }
+
+    [RelayCommand]
+    public async Task AddFileAsync()
+    {
+        if (!CanModify) return;
+        var path = await _fileDialogService.ShowOpenFileAsync([".*"]);
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
+        try
+        {
+            await _session.AddFileAsync(path, CurrentFolder);
+            StatusNote = $"Added {Path.GetFileName(path)}";
+        }
+        catch (Exception ex)
+        {
+            StatusNote = $"Add failed: {ex.Message}";
+        }
+    }
+
+    [RelayCommand]
+    public async Task DeleteSelectedAsync()
+    {
+        if (!CanModify || SelectedEntry is null) return;
+        var target = SelectedEntry;
+        SelectedEntry = null;
+        try
+        {
+            await _session.DeleteEntryAsync(target);
+            StatusNote = $"Deleted {target.Name}";
+        }
+        catch (Exception ex)
+        {
+            StatusNote = $"Delete failed: {ex.Message}";
+        }
+    }
+
+    [RelayCommand]
+    public void Refresh() => _session.Reload();
+
+    private void OnEntriesChanged(object? sender, EventArgs e) => Dispatcher.UIThread.Post(RefreshView);
+
+    public IReadOnlyList<SuiteCommand> GetContextualCommands() =>
+    [
+        new("archive.extractAll", "Archive: Extract All...", "Archive", null, _ => ExtractAllAsync()),
+        new("archive.add", "Archive: Add File to ZIP...", "Archive", null, _ => AddFileAsync(), () => CanModify)
+    ];
+
+    public void Dispose() => _session.EntriesChanged -= OnEntriesChanged;
+}

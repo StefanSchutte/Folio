@@ -1,0 +1,239 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Folio.Diff.UI.ViewModels"
+             xmlns:uiControls="using:Folio.UI.Controls"
+             x:Class="Folio.Diff.UI.Views.DiffView"
+             x:DataType="vm:DiffViewModel">
+  <UserControl.Resources>
+    <FontFamily x:Key="DiffMonoFont">Cascadia Mono, Consolas, Liberation Mono, Menlo, monospace</FontFamily>
+  </UserControl.Resources>
+
+  <Grid RowDefinitions="40,1,30,1,*,1,28">
+    <!-- Row 0: Diff Toolbar -->
+    <Border Grid.Row="0" Background="{DynamicResource FolioChromeBg}" Padding="12,0">
+      <Grid ColumnDefinitions="Auto,*,Auto">
+        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+          <Button Classes="toolbar" Command="{Binding OpenLeftFileCommand}" Padding="8,4" ToolTip.Tip="Open Left File (Text, Code, or PDF)">
+            <StackPanel Orientation="Horizontal" Spacing="5">
+              <uiControls:FolioIcon Data="{StaticResource IconFolderOpen}" Size="12" />
+              <TextBlock Text="Open Left" FontSize="11.5" />
+            </StackPanel>
+          </Button>
+          <Button Classes="toolbar" Command="{Binding OpenRightFileCommand}" Padding="8,4" ToolTip.Tip="Open Right File (Text, Code, or PDF)">
+            <StackPanel Orientation="Horizontal" Spacing="5">
+              <uiControls:FolioIcon Data="{StaticResource IconFolderOpen}" Size="12" />
+              <TextBlock Text="Open Right" FontSize="11.5" />
+            </StackPanel>
+          </Button>
+          <Button Classes="toolbar" Command="{Binding SwapSidesCommand}" Width="28" Padding="0" ToolTip.Tip="Swap Left &amp; Right">
+            <uiControls:FolioIcon Data="{StaticResource IconSwap}" Size="13" />
+          </Button>
+
+          <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" Margin="4,0" />
+
+          <!-- View mode pill switcher -->
+          <Border Background="{DynamicResource FolioSurfaceBg}" BorderBrush="{DynamicResource FolioBorderBrush}"
+                  BorderThickness="1" CornerRadius="6" Padding="2">
+            <StackPanel Orientation="Horizontal" Spacing="1">
+              <Button Classes="toolbar" Classes.active="{Binding IsSideBySide}" Command="{Binding SetSideBySideCommand}"
+                      Content="Side-by-Side" FontSize="11" MinHeight="22" Padding="8,2" />
+              <Button Classes="toolbar" Classes.active="{Binding IsUnified}" Command="{Binding SetUnifiedCommand}"
+                      Content="Unified" FontSize="11" MinHeight="22" Padding="8,2" />
+              <Button Classes="toolbar" Classes.active="{Binding IsEditMode}" Command="{Binding SetEditModeCommand}"
+                      Content="Edit" FontSize="11" MinHeight="22" Padding="8,2" />
+            </StackPanel>
+          </Border>
+
+          <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" Margin="4,0" />
+
+          <Button Classes="toolbar" Classes.active="{Binding IgnoreWhitespace}" Command="{Binding ToggleIgnoreWhitespaceCommand}"
+                  Content="Ignore Space" FontSize="11" MinHeight="24" Padding="7,2" ToolTip.Tip="Ignore leading, trailing, and repeated whitespace" />
+          <Button Classes="toolbar" Classes.active="{Binding IgnoreCase}" Command="{Binding ToggleIgnoreCaseCommand}"
+                  Content="Aa" FontSize="11" FontWeight="SemiBold" MinHeight="24" Padding="7,2" ToolTip.Tip="Ignore letter case" />
+        </StackPanel>
+
+        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+          <!-- Hunk navigation -->
+          <Button Classes="toolbar" Command="{Binding PrevHunkCommand}" IsEnabled="{Binding HasHunks}" Width="24" MinHeight="24" Padding="0" ToolTip.Tip="Previous Change">
+            <uiControls:FolioIcon Data="{StaticResource IconChevronUp}" Size="12" />
+          </Button>
+          <TextBlock Text="{Binding HunkCounterText}" FontSize="11" VerticalAlignment="Center"
+                     Foreground="{DynamicResource FolioTextMuted}" MinWidth="34" TextAlignment="Center" />
+          <Button Classes="toolbar" Command="{Binding NextHunkCommand}" IsEnabled="{Binding HasHunks}" Width="24" MinHeight="24" Padding="0" ToolTip.Tip="Next Change">
+            <uiControls:FolioIcon Data="{StaticResource IconChevronDown}" Size="12" />
+          </Button>
+
+          <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" Margin="2,0" />
+
+          <Button Classes="primary" Command="{Binding SavePatchCommand}" Padding="9,4" MinHeight="26" ToolTip.Tip="Export Unified .patch">
+            <StackPanel Orientation="Horizontal" Spacing="5">
+              <uiControls:FolioIcon Data="{StaticResource IconDownload}" Size="11.5" Stroke="White" />
+              <TextBlock Text=".patch" FontSize="11.5" FontWeight="SemiBold" />
+            </StackPanel>
+          </Button>
+
+          <!-- Stats & telemetry pill -->
+          <Border Background="{DynamicResource FolioSurfaceBg}" BorderBrush="{DynamicResource FolioBorderBrush}"
+                  BorderThickness="1" CornerRadius="6" Padding="9,4" VerticalAlignment="Center">
+            <StackPanel Orientation="Horizontal" Spacing="7">
+              <Ellipse Width="6" Height="6" Fill="{DynamicResource FolioBadgeDiffFg}" VerticalAlignment="Center" />
+              <TextBlock Text="{Binding AddedText}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource FolioBadgeSheetsFg}" />
+              <TextBlock Text="{Binding RemovedText}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource FolioBadgePdfFg}" />
+              <TextBlock Text="·" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" />
+              <TextBlock Text="{Binding TelemetryText}" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" />
+            </StackPanel>
+          </Border>
+        </StackPanel>
+      </Grid>
+    </Border>
+
+    <Border Grid.Row="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
+
+    <!-- Row 2: Column Header Strip -->
+    <Border Grid.Row="2" Background="{DynamicResource FolioSurfaceBg}">
+      <Grid ColumnDefinitions="*,1,*">
+        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="14,0">
+          <Border Width="7" Height="7" CornerRadius="4" Background="{DynamicResource FolioBadgePdfFg}" Opacity="0.8" />
+          <TextBlock Text="{Binding LeftTitle}" FontSize="11.5" FontWeight="SemiBold"
+                     Foreground="{DynamicResource FolioTextPrimary}" TextTrimming="CharacterEllipsis" />
+        </StackPanel>
+        <Border Grid.Column="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
+        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="14,0">
+          <Border Width="7" Height="7" CornerRadius="4" Background="{DynamicResource FolioBadgeSheetsFg}" Opacity="0.8" />
+          <TextBlock Text="{Binding RightTitle}" FontSize="11.5" FontWeight="SemiBold"
+                     Foreground="{DynamicResource FolioTextPrimary}" TextTrimming="CharacterEllipsis" />
+        </StackPanel>
+      </Grid>
+    </Border>
+
+    <Border Grid.Row="3" Background="{DynamicResource FolioBorderBrush}" />
+
+    <!-- Row 4: Diff Content -->
+    <Grid Grid.Row="4" Background="{DynamicResource FolioWindowBg}">
+      <!-- Side-by-Side View -->
+      <ListBox x:Name="SideBySideList"
+               IsVisible="{Binding IsSideBySide}"
+               ItemsSource="{Binding SideBySideRows}"
+               SelectedIndex="{Binding SelectedSideRowIndex}"
+               Background="Transparent"
+               BorderThickness="0"
+               Padding="0"
+               ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+        <ListBox.Styles>
+          <Style Selector="ListBoxItem">
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Margin" Value="0" />
+            <Setter Property="MinHeight" Value="20" />
+            <Setter Property="CornerRadius" Value="0" />
+          </Style>
+        </ListBox.Styles>
+        <ListBox.ItemTemplate>
+          <DataTemplate x:DataType="vm:SideBySideRowItem">
+            <Grid ColumnDefinitions="*,1,*" MinHeight="20">
+              <!-- Left Pane -->
+              <Grid Grid.Column="0" ColumnDefinitions="42,18,*" Background="{Binding LeftBg}">
+                <Border Grid.Column="0" Background="{Binding LeftGutterBg}" Padding="0,2,8,2">
+                  <TextBlock Text="{Binding LeftLineLabel}" FontFamily="{StaticResource DiffMonoFont}" FontSize="11.5"
+                             HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
+                </Border>
+                <TextBlock Grid.Column="1" Text="{Binding LeftSign}" FontFamily="{StaticResource DiffMonoFont}" FontSize="12"
+                           FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{Binding LeftSignFg}" />
+                <TextBlock Grid.Column="2" Text="{Binding LeftText}" FontFamily="{StaticResource DiffMonoFont}" FontSize="12"
+                           VerticalAlignment="Center" Margin="2,2,10,2" Foreground="{DynamicResource FolioTextPrimary}"
+                           TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+              </Grid>
+
+              <Border Grid.Column="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
+
+              <!-- Right Pane -->
+              <Grid Grid.Column="2" ColumnDefinitions="42,18,*" Background="{Binding RightBg}">
+                <Border Grid.Column="0" Background="{Binding RightGutterBg}" Padding="0,2,8,2">
+                  <TextBlock Text="{Binding RightLineLabel}" FontFamily="{StaticResource DiffMonoFont}" FontSize="11.5"
+                             HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
+                </Border>
+                <TextBlock Grid.Column="1" Text="{Binding RightSign}" FontFamily="{StaticResource DiffMonoFont}" FontSize="12"
+                           FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{Binding RightSignFg}" />
+                <TextBlock Grid.Column="2" Text="{Binding RightText}" FontFamily="{StaticResource DiffMonoFont}" FontSize="12"
+                           VerticalAlignment="Center" Margin="2,2,10,2" Foreground="{DynamicResource FolioTextPrimary}"
+                           TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+              </Grid>
+            </Grid>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+
+      <!-- Unified View -->
+      <ListBox x:Name="UnifiedList"
+               IsVisible="{Binding IsUnified}"
+               ItemsSource="{Binding UnifiedLines}"
+               SelectedIndex="{Binding SelectedUnifiedRowIndex}"
+               Background="Transparent"
+               BorderThickness="0"
+               Padding="0">
+        <ListBox.Styles>
+          <Style Selector="ListBoxItem">
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Margin" Value="0" />
+            <Setter Property="MinHeight" Value="20" />
+            <Setter Property="CornerRadius" Value="0" />
+          </Style>
+        </ListBox.Styles>
+        <ListBox.ItemTemplate>
+          <DataTemplate x:DataType="vm:UnifiedLineItem">
+            <Grid ColumnDefinitions="44,44,20,*" Background="{Binding RowBg}" MinHeight="20">
+              <Border Grid.Column="0" Background="{Binding GutterBg}" Padding="0,2,8,2">
+                <TextBlock Text="{Binding LeftLineLabel}" FontFamily="{StaticResource DiffMonoFont}" FontSize="11.5"
+                           HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
+              </Border>
+              <Border Grid.Column="1" Background="{Binding GutterBg}" Padding="0,2,8,2">
+                <TextBlock Text="{Binding RightLineLabel}" FontFamily="{StaticResource DiffMonoFont}" FontSize="11.5"
+                           HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
+              </Border>
+              <TextBlock Grid.Column="2" Text="{Binding Sign}" FontFamily="{StaticResource DiffMonoFont}" FontSize="12"
+                         FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{Binding SignFg}" />
+              <TextBlock Grid.Column="3" Text="{Binding Text}" FontFamily="{StaticResource DiffMonoFont}" FontSize="12"
+                         VerticalAlignment="Center" Margin="2,2,14,2" Foreground="{DynamicResource FolioTextPrimary}"
+                         TextWrapping="NoWrap" />
+            </Grid>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+
+      <!-- Edit / Paste Inputs View -->
+      <Grid IsVisible="{Binding IsEditMode}" ColumnDefinitions="*,1,*">
+        <TextBox Grid.Column="0"
+                 Text="{Binding LeftText}"
+                 AcceptsReturn="True"
+                 AcceptsTab="True"
+                 FontFamily="{StaticResource DiffMonoFont}"
+                 FontSize="12.5"
+                 Background="{DynamicResource FolioWindowBg}"
+                 Foreground="{DynamicResource FolioTextPrimary}"
+                 BorderThickness="0"
+                 Padding="14"
+                 TextWrapping="NoWrap"
+                 Watermark="Paste or type original text here..." />
+        <Border Grid.Column="1" Background="{DynamicResource FolioBorderBrush}" />
+        <TextBox Grid.Column="2"
+                 Text="{Binding RightText}"
+                 AcceptsReturn="True"
+                 AcceptsTab="True"
+                 FontFamily="{StaticResource DiffMonoFont}"
+                 FontSize="12.5"
+                 Background="{DynamicResource FolioWindowBg}"
+                 Foreground="{DynamicResource FolioTextPrimary}"
+                 BorderThickness="0"
+                 Padding="14"
+                 TextWrapping="NoWrap"
+                 Watermark="Paste or type modified text here..." />
+      </Grid>
+    </Grid>
+
+    <Border Grid.Row="5" Background="{DynamicResource FolioBorderSubtleBrush}" />
+
+    <!-- Row 6: Footer Note -->
+    <Border Grid.Row="6" Background="{DynamicResource FolioChromeBg}" Padding="14,0">
+      <TextBlock Text="{Binding StatusNote}" FontSize="11" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
+    </Border>
+  </Grid>
+</UserControl>

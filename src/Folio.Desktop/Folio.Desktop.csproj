@@ -28,6 +28,10 @@
     <ProjectReference Include="..\Modules\Photos\Folio.Photos.UI\Folio.Photos.UI.csproj" />
     <ProjectReference Include="..\Modules\Slides\Folio.Slides.Core\Folio.Slides.Core.csproj" />
     <ProjectReference Include="..\Modules\Slides\Folio.Slides.UI\Folio.Slides.UI.csproj" />
+    <ProjectReference Include="..\Modules\Archive\Folio.Archive.Core\Folio.Archive.Core.csproj" />
+    <ProjectReference Include="..\Modules\Archive\Folio.Archive.UI\Folio.Archive.UI.csproj" />
+    <ProjectReference Include="..\Modules\Diff\Folio.Diff.Core\Folio.Diff.Core.csproj" />
+    <ProjectReference Include="..\Modules\Diff\Folio.Diff.UI\Folio.Diff.UI.csproj" />
   </ItemGroup>
 
   <ItemGroup>

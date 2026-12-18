@@ -70,6 +70,8 @@
                       <controls:FolioIcon Data="{StaticResource IconWriter}" Size="13" IsVisible="{Binding IsWriter}" Stroke="{DynamicResource FolioBadgeWriterFg}" VerticalAlignment="Center" />
                       <controls:FolioIcon Data="{StaticResource IconImage}" Size="13" IsVisible="{Binding IsPhoto}" Stroke="{DynamicResource FolioBadgePhotosFg}" VerticalAlignment="Center" />
                       <controls:FolioIcon Data="{StaticResource IconSlides}" Size="13" IsVisible="{Binding IsSlides}" Stroke="{DynamicResource FolioBadgeSlidesFg}" VerticalAlignment="Center" />
+                      <controls:FolioIcon Data="{StaticResource IconArchive}" Size="13" IsVisible="{Binding IsArchive}" Stroke="{DynamicResource FolioBadgeArchiveFg}" VerticalAlignment="Center" />
+                      <controls:FolioIcon Data="{StaticResource IconDiff}" Size="13" IsVisible="{Binding IsDiff}" Stroke="{DynamicResource FolioBadgeDiffFg}" VerticalAlignment="Center" />
                       <TextBlock Text="{Binding DisplayTitle}"
                                  FontSize="12"
                                  MaxWidth="190"
@@ -147,7 +149,7 @@
           <Border Background="{DynamicResource FolioHeroGlow}" IsHitTestVisible="False" />
 
           <ScrollViewer VerticalScrollBarVisibility="Auto">
-            <StackPanel MaxWidth="1180" Margin="36,44" Spacing="26" HorizontalAlignment="Center" VerticalAlignment="Center">
+            <StackPanel MaxWidth="1220" Margin="32,38" Spacing="24" HorizontalAlignment="Center" VerticalAlignment="Center">
               <!-- Hero Header -->
               <StackPanel Spacing="10">
                 <Border HorizontalAlignment="Left"
@@ -167,7 +169,7 @@
                            FontWeight="SemiBold"
                            LetterSpacing="-0.5"
                            Foreground="{DynamicResource FolioTextPrimary}" />
-                <TextBlock Text="Cross-platform office workspace in C# &amp; Avalonia — PDF Studio, Sheets, Writer (.docx), Slides (.pptx), Markdown, and Photos unified by one modular architecture."
+                <TextBlock Text="Cross-platform office workspace in C# &amp; Avalonia — PDF Studio, Sheets, Writer (.docx), Slides (.pptx), Markdown, Photos, Archive, and Diff unified by one modular architecture."
                            FontSize="14"
                            TextWrapping="Wrap"
                            Foreground="{DynamicResource FolioTextSecondary}" />
@@ -203,6 +205,12 @@
                       <TextBlock Text="New Markdown" VerticalAlignment="Center" />
                     </StackPanel>
                   </Button>
+                  <Button Classes="pill" Command="{Binding NewDiffCommand}" Padding="13,9" FontSize="12.5">
+                    <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                      <controls:FolioIcon Data="{StaticResource IconDiff}" Size="14" Stroke="{DynamicResource FolioBadgeDiffFg}" />
+                      <TextBlock Text="Compare Files" VerticalAlignment="Center" />
+                    </StackPanel>
+                  </Button>
                   <Button Classes="pill" Command="{Binding OpenCommandPaletteCommand}" Padding="13,9" FontSize="12.5">
                     <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
                       <controls:FolioIcon Data="{StaticResource IconSearch}" Size="13" />
@@ -213,16 +221,16 @@
                 </StackPanel>
               </StackPanel>
 
-              <!-- Suite Modules Grid (3x2) -->
+              <!-- Suite Modules Grid (4x2) -->
               <StackPanel Spacing="12">
                 <TextBlock Text="SUITE MODULES"
                            FontSize="11"
                            FontWeight="SemiBold"
                            LetterSpacing="1.1"
                            Foreground="{DynamicResource FolioTextMuted}" />
-                <UniformGrid Columns="3">
+                <UniformGrid Columns="4" Margin="-5,0">
                   <!-- PDF Studio -->
-                  <Button Classes="card-action" Command="{Binding OpenFileDialogCommand}" Margin="0,0,8,10">
+                  <Button Classes="card-action" Command="{Binding OpenFileDialogCommand}" Margin="5">
                     <Border Classes="module-card" CornerRadius="12" ClipToBounds="True"
                             Background="{DynamicResource FolioSurfaceBg}"
                             BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1"
@@ -255,7 +263,7 @@
                   </Button>
 
                   <!-- Folio Sheets -->
-                  <Button Classes="card-action" Command="{Binding OpenSampleSpreadsheetCommand}" Margin="4,0,4,10">
+                  <Button Classes="card-action" Command="{Binding OpenSampleSpreadsheetCommand}" Margin="5">
                     <Border Classes="module-card" CornerRadius="12" ClipToBounds="True"
                             Background="{DynamicResource FolioSurfaceBg}"
                             BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1"
@@ -288,7 +296,7 @@
                   </Button>
 
                   <!-- Folio Writer (.docx) -->
-                  <Button Classes="card-action" Command="{Binding OpenSampleWriterDocumentCommand}" Margin="8,0,0,10">
+                  <Button Classes="card-action" Command="{Binding OpenSampleWriterDocumentCommand}" Margin="5">
                     <Border Classes="module-card" CornerRadius="12" ClipToBounds="True"
                             Background="{DynamicResource FolioSurfaceBg}"
                             BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1"
@@ -321,7 +329,7 @@
                   </Button>
 
                   <!-- Folio Markdown -->
-                  <Button Classes="card-action" Command="{Binding OpenSampleDocumentCommand}" Margin="0,0,8,0">
+                  <Button Classes="card-action" Command="{Binding OpenSampleDocumentCommand}" Margin="5">
                     <Border Classes="module-card" CornerRadius="12" ClipToBounds="True"
                             Background="{DynamicResource FolioSurfaceBg}"
                             BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1"
@@ -354,7 +362,7 @@
                   </Button>
 
                   <!-- Folio Photos -->
-                  <Button Classes="card-action" Command="{Binding OpenSamplePhotoCommand}" Margin="4,0,4,0">
+                  <Button Classes="card-action" Command="{Binding OpenSamplePhotoCommand}" Margin="5">
                     <Border Classes="module-card" CornerRadius="12" ClipToBounds="True"
                             Background="{DynamicResource FolioSurfaceBg}"
                             BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1"
@@ -387,7 +395,7 @@
                   </Button>
 
                   <!-- Folio Slides (.pptx) -->
-                  <Button Classes="card-action" Command="{Binding OpenSampleSlidesCommand}" Margin="8,0,0,0">
+                  <Button Classes="card-action" Command="{Binding OpenSampleSlidesCommand}" Margin="5">
                     <Border Classes="module-card" CornerRadius="12" ClipToBounds="True"
                             Background="{DynamicResource FolioSurfaceBg}"
                             BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1"
@@ -413,6 +421,72 @@
                           <Grid ColumnDefinitions="*,Auto">
                             <TextBlock Grid.Column="0" Text="Open sample pitch deck" FontSize="11" FontWeight="Medium" Foreground="{DynamicResource FolioBadgeSlidesFg}" VerticalAlignment="Center" />
                             <controls:FolioIcon Grid.Column="1" Data="{StaticResource IconArrowRight}" Size="12" Stroke="{DynamicResource FolioBadgeSlidesFg}" />
+                          </Grid>
+                        </Border>
+                      </Grid>
+                    </Border>
+                  </Button>
+
+                  <!-- Folio Archive (.zip / .tar.gz) -->
+                  <Button Classes="card-action" Command="{Binding OpenSampleArchiveCommand}" Margin="5">
+                    <Border Classes="module-card" CornerRadius="12" ClipToBounds="True"
+                            Background="{DynamicResource FolioSurfaceBg}"
+                            BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1"
+                            BoxShadow="0 4 16 0 #22000000">
+                      <Grid RowDefinitions="3,*,Auto">
+                        <Border Grid.Row="0" Background="{DynamicResource FolioBadgeArchiveFg}" />
+                        <StackPanel Grid.Row="1" Margin="16,15,16,12" Spacing="10">
+                          <Grid ColumnDefinitions="Auto,*">
+                            <Border Grid.Column="0" Width="32" Height="32" CornerRadius="8" Background="{DynamicResource FolioBadgeArchiveBg}">
+                              <controls:FolioIcon Data="{StaticResource IconArchive}" Size="16" Stroke="{DynamicResource FolioBadgeArchiveFg}" />
+                            </Border>
+                            <Border Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Top" Padding="6,2" CornerRadius="4" Background="{DynamicResource FolioBadgeArchiveBg}">
+                              <TextBlock Text="ACTIVE" FontSize="9" FontWeight="Bold" LetterSpacing="0.5" Foreground="{DynamicResource FolioBadgeArchiveFg}" />
+                            </Border>
+                          </Grid>
+                          <StackPanel Spacing="4">
+                            <TextBlock Text="Folio Archive" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource FolioTextPrimary}" />
+                            <TextBlock Text="Browse, extract, and edit .zip, .tar, and .tar.gz archives with Zip-Slip guards and one-click preview."
+                                       FontSize="11.5" TextWrapping="Wrap" LineHeight="17" Foreground="{DynamicResource FolioTextSecondary}" />
+                          </StackPanel>
+                        </StackPanel>
+                        <Border Grid.Row="2" BorderBrush="{DynamicResource FolioBorderSubtleBrush}" BorderThickness="0,1,0,0" Padding="16,9">
+                          <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Grid.Column="0" Text="Open sample bundle" FontSize="11" FontWeight="Medium" Foreground="{DynamicResource FolioBadgeArchiveFg}" VerticalAlignment="Center" />
+                            <controls:FolioIcon Grid.Column="1" Data="{StaticResource IconArrowRight}" Size="12" Stroke="{DynamicResource FolioBadgeArchiveFg}" />
+                          </Grid>
+                        </Border>
+                      </Grid>
+                    </Border>
+                  </Button>
+
+                  <!-- Folio Diff (.diff / .patch) -->
+                  <Button Classes="card-action" Command="{Binding OpenSampleDiffCommand}" Margin="5">
+                    <Border Classes="module-card" CornerRadius="12" ClipToBounds="True"
+                            Background="{DynamicResource FolioSurfaceBg}"
+                            BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1"
+                            BoxShadow="0 4 16 0 #22000000">
+                      <Grid RowDefinitions="3,*,Auto">
+                        <Border Grid.Row="0" Background="{DynamicResource FolioBadgeDiffFg}" />
+                        <StackPanel Grid.Row="1" Margin="16,15,16,12" Spacing="10">
+                          <Grid ColumnDefinitions="Auto,*">
+                            <Border Grid.Column="0" Width="32" Height="32" CornerRadius="8" Background="{DynamicResource FolioBadgeDiffBg}">
+                              <controls:FolioIcon Data="{StaticResource IconDiff}" Size="16" Stroke="{DynamicResource FolioBadgeDiffFg}" />
+                            </Border>
+                            <Border Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Top" Padding="6,2" CornerRadius="4" Background="{DynamicResource FolioBadgeDiffBg}">
+                              <TextBlock Text="ACTIVE" FontSize="9" FontWeight="Bold" LetterSpacing="0.5" Foreground="{DynamicResource FolioBadgeDiffFg}" />
+                            </Border>
+                          </Grid>
+                          <StackPanel Spacing="4">
+                            <TextBlock Text="Folio Diff" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource FolioTextPrimary}" />
+                            <TextBlock Text="Native Myers diff engine for text, code, and PDFs — side-by-side, unified, and .patch export."
+                                       FontSize="11.5" TextWrapping="Wrap" LineHeight="17" Foreground="{DynamicResource FolioTextSecondary}" />
+                          </StackPanel>
+                        </StackPanel>
+                        <Border Grid.Row="2" BorderBrush="{DynamicResource FolioBorderSubtleBrush}" BorderThickness="0,1,0,0" Padding="16,9">
+                          <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Grid.Column="0" Text="Open sample code diff" FontSize="11" FontWeight="Medium" Foreground="{DynamicResource FolioBadgeDiffFg}" VerticalAlignment="Center" />
+                            <controls:FolioIcon Grid.Column="1" Data="{StaticResource IconArrowRight}" Size="12" Stroke="{DynamicResource FolioBadgeDiffFg}" />
                           </Grid>
                         </Border>
                       </Grid>
@@ -450,6 +524,8 @@
                               <controls:FolioIcon Data="{StaticResource IconWriter}" Size="13" IsVisible="{Binding IsWriter}" Stroke="{DynamicResource FolioBadgeWriterFg}" />
                               <controls:FolioIcon Data="{StaticResource IconImage}" Size="13" IsVisible="{Binding IsPhoto}" Stroke="{DynamicResource FolioBadgePhotosFg}" />
                               <controls:FolioIcon Data="{StaticResource IconSlides}" Size="13" IsVisible="{Binding IsSlides}" Stroke="{DynamicResource FolioBadgeSlidesFg}" />
+                              <controls:FolioIcon Data="{StaticResource IconArchive}" Size="13" IsVisible="{Binding IsArchive}" Stroke="{DynamicResource FolioBadgeArchiveFg}" />
+                              <controls:FolioIcon Data="{StaticResource IconDiff}" Size="13" IsVisible="{Binding IsDiff}" Stroke="{DynamicResource FolioBadgeDiffFg}" />
                             </Panel>
                             <TextBlock Grid.Column="1" Text="{Binding FileName}"
                                        FontWeight="Medium" Foreground="{DynamicResource FolioTextPrimary}" />
@@ -476,7 +552,7 @@
                   <controls:FolioIcon Grid.Column="0" Data="{StaticResource IconUpload}" Size="15"
                                       Stroke="{DynamicResource FolioTextMuted}" VerticalAlignment="Center" />
                   <TextBlock Grid.Column="1"
-                             Text="Drop any PDF, XLSX, DOCX, PPTX, Markdown, or image file here — click Folio anytime for a new tab."
+                             Text="Drop any PDF, XLSX, DOCX, PPTX, Markdown, image, ZIP/TAR, or DIFF/PATCH file here — click Folio anytime for a new tab."
                              FontSize="12"
                              VerticalAlignment="Center"
                              Foreground="{DynamicResource FolioTextSecondary}" />
@@ -507,7 +583,7 @@
                      VerticalAlignment="Center"
                      Foreground="{DynamicResource FolioTextSecondary}" />
           <TextBlock Grid.Column="1"
-                     Text="Folio v3.0 · .NET 10"
+                     Text="Folio v4.0 · .NET 10"
                      FontSize="11"
                      VerticalAlignment="Center"
                      Foreground="{DynamicResource FolioTextMuted}" />

@@ -194,6 +194,7 @@ public sealed partial class SlidesViewModel : ObservableObject, ISessionCommandC
     {
         if (_syncing || ActiveSlide is null) return;
         ActiveSlide.Notes = value ?? string.Empty;
+        _session.MarkDirtyOnly();
     }
 
     partial void OnSelectedThemeChanged(string value)

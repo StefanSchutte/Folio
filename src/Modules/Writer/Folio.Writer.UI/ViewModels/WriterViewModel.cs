@@ -231,6 +231,7 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
 
     private void RebuildBlocks()
     {
+        foreach (var old in Blocks) old.Dispose();
         Blocks.Clear();
         if (_session.Model.Blocks.Count == 0)
             _session.Model.Blocks.Add(WriterBlock.Create(WriterBlockKind.Paragraph));
@@ -494,8 +495,10 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
         if (ActiveBlock is null || Blocks.Count <= 1) return;
         var idx = Blocks.IndexOf(ActiveBlock);
         if (idx < 0) return;
+        var removed = Blocks[idx];
         _session.ExecuteSnapshotCommand("Delete Block", () => _session.Model.Blocks.RemoveAt(idx));
         Blocks.RemoveAt(idx);
+        removed.Dispose();
         var next = Blocks[Math.Max(0, idx - 1)];
         SelectBlock(next);
         RefreshListMarkers();
@@ -587,5 +590,7 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
     {
         _session.StateChanged -= OnSessionStateChanged;
         _session.BlocksReplaced -= OnSessionBlocksReplaced;
+        foreach (var b in Blocks) b.Dispose();
+        Blocks.Clear();
     }
 }

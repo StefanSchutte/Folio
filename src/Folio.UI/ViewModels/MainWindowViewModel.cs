@@ -67,6 +67,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public Func<bool, IDocumentSession>? NewWriterFactory { get; set; }
     public Func<bool, IDocumentSession>? NewPhotoFactory { get; set; }
     public Func<bool, IDocumentSession>? NewSlidesFactory { get; set; }
+    public Func<bool, IDocumentSession>? NewArchiveFactory { get; set; }
+    public Func<bool, IDocumentSession>? NewDiffFactory { get; set; }
 
     public bool HasOpenTabs => Tabs.Count > 0 && ActiveTab is { IsHome: false };
     public bool ShowWelcome => Tabs.Count == 0 || ActiveTab is { IsHome: true };
@@ -257,6 +259,15 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [RelayCommand]
     public void OpenSampleSlides() => OpenCreatedSession(NewSlidesFactory, true, "Opened sample Folio Suite Pitch deck");
 
+    [RelayCommand]
+    public void OpenSampleArchive() => OpenCreatedSession(NewArchiveFactory, true, "Opened sample Folio Release Bundle.zip");
+
+    [RelayCommand]
+    public void NewDiff() => OpenCreatedSession(NewDiffFactory, false, "Created new file comparison");
+
+    [RelayCommand]
+    public void OpenSampleDiff() => OpenCreatedSession(NewDiffFactory, true, "Opened sample RenderCache.diff");
+
     private void InsertOrReplaceHomeTab(DocumentTabViewModel newTab)
     {
         if (ActiveTab is { IsHome: true } homeTab)
@@ -350,11 +361,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
             new("file.newSlides", "New Presentation (.pptx)", "File", null, _ => { NewSlides(); return Task.CompletedTask; }, () => NewSlidesFactory is not null),
             new("file.newSheet", "New Spreadsheet", "File", null, _ => { NewSpreadsheet(); return Task.CompletedTask; }, () => NewSpreadsheetFactory is not null),
             new("file.newDoc", "New Markdown Document", "File", null, _ => { NewDocument(); return Task.CompletedTask; }, () => NewDocumentFactory is not null),
+            new("file.newDiff", "New File Comparison (Diff)", "File", null, _ => { NewDiff(); return Task.CompletedTask; }, () => NewDiffFactory is not null),
             new("file.sampleSheet", "Open Sample Budget Spreadsheet", "File", null, _ => { OpenSampleSpreadsheet(); return Task.CompletedTask; }, () => NewSpreadsheetFactory is not null),
             new("file.sampleWriter", "Open Sample Project Proposal", "File", null, _ => { OpenSampleWriterDocument(); return Task.CompletedTask; }, () => NewWriterFactory is not null),
             new("file.sampleSlides", "Open Sample Pitch Deck", "File", null, _ => { OpenSampleSlides(); return Task.CompletedTask; }, () => NewSlidesFactory is not null),
             new("file.sampleDoc", "Open Sample Markdown Brief", "File", null, _ => { OpenSampleDocument(); return Task.CompletedTask; }, () => NewDocumentFactory is not null),
             new("file.samplePhoto", "Open Sample Photo", "File", null, _ => { OpenSamplePhoto(); return Task.CompletedTask; }, () => NewPhotoFactory is not null),
+            new("file.sampleArchive", "Open Sample Release Archive (.zip)", "File", null, _ => { OpenSampleArchive(); return Task.CompletedTask; }, () => NewArchiveFactory is not null),
+            new("file.sampleDiff", "Open Sample Code Diff", "File", null, _ => { OpenSampleDiff(); return Task.CompletedTask; }, () => NewDiffFactory is not null),
             new("file.save", "Save", "File", "Ctrl+S", _ => SaveActiveAsync(), () => ActiveTab?.Session.CanSave == true),
             new("file.saveAs", "Save As...", "File", "Ctrl+Shift+S", _ => SaveActiveAsAsync(), () => ActiveTab?.Session.CanSave == true),
             new("file.print", "Print...", "File", "Ctrl+P", _ => PrintActiveAsync(), () => ActiveTab?.Session.CanPrint == true),
@@ -419,6 +433,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 "folio.writer" => ".docx",
                 "folio.photos" => ".png",
                 "folio.slides" => ".pptx",
+                "folio.diff" => ".patch",
                 _ => ".pdf"
             };
         }

@@ -1,6 +1,6 @@
 # Folio
 
-A modular, cross-platform document suite built in **C# (.NET 10)** and **Avalonia UI** — uniting **PDF Studio**, **Folio Sheets**, **Folio Writer (`.docx`)**, **Folio Slides (`.pptx`)**, **Folio Markdown**, and **Folio Photos** inside one extensible, multi-tab shell with **universal printing (`Ctrl+P`)**, **unsaved-changes protection**, **0 build warnings**, and **strictly permissive MIT / Apache 2.0 / BSD dependencies**.
+A modular, cross-platform document suite built in **C# (.NET 10)** and **Avalonia UI** — uniting **PDF Studio**, **Folio Sheets**, **Folio Writer (`.docx`)**, **Folio Slides (`.pptx`)**, **Folio Markdown**, **Folio Photos**, **Folio Archive (`.zip`/`.tar.gz`)**, and **Folio Diff (`.diff`/`.patch`)** inside one extensible, multi-tab shell with **universal printing (`Ctrl+P`)**, **unsaved-changes protection**, **0 build warnings**, and **strictly permissive MIT / Apache 2.0 / BSD dependencies**.
 
 ![Folio Welcome Screen](docs/images/welcome.png)
 
@@ -17,6 +17,10 @@ A modular, cross-platform document suite built in **C# (.NET 10)** and **Avaloni
 | Folio Photos (Image Studio) | Folio Slides (`.pptx`) |
 | :---: | :---: |
 | ![Folio Photos](docs/images/photos-dark.png) | ![Folio Slides](docs/images/slides-dark.png) |
+
+| Folio Archive (`.zip` / `.tar.gz`) | Folio Diff (Myers Engine) |
+| :---: | :---: |
+| ![Folio Archive](docs/images/archive-dark.png) | ![Folio Diff](docs/images/diff-dark.png) |
 
 ## What's Hard Under the Hood
 
@@ -45,6 +49,12 @@ A modular, cross-platform document suite built in **C# (.NET 10)** and **Avaloni
 * **Folio Slides (`Folio.Slides.Core` / `UI`):**
   * **16:9 Presentation Studio & Fullscreen Presenter:** Live scaled left slide-thumbnail rail (add, duplicate, reorder, delete), drag-to-move & corner-resize canvas for text boxes, rounded cards, circles, and embedded images, double-click inline editing, 5 one-click color themes (`Midnight`, `Editorial`, `Emerald`, `Sunset`, `Ocean`), element inspector, speaker notes, and fullscreen **Presenter Mode (`F5`)**.
   * **Real `.pptx` & PDF Handouts:** Atomic OpenXML `.pptx` read/write via `DocumentFormat.OpenXml` (MIT) including shapes, images, backgrounds, and speaker notes, plus 16:9 widescreen PDF export via `SlidesToPdfConverter`.
+* **Folio Archive (`Folio.Archive.Core` / `UI`):**
+  * **Zero-Dependency Archive Explorer:** Built strictly on .NET 10's `System.IO.Compression` and `System.Formats.Tar` — browse `.zip`, `.tar`, `.tgz`, and `.tar.gz` archives with breadcrumb navigation, instant search filtering, per-entry compression ratios, and live size telemetry.
+  * **Zip-Slip Protection, One-Click Open & Atomic Edits:** Every extraction validates resolved canonical targets against the destination root (case-sensitive on Linux/macOS) to block path-traversal attacks. Double-click any contained file to extract to a managed temp directory and open it straight in the matching Folio tab (cleaned up on close), or add/delete `.zip` entries atomically via sibling `.folio.tmp` swap.
+* **Folio Diff (`Folio.Diff.Core` / `UI`):**
+  * **From-Scratch Myers `O(ND)` Diff Engine:** Common prefix/suffix trimming, forward-trace shortest edit script with `O(D²)` trimmed snapshots, giant-file fallback guard, side-by-side hunk alignment, `Ignore Space` / `Aa` (case-insensitive) toggles, and `Prev` / `Next` hunk jump navigation.
+  * **Text, Code, PDF Comparison & `.patch` Export:** Compare any two text/code files, paste directly in `Edit` mode, or compare two `.pdf` files via `PdfPig` page-by-page text extraction (`--- Page N ---`). Switch between `Side-by-Side`, `Unified`, and `Edit`, swap sides, open existing `.diff`/`.patch` files, and export standard unified `.patch` files.
 
 ## Architecture
 
@@ -64,8 +74,10 @@ Folio/
 │       ├── Writer/             # Folio.Writer.Core + Folio.Writer.UI
 │       ├── Docs/               # Folio.Docs.Core + Folio.Docs.UI
 │       ├── Photos/             # Folio.Photos.Core + Folio.Photos.UI
-│       └── Slides/             # Folio.Slides.Core + Folio.Slides.UI
-└── tests/                      # 81 automated xUnit tests (Core, Pdf, Sheets, Writer, Docs, Photos, Slides, Integration)
+│       ├── Slides/             # Folio.Slides.Core + Folio.Slides.UI
+│       ├── Archive/            # Folio.Archive.Core + Folio.Archive.UI
+│       └── Diff/               # Folio.Diff.Core + Folio.Diff.UI
+└── tests/                      # 93 automated xUnit tests across 10 test assemblies (29 projects total)
 ```
 
 ## Roadmap
@@ -76,14 +88,19 @@ Folio/
 * [x] **v2.0 Expansion** — Home tab (`Ctrl+T`), universal printing (`Ctrl+P`), PDF Studio Pro (stamps, shapes, drag-move, split, night mode, outline, metadata, page numbers, PNG/text export), Sheets Pro (~40 formulas, styles, multi-sheet, `.xlsx`), Markdown Pro (GFM tables, task lists, TOC, HTML5 export), and **Folio Writer** (`.docx`)
 * [x] **v2.1 — Folio Photos** — `SkiaSharp`-backed image viewer & non-destructive editor (`.png`, `.jpg`, `.jpeg`, `.webp`, `.bmp`, `.gif`, histogram, EXIF, presets, crop, resize, folder browsing, format conversion, PDF export)
 * [x] **v3.0 — Refinements & Folio Slides** — Unsaved-changes prompts, PDF password protection / image stamps / batch PNG export, Sheets live charts (`Bar`/`Line`/`Pie`) / `VLOOKUP`+`INDEX`+`MATCH` / colors / undoable row-col ops / `Ctrl+F`, Writer undo/redo / embedded images / line spacing / `Ctrl+F`, Markdown syntax highlighting & Find/Replace, Photos before/after compare / crop ratios / EXIF auto-orient, and **Folio Slides (`.pptx`)** with `F5` fullscreen presenter mode
+* [x] **v4.0 — Folio Archive, Folio Diff, Audit & Releases** — Code audit (cached/disposed `ImageStampAnnotation` bitmaps, `SlideCanvasControl` & `WriterBlockViewModel` disposal, `MarkDirtyOnly` for speaker notes), **Folio Archive** (`.zip`/`.tar`/`.tar.gz`, Zip-Slip guards, atomic ZIP edits, zero new NuGet packages), **Folio Diff** (from-scratch Myers `O(ND)` diff, side-by-side/unified/edit views, PDF text comparison, `.patch` round-trip), 4×2 8-module Welcome grid, and downloadable self-contained binaries on [GitHub Releases](https://github.com/StefanSchutte/Folio/releases)
+
+## Download
+
+Pre-built, self-contained executables (no .NET runtime install required) are published automatically on [GitHub Releases](https://github.com/StefanSchutte/Folio/releases) (`folio-win-x64.zip` and `folio-linux-x64.tar.gz`).
 
 ## Getting Started
 
-Requires **.NET 10 SDK**.
+Requires **.NET 10 SDK** (to build from source).
 
 ```bash
 dotnet test
 dotnet run --project src/Folio.Desktop
 ```
 
-Optional CLI flags: `dotnet run --project src/Folio.Desktop -- --theme light --sample-sheet --sample-writer --sample-slides --sample-doc --sample-photo` or pass any `.pdf`, `.xlsx`, `.csv`, `.fsheet`, `.docx`, `.pptx`, `.md`, `.txt`, `.png`, `.jpg`, `.webp`, `.bmp`, or `.gif` path.
+Optional CLI flags: `dotnet run --project src/Folio.Desktop -- --theme light --sample-sheet --sample-writer --sample-slides --sample-doc --sample-photo --sample-archive --sample-diff` or pass any `.pdf`, `.xlsx`, `.csv`, `.fsheet`, `.docx`, `.pptx`, `.md`, `.txt`, `.png`, `.jpg`, `.webp`, `.bmp`, `.gif`, `.zip`, `.tar`, `.tgz`, `.tar.gz`, `.diff`, or `.patch` path.

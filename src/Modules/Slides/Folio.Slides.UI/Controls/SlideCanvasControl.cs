@@ -39,7 +39,15 @@ public sealed class SlideCanvasControl : Control, ICustomHitTest
         AffectsRender<SlideCanvasControl>(SlideProperty, RenderVersionProperty, SelectedElementIdProperty);
     }
 
-    public SlideCanvasControl() => ClipToBounds = true;
+    public SlideCanvasControl()
+    {
+        ClipToBounds = true;
+        DetachedFromVisualTree += (_, _) =>
+        {
+            foreach (var entry in _bitmapCache.Values) entry.Bitmap.Dispose();
+            _bitmapCache.Clear();
+        };
+    }
 
     public SlidePage? Slide { get => GetValue(SlideProperty); set => SetValue(SlideProperty, value); }
     public int RenderVersion { get => GetValue(RenderVersionProperty); set => SetValue(RenderVersionProperty, value); }

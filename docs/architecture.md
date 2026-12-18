@@ -28,6 +28,12 @@ flowchart TD
     SlidesUI["Folio.Slides.UI (16:9 Stage, Rail, F5 Presenter)"]
     SlidesCore["Folio.Slides.Core (OpenXML .pptx, Themes, PDF Export)"]
 
+    ArchiveUI["Folio.Archive.UI (Breadcrumbs, Filter, Table)"]
+    ArchiveCore["Folio.Archive.Core (ZIP/TAR/GZ, Zip-Slip Guard)"]
+
+    DiffUI["Folio.Diff.UI (Side-by-Side, Unified, Edit)"]
+    DiffCore["Folio.Diff.Core (Myers O(ND), PDF Text, .patch)"]
+
     Shell --> UI
     Shell --> PdfUI
     Shell --> SheetsUI
@@ -35,6 +41,8 @@ flowchart TD
     Shell --> DocsUI
     Shell --> PhotosUI
     Shell --> SlidesUI
+    Shell --> ArchiveUI
+    Shell --> DiffUI
     UI --> Core
     PdfUI --> PdfCore
     PdfUI --> UI
@@ -54,6 +62,12 @@ flowchart TD
     SlidesUI --> SlidesCore
     SlidesUI --> UI
     SlidesCore --> Core
+    ArchiveUI --> ArchiveCore
+    ArchiveUI --> UI
+    ArchiveCore --> Core
+    DiffUI --> DiffCore
+    DiffUI --> UI
+    DiffCore --> Core
 ```
 
 ## Key Engineering Decisions (ADRs)
@@ -83,3 +97,6 @@ flowchart TD
 
 ### 7. `Folio Photos` Shared SkiaSharp Pipeline & Zero-Dependency EXIF
 * **Decision:** `Folio.Photos.Core` aligns directly on `SkiaSharp 4.159.0` (MIT, already pulled by `PDFtoImage`) and `SkiaSharp.NativeAssets.Linux.NoDependencies` so desktop builds and Ubuntu CI share one imaging binary with zero extra native dependencies. Transforms and color adjustments compose into a single 5×4 `SKColorFilter` matrix + optional `SKImageFilter.CreateBlur`, while a lightweight zero-dependency TIFF/IFD parser reads JPEG APP1 EXIF tags without pulling in GPL/metadata libraries.
+
+### 8. Zero-New-Package `Folio Archive` & `Folio Diff` (Myers `O(ND)`)
+* **Decision:** Adding two new modules without expanding the dependency surface keeps supply-chain risk and build times minimal. `Folio.Archive.Core` uses built-in .NET 10 `System.IO.Compression` and `System.Formats.Tar` with canonical Zip-Slip validation (`Ordinal` on POSIX, `OrdinalIgnoreCase` on Windows) and delegates file previews back to `MainWindowViewModel.OpenFileAsync` via a shell callback (zero sibling module reference). `Folio.Diff.Core` implements the Myers `O(ND)` shortest-edit-script algorithm from scratch with common prefix/suffix trimming, `O(D²)` trimmed trace snapshots, and a bounded fallback guard for very large divergent inputs — reusing the already-pinned `PdfPig` (`0.1.16`, Apache-2.0) solely to extract page text when comparing `.pdf` files without coupling to `Folio.Pdf.Core`.

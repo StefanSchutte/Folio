@@ -52,6 +52,8 @@ public sealed record RecentFileEntry(
     public bool IsWriter => Extension == ".docx";
     public bool IsPhoto => Extension is ".png" or ".jpg" or ".jpeg" or ".webp" or ".bmp" or ".gif";
     public bool IsSlides => Extension == ".pptx";
+    public bool IsArchive => Extension is ".zip" or ".tar" or ".tgz" or ".gz";
+    public bool IsDiff => Extension is ".diff" or ".patch";
 }
 
 public interface IRecentFilesService
