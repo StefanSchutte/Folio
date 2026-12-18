@@ -68,6 +68,7 @@
                       <controls:FolioIcon Data="{StaticResource IconSheets}" Size="13" IsVisible="{Binding IsSheets}" Stroke="{DynamicResource FolioBadgeSheetsFg}" VerticalAlignment="Center" />
                       <controls:FolioIcon Data="{StaticResource IconDocs}" Size="13" IsVisible="{Binding IsDocs}" Stroke="{DynamicResource FolioBadgeDocsFg}" VerticalAlignment="Center" />
                       <controls:FolioIcon Data="{StaticResource IconWriter}" Size="13" IsVisible="{Binding IsWriter}" Stroke="{DynamicResource FolioBadgeWriterFg}" VerticalAlignment="Center" />
+                      <controls:FolioIcon Data="{StaticResource IconImage}" Size="13" IsVisible="{Binding IsPhoto}" Stroke="{DynamicResource FolioBadgePhotosFg}" VerticalAlignment="Center" />
                       <TextBlock Text="{Binding DisplayTitle}"
                                  FontSize="12"
                                  MaxWidth="190"
@@ -145,7 +146,7 @@
           <Border Background="{DynamicResource FolioHeroGlow}" IsHitTestVisible="False" />
 
           <ScrollViewer VerticalScrollBarVisibility="Auto">
-            <StackPanel MaxWidth="1040" Margin="36,44" Spacing="26" HorizontalAlignment="Center" VerticalAlignment="Center">
+            <StackPanel MaxWidth="1180" Margin="36,44" Spacing="26" HorizontalAlignment="Center" VerticalAlignment="Center">
               <!-- Hero Header -->
               <StackPanel Spacing="10">
                 <Border HorizontalAlignment="Left"
@@ -165,7 +166,7 @@
                            FontWeight="SemiBold"
                            LetterSpacing="-0.5"
                            Foreground="{DynamicResource FolioTextPrimary}" />
-                <TextBlock Text="Cross-platform office workspace in C# &amp; Avalonia — PDF Studio, Folio Sheets, Folio Writer (.docx), and Folio Markdown unified by one modular architecture."
+                <TextBlock Text="Cross-platform office workspace in C# &amp; Avalonia — PDF Studio, Folio Sheets, Folio Writer (.docx), Folio Markdown, and Folio Photos unified by one modular architecture."
                            FontSize="14"
                            TextWrapping="Wrap"
                            Foreground="{DynamicResource FolioTextSecondary}" />
@@ -205,14 +206,14 @@
                 </StackPanel>
               </StackPanel>
 
-              <!-- Suite Modules Grid (4 Columns) -->
+              <!-- Suite Modules Grid (5 Columns) -->
               <StackPanel Spacing="12">
                 <TextBlock Text="SUITE MODULES"
                            FontSize="11"
                            FontWeight="SemiBold"
                            LetterSpacing="1.1"
                            Foreground="{DynamicResource FolioTextMuted}" />
-                <UniformGrid Columns="4">
+                <UniformGrid Columns="5">
                   <!-- PDF Studio -->
                   <Button Classes="card-action" Command="{Binding OpenFileDialogCommand}" Margin="0,0,7,0">
                     <Border Classes="module-card" CornerRadius="12" ClipToBounds="True"
@@ -313,7 +314,7 @@
                   </Button>
 
                   <!-- Folio Markdown -->
-                  <Button Classes="card-action" Command="{Binding OpenSampleDocumentCommand}" Margin="7,0,0,0">
+                  <Button Classes="card-action" Command="{Binding OpenSampleDocumentCommand}" Margin="3.5,0,3.5,0">
                     <Border Classes="module-card" CornerRadius="12" ClipToBounds="True"
                             Background="{DynamicResource FolioSurfaceBg}"
                             BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1"
@@ -339,6 +340,39 @@
                           <Grid ColumnDefinitions="*,Auto">
                             <TextBlock Grid.Column="0" Text="Open sample brief" FontSize="11" FontWeight="Medium" Foreground="{DynamicResource FolioBadgeDocsFg}" VerticalAlignment="Center" />
                             <controls:FolioIcon Grid.Column="1" Data="{StaticResource IconArrowRight}" Size="12" Stroke="{DynamicResource FolioBadgeDocsFg}" />
+                          </Grid>
+                        </Border>
+                      </Grid>
+                    </Border>
+                  </Button>
+
+                  <!-- Folio Photos -->
+                  <Button Classes="card-action" Command="{Binding OpenSamplePhotoCommand}" Margin="7,0,0,0">
+                    <Border Classes="module-card" CornerRadius="12" ClipToBounds="True"
+                            Background="{DynamicResource FolioSurfaceBg}"
+                            BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1"
+                            BoxShadow="0 4 16 0 #22000000">
+                      <Grid RowDefinitions="3,*,Auto">
+                        <Border Grid.Row="0" Background="{DynamicResource FolioBadgePhotosFg}" />
+                        <StackPanel Grid.Row="1" Margin="16,15,16,12" Spacing="10">
+                          <Grid ColumnDefinitions="Auto,*">
+                            <Border Grid.Column="0" Width="32" Height="32" CornerRadius="8" Background="{DynamicResource FolioBadgePhotosBg}">
+                              <controls:FolioIcon Data="{StaticResource IconImage}" Size="16" Stroke="{DynamicResource FolioBadgePhotosFg}" />
+                            </Border>
+                            <Border Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Top" Padding="6,2" CornerRadius="4" Background="{DynamicResource FolioBadgePhotosBg}">
+                              <TextBlock Text="ACTIVE" FontSize="9" FontWeight="Bold" LetterSpacing="0.5" Foreground="{DynamicResource FolioBadgePhotosFg}" />
+                            </Border>
+                          </Grid>
+                          <StackPanel Spacing="4">
+                            <TextBlock Text="Folio Photos" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource FolioTextPrimary}" />
+                            <TextBlock Text="SkiaSharp viewer &amp; editor with zoom/pan, crop, resize, filters, histogram, EXIF, and print."
+                                       FontSize="11.5" TextWrapping="Wrap" LineHeight="17" Foreground="{DynamicResource FolioTextSecondary}" />
+                          </StackPanel>
+                        </StackPanel>
+                        <Border Grid.Row="2" BorderBrush="{DynamicResource FolioBorderSubtleBrush}" BorderThickness="0,1,0,0" Padding="16,9">
+                          <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Grid.Column="0" Text="Open sample photo" FontSize="11" FontWeight="Medium" Foreground="{DynamicResource FolioBadgePhotosFg}" VerticalAlignment="Center" />
+                            <controls:FolioIcon Grid.Column="1" Data="{StaticResource IconArrowRight}" Size="12" Stroke="{DynamicResource FolioBadgePhotosFg}" />
                           </Grid>
                         </Border>
                       </Grid>
@@ -374,6 +408,7 @@
                               <controls:FolioIcon Data="{StaticResource IconSheets}" Size="13" IsVisible="{Binding IsSheets}" Stroke="{DynamicResource FolioBadgeSheetsFg}" />
                               <controls:FolioIcon Data="{StaticResource IconDocs}" Size="13" IsVisible="{Binding IsMarkdown}" Stroke="{DynamicResource FolioBadgeDocsFg}" />
                               <controls:FolioIcon Data="{StaticResource IconWriter}" Size="13" IsVisible="{Binding IsWriter}" Stroke="{DynamicResource FolioBadgeWriterFg}" />
+                              <controls:FolioIcon Data="{StaticResource IconImage}" Size="13" IsVisible="{Binding IsPhoto}" Stroke="{DynamicResource FolioBadgePhotosFg}" />
                             </Panel>
                             <TextBlock Grid.Column="1" Text="{Binding FileName}"
                                        FontWeight="Medium" Foreground="{DynamicResource FolioTextPrimary}" />
@@ -400,7 +435,7 @@
                   <controls:FolioIcon Grid.Column="0" Data="{StaticResource IconUpload}" Size="15"
                                       Stroke="{DynamicResource FolioTextMuted}" VerticalAlignment="Center" />
                   <TextBlock Grid.Column="1"
-                             Text="Drop any PDF, XLSX, CSV, DOCX, or Markdown file here — click Folio anytime for a new tab."
+                             Text="Drop any PDF, XLSX, CSV, DOCX, Markdown, or image file here — click Folio anytime for a new tab."
                              FontSize="12"
                              VerticalAlignment="Center"
                              Foreground="{DynamicResource FolioTextSecondary}" />

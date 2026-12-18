@@ -1,6 +1,6 @@
 # Folio
 
-A modular, cross-platform document suite built in **C# (.NET 10)** and **Avalonia UI** — uniting **PDF Studio**, **Folio Sheets** (from-scratch formula engine + `.xlsx`), **Folio Writer** (Word-style `.docx` editor), and **Folio Markdown** (GFM + live preview) inside one extensible, multi-tab shell with **universal printing (`Ctrl+P`)**, **0 build warnings**, and **strictly permissive MIT / Apache 2.0 / BSD dependencies**.
+A modular, cross-platform document suite built in **C# (.NET 10)** and **Avalonia UI** — uniting **PDF Studio**, **Folio Sheets** (from-scratch formula engine + `.xlsx`), **Folio Writer** (Word-style `.docx` editor), **Folio Markdown** (GFM + live preview), and **Folio Photos** (SkiaSharp viewer & editor) inside one extensible, multi-tab shell with **universal printing (`Ctrl+P`)**, **0 build warnings**, and **strictly permissive MIT / Apache 2.0 / BSD dependencies**.
 
 ![Folio Welcome Screen](docs/images/welcome.png)
 
@@ -13,6 +13,10 @@ A modular, cross-platform document suite built in **C# (.NET 10)** and **Avaloni
 | Folio Writer (`.docx`) | Folio Markdown |
 | :---: | :---: |
 | ![Folio Writer](docs/images/writer-dark.png) | ![Folio Markdown](docs/images/docs-dark.png) |
+
+| Folio Photos (Image Studio) |
+| :---: |
+| ![Folio Photos](docs/images/photos-dark.png) |
 
 ## What's Hard Under the Hood
 
@@ -35,6 +39,9 @@ A modular, cross-platform document suite built in **C# (.NET 10)** and **Avaloni
 * **Folio Markdown (`Folio.Docs.Core` / `UI`):**
   * **Zero-Dependency GFM AST Parser:** Hand-written block & inline parser producing immutable `record` nodes (headings, paragraphs, bold, italic, strikethrough, links, inline code, GFM tables with inline formatting, task lists, bullet/ordered lists, fenced code blocks, blockquotes, horizontal rules) plus live outline extraction.
   * **Split-Pane Preview & Multi-Format Export:** `Editor | Split | Preview` switcher, collapsible `OUTLINE` sidebar with jump-to-line, formatting toolbar (`Ctrl+B`/`I`), atomic `.md`/`.txt` save, standalone **HTML5** export (`DocToHtmlExporter`), and A4 PDF export (`DocToPdfConverter`).
+* **Folio Photos (`Folio.Photos.Core` / `UI`):**
+  * **SkiaSharp Non-Destructive Pipeline:** Smooth pointer-centered wheel zoom (`10%–800%`), pan, transparency checkerboard, interactive rule-of-thirds crop, aspect-locked resize, rotate/flip, 5×4 color matrix (`Brightness`, `Contrast`, `Saturation`, `Warmth`, `Grayscale`, `Sepia`, `Invert`), Gaussian blur, one-click presets (`Original`, `Vivid`, `Warm`, `Cool`, `B&W`, `Dramatic`), and undo/redo history.
+  * **Live Histogram, EXIF & Folder Browsing:** Strided 64-bin RGB + Luminance histogram, zero-dependency JPEG APP1 EXIF reader (camera make/model, date taken, ISO, exposure, aperture, focal length), sibling folder `<` / `>` arrow-key navigation, atomic format conversion (`.png`, `.jpg`, `.webp`, `.bmp`), and fit-to-page A4 PDF export.
 
 ## Architecture
 
@@ -52,8 +59,9 @@ Folio/
 │       ├── Pdf/                # Folio.Pdf.Core + Folio.Pdf.UI
 │       ├── Sheets/             # Folio.Sheets.Core + Folio.Sheets.UI
 │       ├── Writer/             # Folio.Writer.Core + Folio.Writer.UI
-│       └── Docs/               # Folio.Docs.Core + Folio.Docs.UI
-└── tests/                      # 72 automated xUnit tests (Core, Pdf, Sheets, Writer, Docs, Integration)
+│       ├── Docs/               # Folio.Docs.Core + Folio.Docs.UI
+│       └── Photos/             # Folio.Photos.Core + Folio.Photos.UI
+└── tests/                      # 75 automated xUnit tests (Core, Pdf, Sheets, Writer, Docs, Photos, Integration)
 ```
 
 ## Roadmap
@@ -62,7 +70,7 @@ Folio/
 * [x] **Phase 2** — `Folio.Sheets` (formula AST, DAG engine, cycle detection, `.csv`/`.fsheet`, PDF export)
 * [x] **Phase 3** — `Folio.Docs` (zero-dependency Markdown AST, split-pane preview, `.md`/`.txt`, A4 PDF export)
 * [x] **v2.0 Expansion** — Home tab (`Ctrl+T`), universal printing (`Ctrl+P`), PDF Studio Pro (stamps, shapes, drag-move, split, night mode, outline, metadata, page numbers, PNG/text export), Sheets Pro (~40 formulas, styles, multi-sheet, `.xlsx`), Markdown Pro (GFM tables, task lists, TOC, HTML5 export), and **Folio Writer** (`.docx`)
-* [ ] **Next** — **Folio Photos** (image viewer & lightweight editor)
+* [x] **v2.1 — Folio Photos** — `SkiaSharp`-backed image viewer & non-destructive editor (`.png`, `.jpg`, `.jpeg`, `.webp`, `.bmp`, `.gif`, histogram, EXIF, presets, crop, resize, folder browsing, format conversion, PDF export)
 
 ## Getting Started
 
@@ -73,4 +81,4 @@ dotnet test
 dotnet run --project src/Folio.Desktop
 ```
 
-Optional CLI flags: `dotnet run --project src/Folio.Desktop -- --theme light --sample-sheet --sample-writer --sample-doc` or pass any `.pdf`, `.xlsx`, `.csv`, `.fsheet`, `.docx`, `.md`, or `.txt` path.
+Optional CLI flags: `dotnet run --project src/Folio.Desktop -- --theme light --sample-sheet --sample-writer --sample-doc --sample-photo` or pass any `.pdf`, `.xlsx`, `.csv`, `.fsheet`, `.docx`, `.md`, `.txt`, `.png`, `.jpg`, `.webp`, `.bmp`, or `.gif` path.

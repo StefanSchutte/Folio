@@ -5,6 +5,8 @@ using Folio.Docs.Core;
 using Folio.Docs.Core.Services;
 using Folio.Pdf.Core;
 using Folio.Pdf.Core.Services;
+using Folio.Photos.Core;
+using Folio.Photos.Core.Services;
 using Folio.Sheets.Core;
 using Folio.Sheets.Core.Services;
 using Folio.Writer.Core;
@@ -30,19 +32,21 @@ public sealed class SuiteIntegrationTests : IDisposable
         services.AddFolioSheetsCore();
         services.AddFolioDocsCore();
         services.AddFolioWriterCore();
+        services.AddFolioPhotosCore();
         await using var sp = services.BuildServiceProvider();
 
-        // 1. Module registry has all 4 decoupled modules and all 7 extensions
+        // 1. Module registry has all 5 decoupled modules and all 13 extensions
         var modules = sp.GetRequiredService<IModuleRegistry>();
-        Assert.Equal(4, modules.Modules.Count);
-        Assert.Equal([".csv", ".docx", ".fsheet", ".md", ".pdf", ".txt", ".xlsx"], modules.GetAllSupportedExtensions());
+        Assert.Equal(5, modules.Modules.Count);
+        Assert.Equal([".bmp", ".csv", ".docx", ".fsheet", ".gif", ".jpeg", ".jpg", ".md", ".pdf", ".png", ".txt", ".webp", ".xlsx"], modules.GetAllSupportedExtensions());
         Assert.NotNull(modules.FindById("folio.pdf"));
         Assert.NotNull(modules.FindById("folio.sheets"));
         Assert.NotNull(modules.FindById("folio.docs"));
         Assert.Equal("Folio Markdown", modules.FindById("folio.docs")!.DisplayName);
         Assert.NotNull(modules.FindById("folio.writer"));
+        Assert.NotNull(modules.FindById("folio.photos"));
 
-        // 2. Conversion registry has all 6 cross-suite PDF converters
+        // 2. Conversion registry has all 11 cross-suite PDF converters
         var converters = sp.GetRequiredService<IConversionRegistry>();
         Assert.NotNull(converters.Find(".csv", ".pdf"));
         Assert.NotNull(converters.Find(".fsheet", ".pdf"));
@@ -50,6 +54,11 @@ public sealed class SuiteIntegrationTests : IDisposable
         Assert.NotNull(converters.Find(".md", ".pdf"));
         Assert.NotNull(converters.Find(".txt", ".pdf"));
         Assert.NotNull(converters.Find(".docx", ".pdf"));
+        Assert.NotNull(converters.Find(".png", ".pdf"));
+        Assert.NotNull(converters.Find(".jpg", ".pdf"));
+        Assert.NotNull(converters.Find(".jpeg", ".pdf"));
+        Assert.NotNull(converters.Find(".webp", ".pdf"));
+        Assert.NotNull(converters.Find(".bmp", ".pdf"));
 
         // 3. Cross-suite pipeline: Sheets -> .fsheet -> PDF -> open in PDF Studio -> verify text
         var sheetPath = Path.Combine(_tempDir, "budget.fsheet");
@@ -116,6 +125,20 @@ public sealed class SuiteIntegrationTests : IDisposable
             Assert.True(pdfSession.PageCount >= 1);
             using var pig = PdfDocument.Open(docxPdfPath);
             Assert.Contains("Modernization Proposal", pig.GetPage(1).Text, StringComparison.Ordinal);
+        }
+
+        // 7. Cross-suite pipeline: Photos -> .png -> PDF -> open in PDF Studio
+        var pngPath = Path.Combine(_tempDir, "photo.png");
+        var pngPdfPath = Path.Combine(_tempDir, "photo.pdf");
+        await using (var photoSession = PhotoDocumentModule.CreateNew(withSample: true))
+        {
+            await photoSession.SaveAsAsync(pngPath);
+        }
+        await converters.Find(".png", ".pdf")!.ConvertAsync(
+            new ConversionRequest(pngPath, pngPdfPath, ".png", ".pdf"));
+        await using (var pdfSession = (PdfDocumentSession)await modules.FindForFile(pngPdfPath)!.OpenAsync(pngPdfPath))
+        {
+            Assert.Equal(1, pdfSession.PageCount);
         }
     }
 

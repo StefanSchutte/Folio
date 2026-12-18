@@ -50,4 +50,10 @@
   <StreamGeometry x:Key="IconSortDesc">m3 16 4 4 4-4M7 20V4M11 4h10M11 8h7M11 12h4</StreamGeometry>
   <StreamGeometry x:Key="IconTable">M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5Zm0 5h18M3 15h18M9 3v18M15 3v18</StreamGeometry>
   <StreamGeometry x:Key="IconWriter">M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6Zm0 0v6h6M8 13h8M8 17h6M8 9h2</StreamGeometry>
+  <StreamGeometry x:Key="IconFlipH">M12 3v18M8 7 3 17h5V7Zm8 0 5 10h-5V7Z</StreamGeometry>
+  <StreamGeometry x:Key="IconFlipV">M3 12h18M7 8l10-5v5H7Zm0 8 10 5v-5H7Z</StreamGeometry>
+  <StreamGeometry x:Key="IconCrop">M6 2v14a2 2 0 0 0 2 2h14M18 22V8a2 2 0 0 0-2-2H2</StreamGeometry>
+  <StreamGeometry x:Key="IconSliders">M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6</StreamGeometry>
+  <StreamGeometry x:Key="IconChevronLeft">m15 18-6-6 6-6</StreamGeometry>
+  <StreamGeometry x:Key="IconChevronRight">m9 18 6-6-6-6</StreamGeometry>
 </ResourceDictionary>

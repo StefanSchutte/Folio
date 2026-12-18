@@ -10,6 +10,7 @@
     <ProjectReference Include="..\..\src\Modules\Sheets\Folio.Sheets.Core\Folio.Sheets.Core.csproj" />
     <ProjectReference Include="..\..\src\Modules\Docs\Folio.Docs.Core\Folio.Docs.Core.csproj" />
     <ProjectReference Include="..\..\src\Modules\Writer\Folio.Writer.Core\Folio.Writer.Core.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Photos\Folio.Photos.Core\Folio.Photos.Core.csproj" />
   </ItemGroup>
 
   <ItemGroup>

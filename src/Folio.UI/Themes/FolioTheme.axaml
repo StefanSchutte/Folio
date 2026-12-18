@@ -30,6 +30,8 @@
       <SolidColorBrush x:Key="FolioBadgeDocsFg" Color="#60A5FA" />
       <SolidColorBrush x:Key="FolioBadgeWriterBg" Color="#261D3D" />
       <SolidColorBrush x:Key="FolioBadgeWriterFg" Color="#A78BFA" />
+      <SolidColorBrush x:Key="FolioBadgePhotosBg" Color="#352512" />
+      <SolidColorBrush x:Key="FolioBadgePhotosFg" Color="#FBBF24" />
       <SolidColorBrush x:Key="FolioBadgeSoonBg" Color="#232833" />
       <SolidColorBrush x:Key="FolioBadgeSoonFg" Color="#8E98A8" />
       <SolidColorBrush x:Key="FolioDropOverlayBg" Color="#CC111317" />
@@ -68,6 +70,8 @@
       <SolidColorBrush x:Key="FolioBadgeDocsFg" Color="#2563EB" />
       <SolidColorBrush x:Key="FolioBadgeWriterBg" Color="#EDE9FE" />
       <SolidColorBrush x:Key="FolioBadgeWriterFg" Color="#7C3AED" />
+      <SolidColorBrush x:Key="FolioBadgePhotosBg" Color="#FEF3C7" />
+      <SolidColorBrush x:Key="FolioBadgePhotosFg" Color="#D97706" />
       <SolidColorBrush x:Key="FolioBadgeSoonBg" Color="#E2E8F0" />
       <SolidColorBrush x:Key="FolioBadgeSoonFg" Color="#475569" />
       <SolidColorBrush x:Key="FolioDropOverlayBg" Color="#CCF4F6F9" />

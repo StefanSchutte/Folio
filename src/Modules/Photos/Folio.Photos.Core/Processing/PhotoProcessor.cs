@@ -1,0 +1,516 @@
+using System.Buffers.Binary;
+using System.Globalization;
+using System.Runtime.InteropServices;
+using Folio.Photos.Core.Models;
+using SkiaSharp;
+
+namespace Folio.Photos.Core.Processing;
+
+/// <summary>
+/// SkiaSharp-backed non-destructive image processing pipeline:
+/// transforms, 5x4 color matrices, Gaussian blur, crop, resize, histogram, and atomic export.
+/// </summary>
+public static class PhotoProcessor
+{
+    public static SKBitmap LoadBitmap(string filePath)
+    {
+        using var fs = File.OpenRead(filePath);
+        using var codec = SKCodec.Create(fs) ?? throw new InvalidDataException($"Unsupported or corrupt image: {Path.GetFileName(filePath)}");
+        var info = new SKImageInfo(codec.Info.Width, codec.Info.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
+        var bmp = new SKBitmap(info);
+        var result = codec.GetPixels(info, bmp.GetPixels());
+        if (result is not (SKCodecResult.Success or SKCodecResult.IncompleteInput))
+        {
+            bmp.Dispose();
+            throw new InvalidDataException($"Failed to decode image ({result}): {Path.GetFileName(filePath)}");
+        }
+        return bmp;
+    }
+
+    public static SKBitmap CloneBitmap(SKBitmap source)
+    {
+        var copy = new SKBitmap(source.Info);
+        source.CopyTo(copy);
+        return copy;
+    }
+
+    public static SKBitmap ApplyPipeline(
+        SKBitmap source,
+        int rotationDegrees,
+        bool flipHorizontal,
+        bool flipVertical,
+        PhotoAdjustments adjustments)
+    {
+        var normRot = NormalizeRotation(rotationDegrees);
+        var swap = normRot is 90 or 270;
+        var outW = swap ? source.Height : source.Width;
+        var outH = swap ? source.Width : source.Height;
+
+        var info = new SKImageInfo(Math.Max(1, outW), Math.Max(1, outH), SKColorType.Bgra8888, SKAlphaType.Premul);
+        var result = new SKBitmap(info);
+        using var canvas = new SKCanvas(result);
+        canvas.Clear(SKColors.Transparent);
+
+        canvas.Translate(outW / 2f, outH / 2f);
+        if (normRot != 0) canvas.RotateDegrees(normRot);
+        canvas.Scale(flipHorizontal ? -1f : 1f, flipVertical ? -1f : 1f);
+        canvas.Translate(-source.Width / 2f, -source.Height / 2f);
+
+        using var paint = new SKPaint { IsAntialias = true };
+        if (!adjustments.IsIdentity)
+        {
+            var matrix = BuildColorMatrix(adjustments);
+            paint.ColorFilter = SKColorFilter.CreateColorMatrix(matrix);
+            if (adjustments.BlurSigma >= 0.05f)
+            {
+                paint.ImageFilter = SKImageFilter.CreateBlur(adjustments.BlurSigma, adjustments.BlurSigma, SKShaderTileMode.Clamp);
+            }
+        }
+
+        using var img = SKImage.FromBitmap(source);
+        canvas.DrawImage(img, 0, 0, new SKSamplingOptions(SKFilterMode.Linear), paint);
+        canvas.Flush();
+
+        paint.ColorFilter?.Dispose();
+        paint.ImageFilter?.Dispose();
+        return result;
+    }
+
+    public static SKBitmap Crop(SKBitmap source, PhotoCropRect rect)
+    {
+        var x = Math.Clamp((int)Math.Round(rect.X * source.Width), 0, source.Width - 1);
+        var y = Math.Clamp((int)Math.Round(rect.Y * source.Height), 0, source.Height - 1);
+        var w = Math.Clamp((int)Math.Round(rect.Width * source.Width), 1, source.Width - x);
+        var h = Math.Clamp((int)Math.Round(rect.Height * source.Height), 1, source.Height - y);
+
+        var cropped = new SKBitmap(new SKImageInfo(w, h, SKColorType.Bgra8888, SKAlphaType.Premul));
+        using var canvas = new SKCanvas(cropped);
+        canvas.Clear(SKColors.Transparent);
+        canvas.DrawBitmap(source, new SKRect(x, y, x + w, y + h), new SKRect(0, 0, w, h), new SKSamplingOptions(SKFilterMode.Linear));
+        return cropped;
+    }
+
+    public static SKBitmap Resize(SKBitmap source, int targetWidth, int targetHeight)
+    {
+        var w = Math.Clamp(targetWidth, 1, 16384);
+        var h = Math.Clamp(targetHeight, 1, 16384);
+        var info = new SKImageInfo(w, h, SKColorType.Bgra8888, SKAlphaType.Premul);
+        var resized = new SKBitmap(info);
+        using var canvas = new SKCanvas(resized);
+        canvas.Clear(SKColors.Transparent);
+        using var img = SKImage.FromBitmap(source);
+        canvas.DrawImage(img, new SKRect(0, 0, w, h), new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
+        return resized;
+    }
+
+    public static PhotoFrame ToFrame(SKBitmap bitmap)
+    {
+        SKBitmap src = bitmap;
+        var mustDispose = false;
+        if (bitmap.ColorType != SKColorType.Bgra8888)
+        {
+            src = new SKBitmap(new SKImageInfo(bitmap.Width, bitmap.Height, SKColorType.Bgra8888, SKAlphaType.Premul));
+            bitmap.CopyTo(src, SKColorType.Bgra8888);
+            mustDispose = true;
+        }
+
+        try
+        {
+            var stride = src.RowBytes;
+            var pixels = new byte[stride * src.Height];
+            Marshal.Copy(src.GetPixels(), pixels, 0, pixels.Length);
+            return new PhotoFrame(pixels, src.Width, src.Height, stride);
+        }
+        finally
+        {
+            if (mustDispose) src.Dispose();
+        }
+    }
+
+    public static PhotoHistogram ComputeHistogram(SKBitmap bitmap, int bins = 64)
+    {
+        var rBins = new int[bins];
+        var gBins = new int[bins];
+        var bBins = new int[bins];
+        var lBins = new int[bins];
+
+        var w = bitmap.Width;
+        var h = bitmap.Height;
+        var step = Math.Max(1, (int)Math.Sqrt((w * (double)h) / 40000.0));
+        var ptr = bitmap.GetPixels();
+        var stride = bitmap.RowBytes;
+        var rowBuf = new byte[w * 4];
+        var scale = (bins - 1) / 255.0;
+
+        for (var y = 0; y < h; y += step)
+        {
+            Marshal.Copy(ptr + y * stride, rowBuf, 0, rowBuf.Length);
+            for (var x = 0; x < w; x += step)
+            {
+                var off = x * 4;
+                var b = rowBuf[off];
+                var g = rowBuf[off + 1];
+                var r = rowBuf[off + 2];
+                var a = rowBuf[off + 3];
+                if (a < 16) continue;
+
+                var l = (int)(0.2126 * r + 0.7152 * g + 0.0722 * b);
+                rBins[(int)(r * scale)]++;
+                gBins[(int)(g * scale)]++;
+                bBins[(int)(b * scale)]++;
+                lBins[Math.Clamp((int)(l * scale), 0, bins - 1)]++;
+            }
+        }
+
+        var max = Math.Max(1, Math.Max(Math.Max(rBins.Max(), gBins.Max()), Math.Max(bBins.Max(), lBins.Max())));
+        float[] Norm(int[] arr) => arr.Select(v => (float)v / max).ToArray();
+        return new PhotoHistogram(Norm(rBins), Norm(gBins), Norm(bBins), Norm(lBins));
+    }
+
+    public static void EncodeToFile(SKBitmap bitmap, string destinationPath, int quality = 92)
+    {
+        var fullDest = Path.GetFullPath(destinationPath);
+        var dir = Path.GetDirectoryName(fullDest) ?? ".";
+        Directory.CreateDirectory(dir);
+        var ext = Path.GetExtension(fullDest).ToLowerInvariant();
+        var tempPath = Path.Combine(dir, $".{Path.GetFileName(fullDest)}.{Guid.NewGuid():N}.folio.tmp");
+
+        try
+        {
+            if (ext == ".bmp")
+            {
+                WriteBmp32(bitmap, tempPath);
+            }
+            else
+            {
+                var fmt = ext switch
+                {
+                    ".jpg" or ".jpeg" => SKEncodedImageFormat.Jpeg,
+                    ".webp" => SKEncodedImageFormat.Webp,
+                    _ => SKEncodedImageFormat.Png
+                };
+
+                // Composite onto white background when saving JPEG (no alpha channel)
+                SKBitmap toEncode = bitmap;
+                var disposeTemp = false;
+                if (fmt == SKEncodedImageFormat.Jpeg && bitmap.AlphaType != SKAlphaType.Opaque)
+                {
+                    toEncode = new SKBitmap(new SKImageInfo(bitmap.Width, bitmap.Height, SKColorType.Bgra8888, SKAlphaType.Opaque));
+                    using var c = new SKCanvas(toEncode);
+                    c.Clear(SKColors.White);
+                    c.DrawBitmap(bitmap, 0, 0, new SKSamplingOptions(SKFilterMode.Nearest));
+                    disposeTemp = true;
+                }
+
+                try
+                {
+                    using var img = SKImage.FromBitmap(toEncode);
+                    using var data = img.Encode(fmt, Math.Clamp(quality, 10, 100))
+                        ?? throw new InvalidOperationException($"Failed to encode image as {fmt}.");
+                    using var fs = File.Create(tempPath);
+                    data.SaveTo(fs);
+                }
+                finally
+                {
+                    if (disposeTemp) toEncode.Dispose();
+                }
+            }
+
+            File.Move(tempPath, fullDest, overwrite: true);
+        }
+        catch
+        {
+            if (File.Exists(tempPath))
+            {
+                try { File.Delete(tempPath); } catch { /* best-effort */ }
+            }
+            throw;
+        }
+    }
+
+    private static void WriteBmp32(SKBitmap bitmap, string path)
+    {
+        var w = bitmap.Width;
+        var h = bitmap.Height;
+        var pixelBytes = w * h * 4;
+        var header = new byte[54];
+        header[0] = (byte)'B';
+        header[1] = (byte)'M';
+        BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(2), 54 + pixelBytes);
+        BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(10), 54);
+        BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(14), 40);
+        BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(18), w);
+        BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(22), -h); // top-down
+        BinaryPrimitives.WriteInt16LittleEndian(header.AsSpan(26), 1);
+        BinaryPrimitives.WriteInt16LittleEndian(header.AsSpan(28), 32);
+        BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(34), pixelBytes);
+
+        var frame = ToFrame(bitmap);
+        using var fs = File.Create(path);
+        fs.Write(header);
+        for (var y = 0; y < h; y++)
+            fs.Write(frame.BgraPixels, y * frame.Stride, w * 4);
+    }
+
+    public static string ComputeAspectRatioLabel(int width, int height)
+    {
+        if (width <= 0 || height <= 0) return "—";
+        var a = width;
+        var b = height;
+        while (b != 0) { var t = a % b; a = b; b = t; }
+        var rw = width / a;
+        var rh = height / a;
+        if (rw <= 32 && rh <= 32)
+            return string.Create(CultureInfo.InvariantCulture, $"{rw}:{rh}");
+        return string.Create(CultureInfo.InvariantCulture, $"{width / (double)height:0.##}:1");
+    }
+
+    public static int NormalizeRotation(int degrees)
+    {
+        var n = degrees % 360;
+        return n < 0 ? n + 360 : n;
+    }
+
+    private static float[] BuildColorMatrix(PhotoAdjustments adj)
+    {
+        // Identity 5x4 matrix (row-major)
+        var m = IdentityMatrix();
+
+        // Saturation
+        if (MathF.Abs(adj.Saturation) > 0.001f)
+        {
+            var s = 1f + adj.Saturation;
+            const float lr = 0.2126f, lg = 0.7152f, lb = 0.0722f;
+            var sr = (1f - s) * lr;
+            var sg = (1f - s) * lg;
+            var sb = (1f - s) * lb;
+            m = Multiply(new[]
+            {
+                sr + s, sg,     sb,     0, 0,
+                sr,     sg + s, sb,     0, 0,
+                sr,     sg,     sb + s, 0, 0,
+                0,      0,      0,      1, 0
+            }, m);
+        }
+
+        // Temperature (warm / cool)
+        if (MathF.Abs(adj.Temperature) > 0.001f)
+        {
+            var t = adj.Temperature * 0.14f;
+            m = Multiply(new[]
+            {
+                1 + t, 0, 0, 0, t * 0.25f,
+                0, 1 + t * 0.15f, 0, 0, 0,
+                0, 0, 1 - t, 0, -t * 0.25f,
+                0, 0, 0, 1, 0
+            }, m);
+        }
+
+        // Contrast & Brightness
+        if (MathF.Abs(adj.Contrast) > 0.001f || MathF.Abs(adj.Brightness) > 0.001f)
+        {
+            var c = adj.Contrast >= 0 ? 1f + adj.Contrast * 1.4f : 1f + adj.Contrast * 0.75f;
+            var offset = 0.5f * (1f - c) + adj.Brightness * 0.45f;
+            m = Multiply(new[]
+            {
+                c, 0, 0, 0, offset,
+                0, c, 0, 0, offset,
+                0, 0, c, 0, offset,
+                0, 0, 0, 1, 0
+            }, m);
+        }
+
+        if (adj.Grayscale)
+        {
+            m = Multiply(new[]
+            {
+                0.2126f, 0.7152f, 0.0722f, 0, 0,
+                0.2126f, 0.7152f, 0.0722f, 0, 0,
+                0.2126f, 0.7152f, 0.0722f, 0, 0,
+                0,       0,       0,       1, 0
+            }, m);
+        }
+
+        if (adj.Sepia)
+        {
+            m = Multiply(new[]
+            {
+                0.393f, 0.769f, 0.189f, 0, 0,
+                0.349f, 0.686f, 0.168f, 0, 0,
+                0.272f, 0.534f, 0.131f, 0, 0,
+                0,      0,      0,      1, 0
+            }, m);
+        }
+
+        if (adj.Invert)
+        {
+            m = Multiply(new[]
+            {
+                -1f, 0, 0, 0, 1f,
+                0, -1f, 0, 0, 1f,
+                0, 0, -1f, 0, 1f,
+                0, 0, 0, 1f, 0
+            }, m);
+        }
+
+        return m;
+    }
+
+    private static float[] IdentityMatrix() =>
+    [
+        1, 0, 0, 0, 0,
+        0, 1, 0, 0, 0,
+        0, 0, 1, 0, 0,
+        0, 0, 0, 1, 0
+    ];
+
+    private static float[] Multiply(float[] a, float[] b)
+    {
+        var r = new float[20];
+        for (var row = 0; row < 4; row++)
+        {
+            for (var col = 0; col < 5; col++)
+            {
+                float sum = 0;
+                for (var k = 0; k < 4; k++)
+                    sum += a[row * 5 + k] * b[k * 5 + col];
+                if (col == 4) sum += a[row * 5 + 4];
+                r[row * 5 + col] = sum;
+            }
+        }
+        return r;
+    }
+
+    /// <summary>
+    /// Generates a rich procedural sunset-ridge landscape (1280x800) so users can test
+    /// Folio Photos adjustments, presets, crop, resize, and histogram immediately.
+    /// </summary>
+    public static SKBitmap GenerateSampleLandscape(int width = 1280, int height = 800)
+    {
+        var bmp = new SKBitmap(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Opaque));
+        using var canvas = new SKCanvas(bmp);
+
+        // Sky gradient
+        using (var skyPaint = new SKPaint())
+        {
+            skyPaint.Shader = SKShader.CreateLinearGradient(
+                new SKPoint(0, 0), new SKPoint(0, height * 0.68f),
+                [SKColor.Parse("#0F172A"), SKColor.Parse("#1E1B4B"), SKColor.Parse("#6D28D9"), SKColor.Parse("#EA580C"), SKColor.Parse("#FBBF24")],
+                [0f, 0.28f, 0.56f, 0.80f, 1f],
+                SKShaderTileMode.Clamp);
+            canvas.DrawRect(0, 0, width, height * 0.68f, skyPaint);
+        }
+
+        // Subtle stars in upper sky
+        var rng = new Random(42);
+        using (var starPaint = new SKPaint { IsAntialias = true })
+        {
+            for (var i = 0; i < 90; i++)
+            {
+                var sx = (float)(rng.NextDouble() * width);
+                var sy = (float)(rng.NextDouble() * height * 0.38);
+                var alpha = (byte)rng.Next(60, 210);
+                var rad = (float)(0.7 + rng.NextDouble() * 1.4);
+                starPaint.Color = new SKColor(255, 250, 240, alpha);
+                canvas.DrawCircle(sx, sy, rad, starPaint);
+            }
+        }
+
+        // Glowing sun & halo
+        var sunCenter = new SKPoint(width * 0.62f, height * 0.48f);
+        using (var halo = new SKPaint { IsAntialias = true })
+        {
+            halo.Shader = SKShader.CreateRadialGradient(
+                sunCenter, width * 0.22f,
+                [new SKColor(254, 243, 199, 140), new SKColor(251, 146, 60, 50), SKColors.Transparent],
+                [0f, 0.4f, 1f],
+                SKShaderTileMode.Clamp);
+            canvas.DrawCircle(sunCenter, width * 0.22f, halo);
+        }
+        using (var sunPaint = new SKPaint { Color = SKColor.Parse("#FEF3C7"), IsAntialias = true })
+        {
+            canvas.DrawCircle(sunCenter, width * 0.055f, sunPaint);
+        }
+
+        // Mountain ridges
+        void DrawRidge(float baseY, float amp, float freq, float phase, string colorHex)
+        {
+            using var builder = new SKPathBuilder();
+            builder.MoveTo(0, height * 0.72f);
+            for (var rawX = 0; rawX < width + 12; rawX += 12)
+            {
+                var x = Math.Min(rawX, width);
+                var t = x / (float)width;
+                var y = baseY
+                    - MathF.Sin(t * freq + phase) * amp
+                    - MathF.Sin(t * freq * 2.3f + phase * 1.7f) * (amp * 0.38f)
+                    - MathF.Cos(t * freq * 5.1f + phase * 0.4f) * (amp * 0.12f);
+                builder.LineTo(x, y);
+                if (x == width) break;
+            }
+            builder.LineTo(width, height * 0.72f);
+            builder.Close();
+            using var path = builder.Detach();
+            using var p = new SKPaint { Color = SKColor.Parse(colorHex), IsAntialias = true };
+            canvas.DrawPath(path, p);
+        }
+
+        DrawRidge(height * 0.56f, 68, 5.2f, 0.8f, "#4C1D95");
+        DrawRidge(height * 0.61f, 56, 6.4f, 2.4f, "#2E1065");
+        DrawRidge(height * 0.66f, 40, 4.8f, 4.1f, "#1E1B4B");
+
+        // Lake water gradient
+        var lakeTop = height * 0.68f;
+        using (var lakePaint = new SKPaint())
+        {
+            lakePaint.Shader = SKShader.CreateLinearGradient(
+                new SKPoint(0, lakeTop), new SKPoint(0, height),
+                [SKColor.Parse("#312E81"), SKColor.Parse("#1E1B4B"), SKColor.Parse("#0B1120")],
+                [0f, 0.45f, 1f],
+                SKShaderTileMode.Clamp);
+            canvas.DrawRect(0, lakeTop, width, height - lakeTop, lakePaint);
+        }
+
+        // Shimmering sun reflection ripples
+        using (var ripplePaint = new SKPaint { IsAntialias = true })
+        {
+            for (var i = 0; i < 28; i++)
+            {
+                var frac = i / 28f;
+                var ry = lakeTop + 10 + frac * (height - lakeTop - 24);
+                var rw = (1f - frac * 0.65f) * 140 + (float)rng.Next(-22, 22);
+                var rx = sunCenter.X - rw / 2f + (float)rng.Next(-14, 14);
+                ripplePaint.Color = new SKColor(253, 224, 71, (byte)(150 - frac * 115));
+                canvas.DrawRoundRect(new SKRoundRect(new SKRect(rx, ry, rx + rw, ry + 3.2f), 2, 2), ripplePaint);
+            }
+        }
+
+        // Foreground silhouette pines on left & right
+        using var pinePaint = new SKPaint { Color = SKColor.Parse("#090D16"), IsAntialias = true };
+        void DrawPine(float cx, float baseY, float h)
+        {
+            using var builder = new SKPathBuilder();
+            builder.MoveTo(cx, baseY - h);
+            builder.LineTo(cx - h * 0.22f, baseY - h * 0.35f);
+            builder.LineTo(cx - h * 0.12f, baseY - h * 0.35f);
+            builder.LineTo(cx - h * 0.28f, baseY);
+            builder.LineTo(cx + h * 0.28f, baseY);
+            builder.LineTo(cx + h * 0.12f, baseY - h * 0.35f);
+            builder.LineTo(cx + h * 0.22f, baseY - h * 0.35f);
+            builder.Close();
+            using var p = builder.Detach();
+            canvas.DrawPath(p, pinePaint);
+        }
+
+        canvas.DrawRect(0, height * 0.88f, width * 0.22f, height * 0.12f, pinePaint);
+        DrawPine(58, height * 0.90f, 165);
+        DrawPine(122, height * 0.91f, 128);
+        DrawPine(184, height * 0.92f, 96);
+
+        canvas.DrawRect(width * 0.82f, height * 0.89f, width * 0.18f, height * 0.11f, pinePaint);
+        DrawPine(width - 68, height * 0.91f, 152);
+        DrawPine(width - 134, height * 0.92f, 112);
+
+        return bmp;
+    }
+}

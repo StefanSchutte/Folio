@@ -1,0 +1,465 @@
+using System.Collections.ObjectModel;
+using System.Globalization;
+using System.Runtime.InteropServices;
+using Avalonia;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform;
+using Avalonia.Threading;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Folio.Core.Abstractions;
+using Folio.Photos.Core.Models;
+using Folio.Photos.Core.Services;
+using Folio.UI.Abstractions;
+
+namespace Folio.Photos.UI.ViewModels;
+
+public sealed record PhotoInfoRow(string Label, string Value);
+
+public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandContributor, IDisposable
+{
+    private readonly PhotoDocumentSession _session;
+    private readonly IFileDialogService _fileDialogService;
+    private readonly Func<string, Task>? _openFileInShell;
+    private bool _syncingSliders;
+    private bool _syncingResize;
+    private IReadOnlyList<string> _siblings = [];
+    private int _siblingIndex = -1;
+
+    [ObservableProperty]
+    private WriteableBitmap? _displayBitmap;
+
+    [ObservableProperty]
+    private PhotoHistogram? _histogram;
+
+    [ObservableProperty]
+    private double _zoom = 1.0;
+
+    [ObservableProperty]
+    private string _zoomText = "100%";
+
+    [ObservableProperty]
+    private bool _isCropMode;
+
+    [ObservableProperty]
+    private PhotoCropRect? _pendingCrop;
+
+    [ObservableProperty]
+    private bool _isInspectorVisible = true;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsAdjustTab))]
+    [NotifyPropertyChangedFor(nameof(IsInfoTab))]
+    private bool _showInfoTab;
+
+    [ObservableProperty]
+    private double _brightness; // -100..100
+
+    [ObservableProperty]
+    private double _contrast; // -100..100
+
+    [ObservableProperty]
+    private double _saturation; // -100..100
+
+    [ObservableProperty]
+    private double _temperature; // -100..100
+
+    [ObservableProperty]
+    private double _blur; // 0..12
+
+    [ObservableProperty]
+    private bool _grayscale;
+
+    [ObservableProperty]
+    private bool _sepia;
+
+    [ObservableProperty]
+    private bool _invert;
+
+    [ObservableProperty]
+    private string _activePreset = "original";
+
+    [ObservableProperty]
+    private string _resizeWidthText = string.Empty;
+
+    [ObservableProperty]
+    private string _resizeHeightText = string.Empty;
+
+    [ObservableProperty]
+    private bool _lockAspectRatio = true;
+
+    [ObservableProperty]
+    private string _telemetryText = string.Empty;
+
+    [ObservableProperty]
+    private bool _canNavigateSiblings;
+
+    [ObservableProperty]
+    private string _siblingCounterText = string.Empty;
+
+    public PhotoViewModel(
+        PhotoDocumentSession session,
+        IFileDialogService fileDialogService,
+        Func<string, Task>? openFileInShell = null)
+    {
+        _session = session;
+        _fileDialogService = fileDialogService;
+        _openFileInShell = openFileInShell;
+
+        _session.ImageChanged += OnSessionImageChanged;
+        _session.StateChanged += OnSessionStateChanged;
+
+        RefreshAll();
+    }
+
+    public ObservableCollection<PhotoInfoRow> InfoRows { get; } = [];
+    public bool IsDirty => _session.IsDirty;
+    public bool CanUndo => _session.CommandHistory.CanUndo;
+    public bool CanRedo => _session.CommandHistory.CanRedo;
+    public bool IsAdjustTab => !ShowInfoTab;
+    public bool IsInfoTab => ShowInfoTab;
+
+    public event EventHandler? FitRequested;
+    public event EventHandler? ActualSizeRequested;
+    public event EventHandler<double>? ZoomByRequested;
+
+    private void RefreshAll()
+    {
+        var (frame, hist) = _session.GetCurrentPreview();
+        var nextBmp = new WriteableBitmap(
+            new PixelSize(frame.Width, frame.Height),
+            new Vector(96, 96),
+            PixelFormat.Bgra8888,
+            AlphaFormat.Premul);
+
+        using (var fb = nextBmp.Lock())
+        {
+            var copyBytes = Math.Min(fb.RowBytes, frame.Stride);
+            for (var y = 0; y < frame.Height; y++)
+            {
+                Marshal.Copy(frame.BgraPixels, y * frame.Stride, fb.Address + y * fb.RowBytes, copyBytes);
+            }
+        }
+
+        var old = DisplayBitmap;
+        DisplayBitmap = nextBmp;
+        old?.Dispose();
+        Histogram = hist;
+
+        SyncSlidersFromSession();
+        RefreshMetadataAndSiblings();
+        UpdateTelemetry();
+    }
+
+    private void SyncSlidersFromSession()
+    {
+        _syncingSliders = true;
+        try
+        {
+            var a = _session.Adjustments;
+            Brightness = Math.Round(a.Brightness * 100);
+            Contrast = Math.Round(a.Contrast * 100);
+            Saturation = Math.Round(a.Saturation * 100);
+            Temperature = Math.Round(a.Temperature * 100);
+            Blur = Math.Round(a.BlurSigma, 1);
+            Grayscale = a.Grayscale;
+            Sepia = a.Sepia;
+            Invert = a.Invert;
+        }
+        finally
+        {
+            _syncingSliders = false;
+        }
+    }
+
+    private void RefreshMetadataAndSiblings()
+    {
+        var meta = _session.GetMetadata();
+
+        _syncingResize = true;
+        ResizeWidthText = meta.Width.ToString(CultureInfo.InvariantCulture);
+        ResizeHeightText = meta.Height.ToString(CultureInfo.InvariantCulture);
+        _syncingResize = false;
+
+        InfoRows.Clear();
+        InfoRows.Add(new("Dimensions", string.Create(CultureInfo.InvariantCulture, $"{meta.Width} × {meta.Height} px")));
+        InfoRows.Add(new("Aspect Ratio", meta.AspectRatioLabel));
+        InfoRows.Add(new("Format", meta.Format));
+        if (meta.FileSizeBytes > 0)
+            InfoRows.Add(new("File Size", FormatBytes(meta.FileSizeBytes)));
+        InfoRows.Add(new("Color Space", meta.ColorType));
+        InfoRows.Add(new("Transparency", meta.HasAlpha ? "Alpha channel" : "Opaque"));
+        if (_session.RotationDegrees != 0)
+            InfoRows.Add(new("Rotation", string.Create(CultureInfo.InvariantCulture, $"{_session.RotationDegrees}°")));
+        foreach (var kv in meta.Exif)
+            InfoRows.Add(new(kv.Key, kv.Value));
+
+        _siblings = _session.GetSiblingImagePaths();
+        if (_siblings.Count > 1 && _session.FilePath is not null)
+        {
+            var full = Path.GetFullPath(_session.FilePath);
+            _siblingIndex = -1;
+            for (var i = 0; i < _siblings.Count; i++)
+            {
+                if (string.Equals(Path.GetFullPath(_siblings[i]), full, StringComparison.OrdinalIgnoreCase))
+                {
+                    _siblingIndex = i;
+                    break;
+                }
+            }
+            CanNavigateSiblings = _siblingIndex >= 0;
+            SiblingCounterText = CanNavigateSiblings
+                ? string.Create(CultureInfo.InvariantCulture, $"{_siblingIndex + 1} / {_siblings.Count}")
+                : string.Empty;
+        }
+        else
+        {
+            CanNavigateSiblings = false;
+            SiblingCounterText = string.Empty;
+        }
+    }
+
+    private void PushAdjustments(bool recordUndo)
+    {
+        if (_syncingSliders) return;
+        ActivePreset = "custom";
+        var next = new PhotoAdjustments(
+            Brightness: (float)(Brightness / 100.0),
+            Contrast: (float)(Contrast / 100.0),
+            Saturation: (float)(Saturation / 100.0),
+            Temperature: (float)(Temperature / 100.0),
+            BlurSigma: (float)Blur,
+            Grayscale: Grayscale,
+            Sepia: Sepia,
+            Invert: Invert);
+        _session.SetAdjustments(next, recordUndo);
+    }
+
+    partial void OnBrightnessChanged(double value) => PushAdjustments(recordUndo: false);
+    partial void OnContrastChanged(double value) => PushAdjustments(recordUndo: false);
+    partial void OnSaturationChanged(double value) => PushAdjustments(recordUndo: false);
+    partial void OnTemperatureChanged(double value) => PushAdjustments(recordUndo: false);
+    partial void OnBlurChanged(double value) => PushAdjustments(recordUndo: false);
+    partial void OnGrayscaleChanged(bool value) => PushAdjustments(recordUndo: true);
+    partial void OnSepiaChanged(bool value) => PushAdjustments(recordUndo: true);
+    partial void OnInvertChanged(bool value) => PushAdjustments(recordUndo: true);
+
+    partial void OnResizeWidthTextChanged(string value)
+    {
+        if (_syncingResize || !LockAspectRatio) return;
+        if (int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var w) && w > 0 && _session.Width > 0)
+        {
+            _syncingResize = true;
+            var h = Math.Max(1, (int)Math.Round(w * (_session.Height / (double)_session.Width)));
+            ResizeHeightText = h.ToString(CultureInfo.InvariantCulture);
+            _syncingResize = false;
+        }
+    }
+
+    partial void OnResizeHeightTextChanged(string value)
+    {
+        if (_syncingResize || !LockAspectRatio) return;
+        if (int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var h) && h > 0 && _session.Height > 0)
+        {
+            _syncingResize = true;
+            var w = Math.Max(1, (int)Math.Round(h * (_session.Width / (double)_session.Height)));
+            ResizeWidthText = w.ToString(CultureInfo.InvariantCulture);
+            _syncingResize = false;
+        }
+    }
+
+    public void UpdateZoomFromCanvas(double zoom)
+    {
+        Zoom = zoom;
+        ZoomText = string.Create(CultureInfo.InvariantCulture, $"{Math.Round(zoom * 100)}%");
+        UpdateTelemetry();
+    }
+
+    private void UpdateTelemetry()
+    {
+        TelemetryText = string.Create(CultureInfo.InvariantCulture, $"{_session.Width} × {_session.Height} · {ZoomText}");
+    }
+
+    [RelayCommand]
+    public void ApplyPreset(string name)
+    {
+        ActivePreset = name.ToLowerInvariant();
+        _session.SetAdjustments(PhotoAdjustments.Preset(name), recordUndo: true);
+    }
+
+    [RelayCommand]
+    public void RotateLeft() => _session.Rotate(-90);
+
+    [RelayCommand]
+    public void RotateRight() => _session.Rotate(90);
+
+    [RelayCommand]
+    public void FlipHorizontal() => _session.FlipHorizontal();
+
+    [RelayCommand]
+    public void FlipVertical() => _session.FlipVertical();
+
+    [RelayCommand]
+    public void ToggleCrop()
+    {
+        IsCropMode = !IsCropMode;
+        PendingCrop = IsCropMode ? new PhotoCropRect(0.1, 0.1, 0.8, 0.8) : null;
+    }
+
+    [RelayCommand]
+    public void ApplyCrop()
+    {
+        if (PendingCrop is { IsValid: true } rect)
+            _session.ApplyCrop(rect);
+        IsCropMode = false;
+        PendingCrop = null;
+    }
+
+    [RelayCommand]
+    public void CancelCrop()
+    {
+        IsCropMode = false;
+        PendingCrop = null;
+    }
+
+    [RelayCommand]
+    public void ApplyResize()
+    {
+        if (int.TryParse(ResizeWidthText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var w) &&
+            int.TryParse(ResizeHeightText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var h) &&
+            w >= 1 && h >= 1)
+        {
+            _session.ApplyResize(w, h);
+        }
+    }
+
+    [RelayCommand]
+    public void ResetAll()
+    {
+        ActivePreset = "original";
+        _session.ResetAdjustmentsAndTransforms();
+    }
+
+    [RelayCommand]
+    public void Undo() => _session.Undo();
+
+    [RelayCommand]
+    public void Redo() => _session.Redo();
+
+    [RelayCommand]
+    public void ZoomIn() => ZoomByRequested?.Invoke(this, 1.25);
+
+    [RelayCommand]
+    public void ZoomOut() => ZoomByRequested?.Invoke(this, 0.8);
+
+    [RelayCommand]
+    public void FitToWindow() => FitRequested?.Invoke(this, EventArgs.Empty);
+
+    [RelayCommand]
+    public void ZoomActual() => ActualSizeRequested?.Invoke(this, EventArgs.Empty);
+
+    [RelayCommand]
+    public void ToggleInspector() => IsInspectorVisible = !IsInspectorVisible;
+
+    [RelayCommand]
+    public void SetInspectorTab(string tab) => ShowInfoTab = string.Equals(tab, "Info", StringComparison.OrdinalIgnoreCase);
+
+    [RelayCommand]
+    public async Task PreviousImageAsync()
+    {
+        if (!CanNavigateSiblings || _siblings.Count < 2) return;
+        var next = (_siblingIndex - 1 + _siblings.Count) % _siblings.Count;
+        await _session.LoadFileAsync(_siblings[next]);
+        FitRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    [RelayCommand]
+    public async Task NextImageAsync()
+    {
+        if (!CanNavigateSiblings || _siblings.Count < 2) return;
+        var next = (_siblingIndex + 1) % _siblings.Count;
+        await _session.LoadFileAsync(_siblings[next]);
+        FitRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    [RelayCommand]
+    public async Task SaveAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_session.FilePath))
+        {
+            await ExportFormatAsync("png");
+            return;
+        }
+        await _session.SaveAsync();
+    }
+
+    [RelayCommand]
+    public async Task ExportFormatAsync(string format)
+    {
+        var ext = "." + format.TrimStart('.').ToLowerInvariant();
+        if (ext == ".pdf")
+        {
+            await ExportPdfAsync();
+            return;
+        }
+        var baseName = Path.GetFileNameWithoutExtension(_session.Title);
+        var dest = await _fileDialogService.ShowSaveFileAsync($"{baseName}{ext}", ext);
+        if (string.IsNullOrWhiteSpace(dest)) return;
+        await _session.SaveAsAsync(dest);
+    }
+
+    [RelayCommand]
+    public async Task ExportPdfAsync()
+    {
+        var baseName = Path.GetFileNameWithoutExtension(_session.Title);
+        var dest = await _fileDialogService.ShowSaveFileAsync($"{baseName}.pdf", ".pdf");
+        if (string.IsNullOrWhiteSpace(dest)) return;
+        await _session.ExportPdfAsync(dest);
+        if (_openFileInShell is not null)
+            await _openFileInShell(dest);
+    }
+
+    private void OnSessionImageChanged(object? sender, EventArgs e)
+    {
+        Dispatcher.UIThread.Post(RefreshAll);
+    }
+
+    private void OnSessionStateChanged(object? sender, EventArgs e)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            OnPropertyChanged(nameof(IsDirty));
+            OnPropertyChanged(nameof(CanUndo));
+            OnPropertyChanged(nameof(CanRedo));
+            RefreshMetadataAndSiblings();
+        });
+    }
+
+    private static string FormatBytes(long bytes)
+    {
+        if (bytes < 1024) return string.Create(CultureInfo.InvariantCulture, $"{bytes} B");
+        if (bytes < 1024 * 1024) return string.Create(CultureInfo.InvariantCulture, $"{bytes / 1024.0:0.0} KB");
+        return string.Create(CultureInfo.InvariantCulture, $"{bytes / (1024.0 * 1024.0):0.2} MB");
+    }
+
+    public IReadOnlyList<SuiteCommand> GetContextualCommands() =>
+    [
+        new("photos.fit", "Photos: Fit to Window", "Photos", null, _ => { FitToWindow(); return Task.CompletedTask; }),
+        new("photos.actual", "Photos: Actual Size (100%)", "Photos", null, _ => { ZoomActual(); return Task.CompletedTask; }),
+        new("photos.rotRight", "Photos: Rotate 90° Clockwise", "Photos", null, _ => { RotateRight(); return Task.CompletedTask; }),
+        new("photos.rotLeft", "Photos: Rotate 90° Counter-Clockwise", "Photos", null, _ => { RotateLeft(); return Task.CompletedTask; }),
+        new("photos.crop", "Photos: Toggle Crop Mode", "Photos", null, _ => { ToggleCrop(); return Task.CompletedTask; }),
+        new("photos.reset", "Photos: Reset Adjustments", "Photos", null, _ => { ResetAll(); return Task.CompletedTask; }),
+        new("photos.exportPng", "Export Image as PNG...", "Photos", null, _ => ExportFormatAsync("png")),
+        new("photos.exportJpg", "Export Image as JPEG...", "Photos", null, _ => ExportFormatAsync("jpg")),
+        new("photos.exportWebp", "Export Image as WebP...", "Photos", null, _ => ExportFormatAsync("webp")),
+        new("photos.exportPdf", "Export Image to PDF...", "Photos", null, _ => ExportPdfAsync())
+    ];
+
+    public void Dispose()
+    {
+        _session.ImageChanged -= OnSessionImageChanged;
+        _session.StateChanged -= OnSessionStateChanged;
+        DisplayBitmap?.Dispose();
+    }
+}

@@ -64,6 +64,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public Func<bool, IDocumentSession>? NewSpreadsheetFactory { get; set; }
     public Func<bool, IDocumentSession>? NewDocumentFactory { get; set; }
     public Func<bool, IDocumentSession>? NewWriterFactory { get; set; }
+    public Func<bool, IDocumentSession>? NewPhotoFactory { get; set; }
 
     public bool HasOpenTabs => Tabs.Count > 0 && ActiveTab is { IsHome: false };
     public bool ShowWelcome => Tabs.Count == 0 || ActiveTab is { IsHome: true };
@@ -230,6 +231,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [RelayCommand]
     public void OpenSampleWriterDocument() => OpenCreatedSession(NewWriterFactory, true, "Opened sample Project Proposal");
 
+    [RelayCommand]
+    public void OpenSamplePhoto() => OpenCreatedSession(NewPhotoFactory, true, "Opened sample Landscape photo");
+
     private void InsertOrReplaceHomeTab(DocumentTabViewModel newTab)
     {
         if (ActiveTab is { IsHome: true } homeTab)
@@ -324,6 +328,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             new("file.newDoc", "New Markdown Document", "File", null, _ => { NewDocument(); return Task.CompletedTask; }, () => NewDocumentFactory is not null),
             new("file.sampleSheet", "Open Sample Budget Spreadsheet", "File", null, _ => { OpenSampleSpreadsheet(); return Task.CompletedTask; }, () => NewSpreadsheetFactory is not null),
             new("file.sampleDoc", "Open Sample Markdown Brief", "File", null, _ => { OpenSampleDocument(); return Task.CompletedTask; }, () => NewDocumentFactory is not null),
+            new("file.samplePhoto", "Open Sample Photo", "File", null, _ => { OpenSamplePhoto(); return Task.CompletedTask; }, () => NewPhotoFactory is not null),
             new("file.save", "Save", "File", "Ctrl+S", _ => SaveActiveAsync(), () => ActiveTab?.Session.CanSave == true),
             new("file.saveAs", "Save As...", "File", "Ctrl+Shift+S", _ => SaveActiveAsAsync(), () => ActiveTab?.Session.CanSave == true),
             new("file.print", "Print...", "File", "Ctrl+P", _ => PrintActiveAsync(), () => ActiveTab?.Session.CanPrint == true),
@@ -385,6 +390,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
             {
                 "folio.sheets" => ".fsheet",
                 "folio.docs" => ".md",
+                "folio.writer" => ".docx",
+                "folio.photos" => ".png",
                 _ => ".pdf"
             };
         }

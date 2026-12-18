@@ -50,6 +50,7 @@ public sealed record RecentFileEntry(
     public bool IsSheets => Extension is ".csv" or ".fsheet" or ".xlsx";
     public bool IsMarkdown => Extension is ".md" or ".txt";
     public bool IsWriter => Extension == ".docx";
+    public bool IsPhoto => Extension is ".png" or ".jpg" or ".jpeg" or ".webp" or ".bmp" or ".gif";
 }
 
 public interface IRecentFilesService

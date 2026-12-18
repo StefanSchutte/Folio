@@ -22,11 +22,15 @@ flowchart TD
     DocsUI["Folio.Docs.UI (Split Editor, TOC, Live Preview)"]
     DocsCore["Folio.Docs.Core (GFM AST, HTML5 & PDF Export)"]
 
+    PhotosUI["Folio.Photos.UI (Pan/Zoom Canvas, Histogram, Inspector)"]
+    PhotosCore["Folio.Photos.Core (SkiaSharp Pipeline, EXIF, PDF Export)"]
+
     Shell --> UI
     Shell --> PdfUI
     Shell --> SheetsUI
     Shell --> WriterUI
     Shell --> DocsUI
+    Shell --> PhotosUI
     UI --> Core
     PdfUI --> PdfCore
     PdfUI --> UI
@@ -40,6 +44,9 @@ flowchart TD
     DocsUI --> DocsCore
     DocsUI --> UI
     DocsCore --> Core
+    PhotosUI --> PhotosCore
+    PhotosUI --> UI
+    PhotosCore --> Core
 ```
 
 ## Key Engineering Decisions (ADRs)
@@ -66,3 +73,6 @@ flowchart TD
 
 ### 6. Universal Printing & Home Tab Sentinel
 * **Decision:** `IDocumentSession.PrepareForPrintAsync()` returns a `PrintableDocument(PdfFilePath, DeleteAfterPrint)` so `MainWindowViewModel` can print any module uniformly without knowing its format. Similarly, `HomeDocumentSession` is a lightweight sentinel session (`folio.home`) so the Welcome view lives inside the standard tab strip and is cleanly replaced in place when a file or template is opened from it.
+
+### 7. `Folio Photos` Shared SkiaSharp Pipeline & Zero-Dependency EXIF
+* **Decision:** `Folio.Photos.Core` aligns directly on `SkiaSharp 4.159.0` (MIT, already pulled by `PDFtoImage`) and `SkiaSharp.NativeAssets.Linux.NoDependencies` so desktop builds and Ubuntu CI share one imaging binary with zero extra native dependencies. Transforms and color adjustments compose into a single 5×4 `SKColorFilter` matrix + optional `SKImageFilter.CreateBlur`, while a lightweight zero-dependency TIFF/IFD parser reads JPEG APP1 EXIF tags without pulling in GPL/metadata libraries.
