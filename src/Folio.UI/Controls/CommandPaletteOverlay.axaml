@@ -1,0 +1,75 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Folio.UI.ViewModels"
+             xmlns:core="using:Folio.Core.Abstractions"
+             xmlns:controls="using:Folio.UI.Controls"
+             x:Class="Folio.UI.Controls.CommandPaletteOverlay"
+             x:DataType="vm:CommandPaletteViewModel"
+             IsVisible="{Binding IsOpen}">
+  <Grid Background="#88000000" PointerPressed="OnBackdropPressed">
+    <Border Width="520"
+            MaxHeight="420"
+            VerticalAlignment="Top"
+            Margin="0,72,0,0"
+            CornerRadius="12"
+            Background="{DynamicResource FolioChromeBg}"
+            BorderBrush="{DynamicResource FolioBorderBrush}"
+            BorderThickness="1"
+            BoxShadow="0 20 50 0 #70000000"
+            PointerPressed="OnCardPressed">
+      <Grid RowDefinitions="Auto,1,*">
+        <Grid Grid.Row="0" ColumnDefinitions="Auto,*" Margin="14,0,10,0">
+          <controls:FolioIcon Grid.Column="0"
+                              Data="{StaticResource IconSearch}"
+                              Size="15"
+                              Stroke="{DynamicResource FolioTextMuted}"
+                              VerticalAlignment="Center" />
+          <TextBox x:Name="QueryBox"
+                   Grid.Column="1"
+                   Watermark="Type a command..."
+                   Text="{Binding Query}"
+                   BorderThickness="0"
+                   Background="Transparent"
+                   Padding="10,14"
+                   FontSize="14"
+                   KeyDown="OnQueryKeyDown" />
+        </Grid>
+
+        <Border Grid.Row="1" Background="{DynamicResource FolioBorderBrush}" />
+
+        <ListBox Grid.Row="2"
+                 Classes="palette"
+                 ItemsSource="{Binding FilteredCommands}"
+                 SelectedItem="{Binding SelectedCommand}"
+                 Background="Transparent"
+                 Padding="6"
+                 DoubleTapped="OnListDoubleTapped">
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="core:SuiteCommand">
+              <Grid ColumnDefinitions="Auto,*,Auto" Margin="6,4" ColumnSpacing="10">
+                <Border Grid.Column="0"
+                        Background="{DynamicResource FolioSurfaceBg}"
+                        CornerRadius="4"
+                        Padding="6,2"
+                        VerticalAlignment="Center">
+                  <TextBlock Text="{Binding Category}"
+                             FontSize="11"
+                             Foreground="{DynamicResource FolioTextSecondary}" />
+                </Border>
+                <TextBlock Grid.Column="1"
+                           Text="{Binding Title}"
+                           VerticalAlignment="Center"
+                           Foreground="{DynamicResource FolioTextPrimary}" />
+                <TextBlock Grid.Column="2"
+                           Text="{Binding Shortcut}"
+                           FontSize="11"
+                           VerticalAlignment="Center"
+                           Foreground="{DynamicResource FolioTextMuted}" />
+              </Grid>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </Grid>
+    </Border>
+  </Grid>
+</UserControl>

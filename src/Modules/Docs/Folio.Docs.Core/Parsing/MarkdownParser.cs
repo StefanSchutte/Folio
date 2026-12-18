@@ -1,0 +1,275 @@
+using System.Text;
+using Folio.Docs.Core.Models;
+
+namespace Folio.Docs.Core.Parsing;
+
+/// <summary>
+/// Lightweight, zero-dependency Markdown parser producing an immutable block/inline AST.
+/// Supports headings, paragraphs, bullet/ordered lists, fenced code blocks, blockquotes,
+/// horizontal rules, bold, italic, and inline code.
+/// </summary>
+public static class MarkdownParser
+{
+    public static IReadOnlyList<MarkdownBlock> Parse(string markdown)
+    {
+        if (string.IsNullOrEmpty(markdown))
+            return Array.Empty<MarkdownBlock>();
+
+        var lines = markdown.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Split('\n');
+        var blocks = new List<MarkdownBlock>();
+        var i = 0;
+
+        while (i < lines.Length)
+        {
+            var line = lines[i];
+            var trimmed = line.Trim();
+
+            if (string.IsNullOrEmpty(trimmed))
+            {
+                i++;
+                continue;
+            }
+
+            // Fenced code block
+            if (trimmed.StartsWith("```", StringComparison.Ordinal))
+            {
+                var lang = trimmed[3..].Trim();
+                var sb = new StringBuilder();
+                i++;
+                while (i < lines.Length && !lines[i].TrimStart().StartsWith("```", StringComparison.Ordinal))
+                {
+                    if (sb.Length > 0) sb.AppendLine();
+                    sb.Append(lines[i]);
+                    i++;
+                }
+                if (i < lines.Length) i++; // skip closing fence
+                blocks.Add(new CodeBlock(lang, sb.ToString()));
+                continue;
+            }
+
+            // Horizontal rule
+            if (IsHorizontalRule(trimmed))
+            {
+                blocks.Add(new HorizontalRuleBlock());
+                i++;
+                continue;
+            }
+
+            // ATX Heading (# .. ######)
+            if (trimmed[0] == '#')
+            {
+                var level = 0;
+                while (level < trimmed.Length && level < 6 && trimmed[level] == '#')
+                    level++;
+
+                if (level < trimmed.Length && trimmed[level] == ' ')
+                {
+                    var text = trimmed[(level + 1)..].Trim();
+                    blocks.Add(new HeadingBlock(level, ParseInlines(text)));
+                    i++;
+                    continue;
+                }
+            }
+
+            // Blockquote
+            if (trimmed.StartsWith('>'))
+            {
+                var sb = new StringBuilder();
+                while (i < lines.Length && lines[i].TrimStart().StartsWith('>'))
+                {
+                    var part = lines[i].TrimStart()[1..].Trim();
+                    if (sb.Length > 0) sb.Append(' ');
+                    sb.Append(part);
+                    i++;
+                }
+                blocks.Add(new QuoteBlock(ParseInlines(sb.ToString())));
+                continue;
+            }
+
+            // Bullet list
+            if (IsBulletLine(trimmed))
+            {
+                var items = new List<IReadOnlyList<MarkdownInline>>();
+                while (i < lines.Length && IsBulletLine(lines[i].Trim()))
+                {
+                    items.Add(ParseInlines(lines[i].Trim()[2..].Trim()));
+                    i++;
+                }
+                blocks.Add(new BulletListBlock(items));
+                continue;
+            }
+
+            // Ordered list
+            if (TryStripOrderedPrefix(trimmed, out _))
+            {
+                var items = new List<IReadOnlyList<MarkdownInline>>();
+                while (i < lines.Length && TryStripOrderedPrefix(lines[i].Trim(), out var rest))
+                {
+                    items.Add(ParseInlines(rest));
+                    i++;
+                }
+                blocks.Add(new OrderedListBlock(items));
+                continue;
+            }
+
+            // Paragraph (consecutive plain lines)
+            var para = new StringBuilder();
+            while (i < lines.Length)
+            {
+                var cur = lines[i].Trim();
+                if (string.IsNullOrEmpty(cur) ||
+                    cur.StartsWith("```", StringComparison.Ordinal) ||
+                    cur.StartsWith('>') ||
+                    IsHorizontalRule(cur) ||
+                    IsHeadingLine(cur) ||
+                    IsBulletLine(cur) ||
+                    TryStripOrderedPrefix(cur, out _))
+                {
+                    break;
+                }
+
+                if (para.Length > 0) para.Append(' ');
+                para.Append(cur);
+                i++;
+            }
+            if (para.Length > 0)
+                blocks.Add(new ParagraphBlock(ParseInlines(para.ToString())));
+        }
+
+        return blocks;
+    }
+
+    public static IReadOnlyList<MarkdownInline> ParseInlines(string text)
+    {
+        var result = new List<MarkdownInline>();
+        if (string.IsNullOrEmpty(text))
+            return result;
+
+        var plain = new StringBuilder();
+        var i = 0;
+
+        void FlushPlain()
+        {
+            if (plain.Length == 0) return;
+            result.Add(new TextInline(plain.ToString()));
+            plain.Clear();
+        }
+
+        while (i < text.Length)
+        {
+            // Inline code `...`
+            if (text[i] == '`')
+            {
+                var end = text.IndexOf('`', i + 1);
+                if (end > i + 1)
+                {
+                    FlushPlain();
+                    result.Add(new CodeInline(text[(i + 1)..end]));
+                    i = end + 1;
+                    continue;
+                }
+            }
+
+            // Bold **...** or __...__
+            if (i + 1 < text.Length && ((text[i] == '*' && text[i + 1] == '*') || (text[i] == '_' && text[i + 1] == '_')))
+            {
+                var delim = text.Substring(i, 2);
+                var end = text.IndexOf(delim, i + 2, StringComparison.Ordinal);
+                if (end > i + 2)
+                {
+                    FlushPlain();
+                    result.Add(new BoldInline(text[(i + 2)..end]));
+                    i = end + 2;
+                    continue;
+                }
+            }
+
+            // Italic *...* or _..._
+            if (text[i] is '*' or '_')
+            {
+                var delim = text[i];
+                var end = text.IndexOf(delim, i + 1);
+                if (end > i + 1)
+                {
+                    FlushPlain();
+                    result.Add(new ItalicInline(text[(i + 1)..end]));
+                    i = end + 1;
+                    continue;
+                }
+            }
+
+            plain.Append(text[i++]);
+        }
+
+        FlushPlain();
+        return result;
+    }
+
+    public static string ToPlainText(IReadOnlyList<MarkdownInline> inlines)
+    {
+        var sb = new StringBuilder();
+        foreach (var inline in inlines)
+        {
+            sb.Append(inline switch
+            {
+                TextInline t => t.Text,
+                BoldInline b => b.Text,
+                ItalicInline it => it.Text,
+                CodeInline c => c.Text,
+                _ => string.Empty
+            });
+        }
+        return sb.ToString();
+    }
+
+    public static DocumentStats ComputeStats(string markdown)
+    {
+        if (string.IsNullOrEmpty(markdown))
+            return new DocumentStats(0, 0, 1, 0);
+
+        var words = 0;
+        var inWord = false;
+        var lines = 1;
+        foreach (var ch in markdown)
+        {
+            if (ch == '\n') lines++;
+            if (char.IsLetterOrDigit(ch))
+            {
+                if (!inWord) { words++; inWord = true; }
+            }
+            else if (ch is not ('\'' or '-'))
+            {
+                inWord = false;
+            }
+        }
+
+        var minutes = words == 0 ? 0 : Math.Max(1, (int)Math.Ceiling(words / 200.0));
+        return new DocumentStats(words, markdown.Length, lines, minutes);
+    }
+
+    private static bool IsHorizontalRule(string trimmed)
+        => trimmed.Length >= 3 &&
+           (trimmed.All(c => c is '-' or ' ') && trimmed.Count(c => c == '-') >= 3 ||
+            trimmed.All(c => c is '*' or ' ') && trimmed.Count(c => c == '*') >= 3);
+
+    private static bool IsHeadingLine(string trimmed)
+    {
+        var level = 0;
+        while (level < trimmed.Length && level < 6 && trimmed[level] == '#') level++;
+        return level > 0 && level < trimmed.Length && trimmed[level] == ' ';
+    }
+
+    private static bool IsBulletLine(string trimmed)
+        => trimmed.Length >= 2 && (trimmed.StartsWith("- ", StringComparison.Ordinal) || trimmed.StartsWith("* ", StringComparison.Ordinal));
+
+    private static bool TryStripOrderedPrefix(string trimmed, out string rest)
+    {
+        rest = string.Empty;
+        var i = 0;
+        while (i < trimmed.Length && char.IsAsciiDigit(trimmed[i])) i++;
+        if (i == 0 || i + 1 >= trimmed.Length || trimmed[i] != '.' || trimmed[i + 1] != ' ')
+            return false;
+        rest = trimmed[(i + 2)..].Trim();
+        return true;
+    }
+}

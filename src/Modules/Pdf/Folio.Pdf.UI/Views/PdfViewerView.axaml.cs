@@ -1,0 +1,235 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Threading;
+using Folio.Pdf.UI.Controls;
+using Folio.Pdf.UI.Models;
+using Folio.Pdf.UI.ViewModels;
+
+namespace Folio.Pdf.UI.Views;
+
+public partial class PdfViewerView : UserControl
+{
+    private TopLevel? _attachedTopLevel;
+
+    public PdfViewerView()
+    {
+        InitializeComponent();
+        AttachedToVisualTree += OnAttached;
+        DetachedFromVisualTree += OnDetached;
+        DataContextChanged += OnDataContextChanged;
+        PageScrollViewer.AddHandler(PointerWheelChangedEvent, OnPointerWheelChanged, RoutingStrategies.Tunnel);
+    }
+
+    private PdfViewerViewModel? ViewModel => DataContext as PdfViewerViewModel;
+
+    private void OnDataContextChanged(object? sender, EventArgs e)
+    {
+        WireViewModelEvents();
+    }
+
+    private void OnAttached(object? sender, VisualTreeAttachmentEventArgs e)
+    {
+        WireViewModelEvents();
+        _attachedTopLevel = TopLevel.GetTopLevel(this);
+        _attachedTopLevel?.AddHandler(KeyDownEvent, OnTopLevelKeyDown, RoutingStrategies.Tunnel);
+        Dispatcher.UIThread.Post(NotifyViewport, DispatcherPriority.Loaded);
+    }
+
+    private void OnDetached(object? sender, VisualTreeAttachmentEventArgs e)
+    {
+        // Tab switches trigger DetachedFromVisualTree; only DocumentTabViewModel.DisposeAsync
+        // disposes the view model when the tab is actually closed.
+        _attachedTopLevel?.RemoveHandler(KeyDownEvent, OnTopLevelKeyDown);
+        _attachedTopLevel = null;
+
+        if (ViewModel is not null)
+        {
+            ViewModel.ScrollToOffsetRequested -= OnScrollToOffsetRequested;
+            ViewModel.FocusSearchRequested -= OnFocusSearchRequested;
+            ViewModel.FocusTextInputRequested -= OnFocusTextInputRequested;
+        }
+    }
+
+    private void WireViewModelEvents()
+    {
+        if (ViewModel is null) return;
+        ViewModel.ScrollToOffsetRequested -= OnScrollToOffsetRequested;
+        ViewModel.ScrollToOffsetRequested += OnScrollToOffsetRequested;
+        ViewModel.FocusSearchRequested -= OnFocusSearchRequested;
+        ViewModel.FocusSearchRequested += OnFocusSearchRequested;
+        ViewModel.FocusTextInputRequested -= OnFocusTextInputRequested;
+        ViewModel.FocusTextInputRequested += OnFocusTextInputRequested;
+    }
+
+    private void OnFocusSearchRequested(object? sender, EventArgs e)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            SearchBox.Focus();
+            SearchBox.SelectAll();
+        });
+    }
+
+    private void OnFocusTextInputRequested(object? sender, EventArgs e)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            AnnotationTextBox.Focus();
+            AnnotationTextBox.SelectAll();
+        });
+    }
+
+    private void OnTopLevelKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (ViewModel is null)
+            return;
+
+        if (e.Key == Key.Escape)
+        {
+            if (ViewModel.IsTextInputOpen)
+            {
+                ViewModel.CancelTextInput();
+                e.Handled = true;
+            }
+            else if (ViewModel.IsSearchOpen)
+            {
+                ViewModel.CloseSearch();
+                e.Handled = true;
+            }
+            else if (ViewModel.ActiveTool != PdfEditTool.Select)
+            {
+                ViewModel.ActiveTool = PdfEditTool.Select;
+                e.Handled = true;
+            }
+            return;
+        }
+
+        if (e.Key is Key.Delete or Key.Back && _attachedTopLevel?.FocusManager?.GetFocusedElement() is not TextBox)
+        {
+            if (ViewModel.DeleteSelectedAnnotation())
+            {
+                e.Handled = true;
+                return;
+            }
+        }
+
+        var ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Meta);
+        if (!ctrl)
+            return;
+
+        switch (e.Key)
+        {
+            case Key.F:
+                ViewModel.OpenSearch();
+                e.Handled = true;
+                break;
+            case Key.OemPlus:
+            case Key.Add:
+                ViewModel.ZoomIn();
+                e.Handled = true;
+                break;
+            case Key.OemMinus:
+            case Key.Subtract:
+                ViewModel.ZoomOut();
+                e.Handled = true;
+                break;
+            case Key.D0:
+            case Key.NumPad0:
+                ViewModel.ResetZoom();
+                e.Handled = true;
+                break;
+            case Key.B:
+                ViewModel.ToggleThumbnailRail();
+                e.Handled = true;
+                break;
+        }
+    }
+
+    private void OnPointerWheelChanged(object? sender, PointerWheelEventArgs e)
+    {
+        if (ViewModel is null)
+            return;
+
+        var ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Meta);
+        if (!ctrl)
+            return;
+
+        if (e.Delta.Y > 0)
+            ViewModel.ZoomIn();
+        else if (e.Delta.Y < 0)
+            ViewModel.ZoomOut();
+
+        e.Handled = true;
+    }
+
+    private void OnScrollChanged(object? sender, ScrollChangedEventArgs e) => NotifyViewport();
+
+    private void OnScrollToOffsetRequested(object? sender, double offsetY)
+    {
+        PageScrollViewer.Offset = new Vector(PageScrollViewer.Offset.X, offsetY);
+    }
+
+    private void NotifyViewport()
+    {
+        var vp = PageScrollViewer.Viewport;
+        if (vp.Height <= 0 || vp.Width <= 0)
+            return;
+
+        ViewModel?.OnViewportChanged(PageScrollViewer.Offset.Y, vp.Height, vp.Width);
+    }
+
+    private void OnPageInputKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            ViewModel?.CommitPageInput();
+            e.Handled = true;
+        }
+    }
+
+    private void OnPageInputLostFocus(object? sender, RoutedEventArgs e) => ViewModel?.CommitPageInput();
+
+    private void OnSearchBoxKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (ViewModel is null) return;
+        if (e.Key == Key.Enter)
+        {
+            if (e.KeyModifiers.HasFlag(KeyModifiers.Shift))
+                ViewModel.PreviousMatch();
+            else
+                ViewModel.NextMatch();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Escape)
+        {
+            ViewModel.CloseSearch();
+            e.Handled = true;
+        }
+    }
+
+    private void OnAnnotationTextKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (ViewModel is null) return;
+        if (e.Key == Key.Enter)
+        {
+            ViewModel.CommitTextInput();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Escape)
+        {
+            ViewModel.CancelTextInput();
+            e.Handled = true;
+        }
+    }
+
+    private void OnOverlayAnnotationCreated(object? sender, AnnotationCreatedEventArgs e)
+        => ViewModel?.OnAnnotationCreated(e.PageId, e.Annotation);
+
+    private void OnOverlayAnnotationSelected(object? sender, AnnotationSelectedEventArgs e)
+        => ViewModel?.OnAnnotationSelected(e.PageId, e.Annotation);
+
+    private void OnOverlayTextPlacementRequested(object? sender, TextPlacementEventArgs e)
+        => ViewModel?.BeginTextInput(e.PageId, e.NormX, e.NormY);
+}

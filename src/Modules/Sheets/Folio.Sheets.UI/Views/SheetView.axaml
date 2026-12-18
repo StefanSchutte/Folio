@@ -1,0 +1,141 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Folio.Sheets.UI.ViewModels"
+             xmlns:uiControls="using:Folio.UI.Controls"
+             xmlns:sheetControls="using:Folio.Sheets.UI.Controls"
+             x:Class="Folio.Sheets.UI.Views.SheetView"
+             x:DataType="vm:SheetViewModel">
+  <Grid RowDefinitions="40,1,36,1,*">
+    <!-- Row 0: Sheets Toolbar -->
+    <Border Grid.Row="0" Background="{DynamicResource FolioChromeBg}" Padding="12,0">
+      <Grid ColumnDefinitions="Auto,*,Auto">
+        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+          <Button Classes="toolbar"
+                  Classes.dirty="{Binding IsDirty}"
+                  Command="{Binding SaveCommand}"
+                  Padding="10,4"
+                  FontWeight="Medium"
+                  ToolTip.Tip="Save Spreadsheet (Ctrl+S)">
+            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+              <uiControls:FolioIcon Data="{StaticResource IconSave}" Size="13" />
+              <TextBlock Text="Save" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+          <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" Margin="4,0" />
+          <Button Classes="toolbar" Command="{Binding UndoCommand}" IsEnabled="{Binding CanUndo}" Width="28" Padding="0" ToolTip.Tip="Undo (Ctrl+Z)">
+            <uiControls:FolioIcon Data="{StaticResource IconUndo}" Size="13" />
+          </Button>
+          <Button Classes="toolbar" Command="{Binding RedoCommand}" IsEnabled="{Binding CanRedo}" Width="28" Padding="0" ToolTip.Tip="Redo (Ctrl+Y)">
+            <uiControls:FolioIcon Data="{StaticResource IconRedo}" Size="13" />
+          </Button>
+          <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" Margin="6,0" />
+          <Button Classes="toolbar" Command="{Binding LoadSampleBudgetCommand}" Padding="9,4" ToolTip.Tip="Populate a sample Q1 budget with live formulas">
+            <StackPanel Orientation="Horizontal" Spacing="5">
+              <uiControls:FolioIcon Data="{StaticResource IconSheets}" Size="13" />
+              <TextBlock Text="Sample Budget" FontSize="12" />
+            </StackPanel>
+          </Button>
+          <Button Classes="toolbar" Command="{Binding ExportPdfCommand}" Padding="9,4" ToolTip.Tip="Export spreadsheet to PDF and open in PDF Studio">
+            <StackPanel Orientation="Horizontal" Spacing="5">
+              <uiControls:FolioIcon Data="{StaticResource IconFilePdf}" Size="13" />
+              <TextBlock Text="Export PDF" FontSize="12" />
+            </StackPanel>
+          </Button>
+        </StackPanel>
+
+        <!-- Right: DAG Recalc Telemetry Pill -->
+        <Border Grid.Column="2"
+                Background="{DynamicResource FolioSurfaceBg}"
+                BorderBrush="{DynamicResource FolioBorderBrush}"
+                BorderThickness="1"
+                CornerRadius="6"
+                Padding="9,4"
+                VerticalAlignment="Center"
+                ToolTip.Tip="Populated cells and last incremental DAG recalculation time">
+          <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+            <Ellipse Width="6" Height="6" Fill="{DynamicResource FolioStatusOkBrush}" VerticalAlignment="Center" />
+            <TextBlock Text="{Binding TelemetryText}" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" />
+          </StackPanel>
+        </Border>
+      </Grid>
+    </Border>
+
+    <Border Grid.Row="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
+
+    <!-- Row 2: Formula Bar -->
+    <Border Grid.Row="2" Background="{DynamicResource FolioSurfaceBg}" Padding="10,0">
+      <Grid ColumnDefinitions="64,Auto,*" ColumnSpacing="8">
+        <Border Grid.Column="0"
+                Background="{DynamicResource FolioChromeBg}"
+                BorderBrush="{DynamicResource FolioBorderBrush}"
+                BorderThickness="1"
+                CornerRadius="5"
+                Height="26"
+                VerticalAlignment="Center">
+          <TextBlock Text="{Binding SelectedAddressLabel}"
+                     FontSize="12"
+                     FontWeight="SemiBold"
+                     HorizontalAlignment="Center"
+                     VerticalAlignment="Center"
+                     Foreground="{DynamicResource FolioTextPrimary}" />
+        </Border>
+
+        <TextBlock Grid.Column="1"
+                   Text="fx"
+                   FontStyle="Italic"
+                   FontWeight="SemiBold"
+                   FontSize="13"
+                   VerticalAlignment="Center"
+                   Foreground="{DynamicResource FolioTextMuted}" />
+
+        <TextBox x:Name="FormulaBox"
+                 Grid.Column="2"
+                 Classes="compact"
+                 Height="26"
+                 MinHeight="26"
+                 HorizontalContentAlignment="Left"
+                 Text="{Binding FormulaText}"
+                 Watermark="Enter value or formula (e.g. =SUM(B2:B6), =IF(D2&gt;=0,&quot;Under&quot;,&quot;Over&quot;))"
+                 KeyDown="OnFormulaBoxKeyDown" />
+      </Grid>
+    </Border>
+
+    <Border Grid.Row="3" Background="{DynamicResource FolioBorderBrush}" />
+
+    <!-- Row 4: Virtualized Spreadsheet Grid + Inline Cell Editor -->
+    <Grid Grid.Row="4">
+      <sheetControls:SheetGridControl
+        x:Name="GridControl"
+        Model="{Binding Model}"
+        SelectedCell="{Binding SelectedCell}"
+        GridVersion="{Binding GridVersion}"
+        CanvasBackground="{DynamicResource FolioWindowBg}"
+        HeaderBackground="{DynamicResource FolioChromeBg}"
+        HeaderActiveBackground="{DynamicResource FolioAccentSubtleBg}"
+        GridLineBrush="{DynamicResource FolioBorderSubtleBrush}"
+        TextPrimaryBrush="{DynamicResource FolioTextPrimary}"
+        TextMutedBrush="{DynamicResource FolioTextMuted}"
+        AccentBrush="{DynamicResource FolioAccentBrush}"
+        ErrorBrush="{DynamicResource FolioBadgePdfFg}"
+        CellSelected="OnGridCellSelected"
+        EditRequested="OnGridEditRequested"
+        ClearCellRequested="OnGridClearCellRequested" />
+
+      <Canvas IsHitTestVisible="{Binding #InlineEditor.IsVisible}">
+        <TextBox x:Name="InlineEditor"
+                 IsVisible="False"
+                 Background="{DynamicResource FolioChromeBg}"
+                 Foreground="{DynamicResource FolioTextPrimary}"
+                 BorderBrush="{DynamicResource FolioAccentBrush}"
+                 BorderThickness="2"
+                 CornerRadius="0"
+                 Padding="6,2"
+                 FontSize="12.5"
+                 MinHeight="24"
+                 VerticalContentAlignment="Center"
+                 KeyDown="OnInlineEditorKeyDown"
+                 LostFocus="OnInlineEditorLostFocus" />
+      </Canvas>
+    </Grid>
+  </Grid>
+</UserControl>

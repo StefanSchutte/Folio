@@ -1,0 +1,720 @@
+using System.Collections.ObjectModel;
+using System.Globalization;
+using Avalonia.Threading;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Folio.Core.Abstractions;
+using Folio.Pdf.Core.Models;
+using Folio.Pdf.Core.Services;
+using Folio.Pdf.UI.Models;
+using Folio.UI.Abstractions;
+
+namespace Folio.Pdf.UI.ViewModels;
+
+public sealed partial class PdfViewerViewModel : ObservableObject, ISessionCommandContributor, IDisposable
+{
+    private const double MinZoom = 0.25;
+    private const double MaxZoom = 3.0;
+    private const double ZoomStep = 0.15;
+    private const double PageVerticalSpacing = 20.0;
+    private const double PointsToDip = 96.0 / 72.0;
+
+    private readonly PdfDocumentSession _session;
+    private readonly IFileDialogService _fileDialogService;
+    private CancellationTokenSource? _searchCts;
+    private IReadOnlyList<PdfSearchMatch> _allMatches = Array.Empty<PdfSearchMatch>();
+    private string? _selectedAnnotationPageId;
+    private PdfAnnotation? _selectedAnnotation;
+    private string? _pendingTextPageId;
+    private double _pendingTextX;
+    private double _pendingTextY;
+
+    private double _lastViewportTop;
+    private double _lastViewportHeight = 800;
+    private double _lastViewportWidth = 900;
+    private int _firstVisibleIndex = -1;
+    private int _lastVisibleIndex = -1;
+    private bool _syncingPages;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ZoomLabel))]
+    private double _zoomFactor = 1.0;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanMovePageUp))]
+    [NotifyPropertyChangedFor(nameof(CanMovePageDown))]
+    private int _currentPage = 1;
+
+    [ObservableProperty]
+    private string _pageInputText = "1";
+
+    [ObservableProperty]
+    private bool _isThumbnailRailVisible = true;
+
+    [ObservableProperty]
+    private string _telemetryText = string.Empty;
+
+    [ObservableProperty]
+    private PdfPageViewModel? _selectedThumbnail;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsSelectTool))]
+    [NotifyPropertyChangedFor(nameof(IsHighlightTool))]
+    [NotifyPropertyChangedFor(nameof(IsTextTool))]
+    [NotifyPropertyChangedFor(nameof(IsRectTool))]
+    [NotifyPropertyChangedFor(nameof(IsInkTool))]
+    [NotifyPropertyChangedFor(nameof(IsRedactTool))]
+    private PdfEditTool _activeTool = PdfEditTool.Select;
+
+    [ObservableProperty]
+    private string? _selectedAnnotationId;
+
+    [ObservableProperty]
+    private bool _isSearchOpen;
+
+    [ObservableProperty]
+    private string _searchQuery = string.Empty;
+
+    [ObservableProperty]
+    private string _searchStatusLabel = string.Empty;
+
+    [ObservableProperty]
+    private int _activeMatchGlobalIndex = -1;
+
+    [ObservableProperty]
+    private bool _isTextInputOpen;
+
+    [ObservableProperty]
+    private string _pendingTextValue = string.Empty;
+
+    [ObservableProperty]
+    private string _watermarkInput = "CONFIDENTIAL";
+
+    [ObservableProperty]
+    private bool _isSaving;
+
+    public PdfViewerViewModel(PdfDocumentSession session, IFileDialogService fileDialogService)
+    {
+        _session = session;
+        _fileDialogService = fileDialogService;
+
+        _session.PagesChanged += OnSessionPagesChanged;
+        _session.AnnotationsChanged += OnSessionAnnotationsChanged;
+        _session.StateChanged += OnSessionStateChanged;
+
+        RebuildOrSyncPages();
+        UpdateTelemetry();
+    }
+
+    public event EventHandler<double>? ScrollToOffsetRequested;
+    public event EventHandler? FocusSearchRequested;
+    public event EventHandler? FocusTextInputRequested;
+
+    public ObservableCollection<PdfPageViewModel> Pages { get; } = [];
+    public int PageCount => Pages.Count;
+    public bool CanDeletePage => Pages.Count > 1;
+    public bool CanMovePageUp => CurrentPage > 1;
+    public bool CanMovePageDown => CurrentPage < Pages.Count;
+    public bool CanUndo => _session.CommandHistory.CanUndo;
+    public bool CanRedo => _session.CommandHistory.CanRedo;
+    public bool IsDirty => _session.IsDirty;
+    public bool HasPendingRedactions => _session.HasPendingRedactions;
+    public bool HasWatermark => _session.Model.Watermark is not null;
+    public bool HasSelectedAnnotation => _selectedAnnotation is not null;
+
+    public bool IsSelectTool => ActiveTool == PdfEditTool.Select;
+    public bool IsHighlightTool => ActiveTool == PdfEditTool.Highlight;
+    public bool IsTextTool => ActiveTool == PdfEditTool.Text;
+    public bool IsRectTool => ActiveTool == PdfEditTool.Rectangle;
+    public bool IsInkTool => ActiveTool == PdfEditTool.Ink;
+    public bool IsRedactTool => ActiveTool == PdfEditTool.Redact;
+
+    public string ZoomLabel => string.Create(CultureInfo.InvariantCulture, $"{Math.Round(ZoomFactor * 100):0}%");
+    public string FileName => _session.Title;
+    public string DocumentTitle => _session.Model.Metadata.Title ?? "Untitled";
+    public string DocumentAuthor => _session.Model.Metadata.Author ?? "Unknown";
+    public string FileSizeLabel => FormatBytes(_session.Model.Metadata.FileSizeBytes);
+    public string PageSizeLabel => Pages.Count == 0
+        ? "—"
+        : string.Create(CultureInfo.InvariantCulture, $"{Math.Round(Pages[0].WidthPoints):0} × {Math.Round(Pages[0].HeightPoints):0} pt ({DescribePaperSize(Pages[0].WidthPoints, Pages[0].HeightPoints)})");
+
+    partial void OnZoomFactorChanged(double value)
+    {
+        foreach (var page in Pages)
+            page.UpdateZoom(value);
+        ScheduleVisibleRenders(forceCurrentViewport: true);
+    }
+
+    partial void OnIsThumbnailRailVisibleChanged(bool value)
+    {
+        if (value)
+            ScheduleVisibleRenders(forceCurrentViewport: true);
+    }
+
+    partial void OnSelectedThumbnailChanged(PdfPageViewModel? value)
+    {
+        if (!_syncingPages && value is not null && value.DisplayNumber != CurrentPage)
+            GoToPage(value.DisplayNumber);
+    }
+
+    partial void OnActiveToolChanged(PdfEditTool value)
+    {
+        if (value != PdfEditTool.Select)
+            ClearSelection();
+        if (value != PdfEditTool.Text)
+            IsTextInputOpen = false;
+    }
+
+    partial void OnSearchQueryChanged(string value)
+    {
+        _ = RunSearchAsync(value);
+    }
+
+    [RelayCommand]
+    public void SetTool(string toolName)
+    {
+        if (Enum.TryParse<PdfEditTool>(toolName, ignoreCase: true, out var parsed))
+            ActiveTool = parsed;
+    }
+
+    [RelayCommand]
+    public void ToggleThumbnailRail() => IsThumbnailRailVisible = !IsThumbnailRailVisible;
+
+    [RelayCommand]
+    public void ZoomIn() => ZoomFactor = Math.Min(MaxZoom, Math.Round((ZoomFactor + ZoomStep) * 20) / 20);
+
+    [RelayCommand]
+    public void ZoomOut() => ZoomFactor = Math.Max(MinZoom, Math.Round((ZoomFactor - ZoomStep) * 20) / 20);
+
+    [RelayCommand]
+    public void ResetZoom() => ZoomFactor = 1.0;
+
+    [RelayCommand]
+    public void FitWidth()
+    {
+        if (Pages.Count == 0 || _lastViewportWidth <= 80) return;
+        var page = Pages[Math.Clamp(CurrentPage - 1, 0, Pages.Count - 1)];
+        ZoomFactor = Math.Clamp((_lastViewportWidth - 64) / (page.WidthPoints * PointsToDip), MinZoom, MaxZoom);
+    }
+
+    [RelayCommand]
+    public void FitPage()
+    {
+        if (Pages.Count == 0 || _lastViewportWidth <= 80 || _lastViewportHeight <= 80) return;
+        var page = Pages[Math.Clamp(CurrentPage - 1, 0, Pages.Count - 1)];
+        var zoomW = (_lastViewportWidth - 64) / (page.WidthPoints * PointsToDip);
+        var zoomH = (_lastViewportHeight - 40) / (page.HeightPoints * PointsToDip);
+        ZoomFactor = Math.Clamp(Math.Min(zoomW, zoomH), MinZoom, MaxZoom);
+    }
+
+    [RelayCommand]
+    public void PreviousPage() => GoToPage(CurrentPage - 1);
+
+    [RelayCommand]
+    public void NextPage() => GoToPage(CurrentPage + 1);
+
+    [RelayCommand]
+    public void Undo()
+    {
+        ClearSelection();
+        _session.Undo();
+    }
+
+    [RelayCommand]
+    public void Redo()
+    {
+        ClearSelection();
+        _session.Redo();
+    }
+
+    [RelayCommand]
+    public void RotateLeft() => _session.RotatePage(CurrentPage - 1, -90);
+
+    [RelayCommand]
+    public void RotateRight() => _session.RotatePage(CurrentPage - 1, 90);
+
+    [RelayCommand]
+    public void MovePageUp()
+    {
+        var idx = CurrentPage - 1;
+        if (idx <= 0) return;
+        _session.ReorderPage(idx, idx - 1);
+        GoToPage(idx);
+    }
+
+    [RelayCommand]
+    public void MovePageDown()
+    {
+        var idx = CurrentPage - 1;
+        if (idx < 0 || idx >= Pages.Count - 1) return;
+        _session.ReorderPage(idx, idx + 1);
+        GoToPage(idx + 2);
+    }
+
+    [RelayCommand]
+    public void DeleteCurrentPage()
+    {
+        if (Pages.Count <= 1) return;
+        var idx = CurrentPage - 1;
+        _session.DeletePage(idx);
+        SetCurrentPage(Math.Clamp(idx + 1, 1, Pages.Count));
+    }
+
+    [RelayCommand]
+    public async Task InsertPdfAsync()
+    {
+        var path = await _fileDialogService.ShowOpenFileAsync([".pdf"]);
+        if (string.IsNullOrWhiteSpace(path)) return;
+        await _session.InsertPdfAsync(path, CurrentPage);
+    }
+
+    [RelayCommand]
+    public void ApplyWatermark()
+    {
+        var text = WatermarkInput.Trim();
+        _session.SetWatermark(string.IsNullOrEmpty(text) ? null : new PdfWatermarkOptions(text));
+    }
+
+    [RelayCommand]
+    public void ClearWatermark()
+    {
+        _session.SetWatermark(null);
+    }
+
+    [RelayCommand]
+    public async Task SaveAsync()
+    {
+        if (IsSaving) return;
+        try
+        {
+            IsSaving = true;
+            await _session.SaveAsync();
+        }
+        finally
+        {
+            IsSaving = false;
+        }
+    }
+
+    [RelayCommand]
+    public void OpenSearch()
+    {
+        IsSearchOpen = true;
+        FocusSearchRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    [RelayCommand]
+    public void CloseSearch()
+    {
+        IsSearchOpen = false;
+        _searchCts?.Cancel();
+        _allMatches = Array.Empty<PdfSearchMatch>();
+        ActiveMatchGlobalIndex = -1;
+        SearchStatusLabel = string.Empty;
+        ApplyMatchesToPages();
+    }
+
+    [RelayCommand]
+    public void NextMatch()
+    {
+        if (_allMatches.Count == 0) return;
+        ActiveMatchGlobalIndex = (ActiveMatchGlobalIndex + 1) % _allMatches.Count;
+        JumpToActiveMatch();
+    }
+
+    [RelayCommand]
+    public void PreviousMatch()
+    {
+        if (_allMatches.Count == 0) return;
+        ActiveMatchGlobalIndex = (ActiveMatchGlobalIndex - 1 + _allMatches.Count) % _allMatches.Count;
+        JumpToActiveMatch();
+    }
+
+    public void OnAnnotationCreated(string pageId, PdfAnnotation annotation)
+    {
+        _session.AddAnnotation(pageId, annotation);
+    }
+
+    public void OnAnnotationSelected(string pageId, PdfAnnotation? annotation)
+    {
+        _selectedAnnotationPageId = annotation is null ? null : pageId;
+        _selectedAnnotation = annotation;
+        SelectedAnnotationId = annotation?.Id;
+        OnPropertyChanged(nameof(HasSelectedAnnotation));
+    }
+
+    public bool DeleteSelectedAnnotation()
+    {
+        if (_selectedAnnotationPageId is null || _selectedAnnotation is null)
+            return false;
+
+        _session.RemoveAnnotation(_selectedAnnotationPageId, _selectedAnnotation);
+        ClearSelection();
+        return true;
+    }
+
+    public void BeginTextInput(string pageId, double normX, double normY)
+    {
+        _pendingTextPageId = pageId;
+        _pendingTextX = normX;
+        _pendingTextY = normY;
+        PendingTextValue = string.Empty;
+        IsTextInputOpen = true;
+        FocusTextInputRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    [RelayCommand]
+    public void CommitTextInput()
+    {
+        var text = PendingTextValue.Trim();
+        if (!string.IsNullOrEmpty(text) && _pendingTextPageId is not null)
+        {
+            _session.AddAnnotation(_pendingTextPageId, new TextAnnotation(
+                Guid.NewGuid().ToString("N"),
+                _pendingTextX,
+                _pendingTextY,
+                text));
+        }
+
+        CancelTextInput();
+    }
+
+    [RelayCommand]
+    public void CancelTextInput()
+    {
+        IsTextInputOpen = false;
+        PendingTextValue = string.Empty;
+        _pendingTextPageId = null;
+    }
+
+    public void CommitPageInput()
+    {
+        if (int.TryParse(PageInputText, out var parsed))
+            GoToPage(parsed);
+        else
+            PageInputText = CurrentPage.ToString(CultureInfo.InvariantCulture);
+    }
+
+    public void GoToPage(int oneBasedPage)
+    {
+        if (Pages.Count == 0) return;
+        var target = Math.Clamp(oneBasedPage, 1, Pages.Count);
+        var offset = 24.0;
+        for (var i = 0; i < target - 1; i++)
+            offset += Pages[i].DisplayHeight + PageVerticalSpacing;
+
+        SetCurrentPage(target);
+        ScrollToOffsetRequested?.Invoke(this, offset);
+    }
+
+    public void OnViewportChanged(double offsetY, double viewportHeight, double viewportWidth)
+    {
+        _lastViewportTop = offsetY;
+        _lastViewportHeight = Math.Max(1, viewportHeight);
+        _lastViewportWidth = Math.Max(1, viewportWidth);
+        ScheduleVisibleRenders(forceCurrentViewport: false);
+    }
+
+    private void ClearSelection()
+    {
+        _selectedAnnotationPageId = null;
+        _selectedAnnotation = null;
+        SelectedAnnotationId = null;
+        OnPropertyChanged(nameof(HasSelectedAnnotation));
+    }
+
+    private async Task RunSearchAsync(string query)
+    {
+        _searchCts?.Cancel();
+        _searchCts?.Dispose();
+        var cts = new CancellationTokenSource();
+        _searchCts = cts;
+
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            _allMatches = Array.Empty<PdfSearchMatch>();
+            ActiveMatchGlobalIndex = -1;
+            SearchStatusLabel = string.Empty;
+            ApplyMatchesToPages();
+            return;
+        }
+
+        try
+        {
+            await Task.Delay(120, cts.Token);
+            var matches = await _session.SearchAsync(query, cts.Token);
+            if (cts.IsCancellationRequested) return;
+
+            _allMatches = matches;
+            ActiveMatchGlobalIndex = matches.Count > 0 ? 0 : -1;
+            SearchStatusLabel = matches.Count == 0
+                ? "No matches"
+                : string.Create(CultureInfo.InvariantCulture, $"1 of {matches.Count}");
+            ApplyMatchesToPages();
+
+            if (matches.Count > 0)
+                JumpToActiveMatch();
+        }
+        catch (OperationCanceledException)
+        {
+            // Superseded by newer query.
+        }
+    }
+
+    private void JumpToActiveMatch()
+    {
+        if (ActiveMatchGlobalIndex < 0 || ActiveMatchGlobalIndex >= _allMatches.Count)
+            return;
+
+        var match = _allMatches[ActiveMatchGlobalIndex];
+        SearchStatusLabel = string.Create(CultureInfo.InvariantCulture, $"{ActiveMatchGlobalIndex + 1} of {_allMatches.Count}");
+        GoToPage(match.LogicalPageIndex + 1);
+    }
+
+    private void ApplyMatchesToPages()
+    {
+        var grouped = _allMatches.GroupBy(m => m.PageId).ToDictionary(g => g.Key, g => (IReadOnlyList<PdfSearchMatch>)g.ToList());
+        foreach (var page in Pages)
+        {
+            page.SearchMatches = grouped.GetValueOrDefault(page.PageId);
+            page.NotifyOverlayChanged();
+        }
+    }
+
+    private void OnSessionPagesChanged(object? sender, EventArgs e)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            RebuildOrSyncPages();
+            if (IsSearchOpen && !string.IsNullOrWhiteSpace(SearchQuery))
+                _ = RunSearchAsync(SearchQuery);
+        });
+    }
+
+    private void OnSessionAnnotationsChanged(object? sender, string pageId)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            var page = Pages.FirstOrDefault(p => p.PageId == pageId);
+            page?.NotifyOverlayChanged();
+            NotifySessionState();
+        });
+    }
+
+    private void OnSessionStateChanged(object? sender, EventArgs e)
+    {
+        Dispatcher.UIThread.Post(NotifySessionState);
+    }
+
+    private void NotifySessionState()
+    {
+        OnPropertyChanged(nameof(CanUndo));
+        OnPropertyChanged(nameof(CanRedo));
+        OnPropertyChanged(nameof(IsDirty));
+        OnPropertyChanged(nameof(HasPendingRedactions));
+        OnPropertyChanged(nameof(HasWatermark));
+        OnPropertyChanged(nameof(PageCount));
+        OnPropertyChanged(nameof(CanDeletePage));
+        OnPropertyChanged(nameof(CanMovePageUp));
+        OnPropertyChanged(nameof(CanMovePageDown));
+        OnPropertyChanged(nameof(FileName));
+        OnPropertyChanged(nameof(FileSizeLabel));
+        OnPropertyChanged(nameof(PageSizeLabel));
+        UpdateTelemetry();
+    }
+
+    private void RebuildOrSyncPages()
+    {
+        _syncingPages = true;
+        try
+        {
+            var existingById = Pages.ToDictionary(p => p.PageId);
+            var desiredIds = new HashSet<string>(_session.Model.Pages.Select(p => p.Id));
+
+            // Dispose pages that were removed from the model.
+            for (var i = Pages.Count - 1; i >= 0; i--)
+            {
+                if (!desiredIds.Contains(Pages[i].PageId))
+                {
+                    var removed = Pages[i];
+                    Pages.RemoveAt(i);
+                    removed.Dispose();
+                }
+            }
+
+            // Reorder or insert existing/new view models to match model order.
+            for (var i = 0; i < _session.Model.Pages.Count; i++)
+            {
+                var info = _session.Model.Pages[i];
+                if (existingById.TryGetValue(info.Id, out var vm))
+                {
+                    var currentIdx = Pages.IndexOf(vm);
+                    if (currentIdx != i)
+                        Pages.Move(currentIdx, i);
+                    vm.SyncFrom(i, info, ZoomFactor, _session.Model.Watermark);
+                }
+                else
+                {
+                    var created = new PdfPageViewModel(_session, i, info);
+                    created.SyncFrom(i, info, ZoomFactor, _session.Model.Watermark);
+                    Pages.Insert(i, created);
+                }
+            }
+
+            var clamped = Pages.Count == 0 ? 1 : Math.Clamp(CurrentPage, 1, Pages.Count);
+            CurrentPage = 0;
+            SetCurrentPage(clamped);
+            _firstVisibleIndex = -1;
+            _lastVisibleIndex = -1;
+        }
+        finally
+        {
+            _syncingPages = false;
+        }
+
+        NotifySessionState();
+        ScheduleVisibleRenders(forceCurrentViewport: true);
+    }
+
+    private void ScheduleVisibleRenders(bool forceCurrentViewport)
+    {
+        if (Pages.Count == 0) return;
+
+        var viewTop = _lastViewportTop;
+        var viewBottom = _lastViewportTop + _lastViewportHeight;
+        var y = 24.0;
+        var first = Pages.Count - 1;
+        var last = 0;
+        var centerPage = CurrentPage;
+        var bestOverlap = -1.0;
+
+        for (var i = 0; i < Pages.Count; i++)
+        {
+            var page = Pages[i];
+            var pageTop = y;
+            var pageBottom = y + page.DisplayHeight;
+
+            var overlap = Math.Min(viewBottom, pageBottom) - Math.Max(viewTop, pageTop);
+            if (overlap > 0)
+            {
+                if (i < first) first = i;
+                if (i > last) last = i;
+                if (overlap > bestOverlap)
+                {
+                    bestOverlap = overlap;
+                    centerPage = i + 1;
+                }
+            }
+
+            y = pageBottom + PageVerticalSpacing;
+        }
+
+        if (last < first)
+        {
+            first = 0;
+            last = Math.Min(1, Pages.Count - 1);
+        }
+
+        SetCurrentPage(centerPage);
+
+        if (!forceCurrentViewport && first == _firstVisibleIndex && last == _lastVisibleIndex && Pages[first].PageImage is not null)
+            return;
+
+        _firstVisibleIndex = first;
+        _lastVisibleIndex = last;
+
+        var rawDpi = (int)Math.Round(96 * ZoomFactor);
+        var targetDpi = Math.Clamp((int)Math.Round(rawDpi / 18.0) * 18, 54, 288);
+
+        const int prefetchRadius = 2;
+        const int keepAliveRadius = 6;
+        const int thumbRadius = 15;
+
+        for (var i = 0; i < Pages.Count; i++)
+        {
+            var page = Pages[i];
+            if (i >= first && i <= last)
+                page.EnsureRendered(targetDpi, RenderPriority.VisibleViewport, UpdateTelemetry);
+            else if (i >= first - prefetchRadius && i <= last + prefetchRadius)
+                page.EnsureRendered(targetDpi, RenderPriority.AdjacentPrefetch, UpdateTelemetry);
+            else if (i < first - keepAliveRadius || i > last + keepAliveRadius)
+                page.ReleasePageImage();
+            else
+                page.CancelPendingRender();
+
+            if (IsThumbnailRailVisible && i >= first - thumbRadius && i <= last + thumbRadius)
+                page.EnsureThumbnail();
+        }
+
+        UpdateTelemetry();
+    }
+
+    private void SetCurrentPage(int oneBasedPage)
+    {
+        if (Pages.Count == 0) return;
+        oneBasedPage = Math.Clamp(oneBasedPage, 1, Pages.Count);
+        if (CurrentPage == oneBasedPage) return;
+
+        if (CurrentPage >= 1 && CurrentPage <= Pages.Count)
+            Pages[CurrentPage - 1].IsCurrent = false;
+
+        CurrentPage = oneBasedPage;
+        PageInputText = oneBasedPage.ToString(CultureInfo.InvariantCulture);
+        Pages[CurrentPage - 1].IsCurrent = true;
+        SelectedThumbnail = Pages[CurrentPage - 1];
+    }
+
+    private void UpdateTelemetry()
+    {
+        var stats = _session.GetCacheStats();
+        var usedMb = stats.CurrentBytes / (1024.0 * 1024.0);
+        var maxMb = stats.MaxBytes / (1024.0 * 1024.0);
+        var hitPct = Math.Round(stats.HitRate * 100);
+        TelemetryText = string.Create(CultureInfo.InvariantCulture, $"{usedMb:0.0} / {maxMb:0} MB · {hitPct:0}% hit");
+    }
+
+    public IReadOnlyList<SuiteCommand> GetContextualCommands() =>
+    [
+        new("pdf.search", "Find in Document", "PDF", "Ctrl+F", _ => { OpenSearch(); return Task.CompletedTask; }),
+        new("pdf.togglePages", "Toggle Pages Sidebar", "PDF", "Ctrl+B", _ => { ToggleThumbnailRail(); return Task.CompletedTask; }),
+        new("pdf.rotateCw", "Rotate Page Clockwise", "PDF", null, _ => { RotateRight(); return Task.CompletedTask; }),
+        new("pdf.rotateCcw", "Rotate Page Counter-Clockwise", "PDF", null, _ => { RotateLeft(); return Task.CompletedTask; }),
+        new("pdf.insert", "Insert / Merge PDF...", "PDF", null, _ => InsertPdfAsync()),
+        new("pdf.deletePage", "Delete Current Page", "PDF", null, _ => { DeleteCurrentPage(); return Task.CompletedTask; }, () => CanDeletePage),
+        new("pdf.zoomIn", "Zoom In", "PDF", "Ctrl++", _ => { ZoomIn(); return Task.CompletedTask; }),
+        new("pdf.zoomOut", "Zoom Out", "PDF", "Ctrl+-", _ => { ZoomOut(); return Task.CompletedTask; }),
+        new("pdf.zoomReset", "Reset Zoom (100%)", "PDF", "Ctrl+0", _ => { ResetZoom(); return Task.CompletedTask; }),
+        new("pdf.fitWidth", "Fit Page Width", "PDF", null, _ => { FitWidth(); return Task.CompletedTask; }),
+        new("pdf.fitPage", "Fit Whole Page", "PDF", null, _ => { FitPage(); return Task.CompletedTask; })
+    ];
+
+    private static string DescribePaperSize(double w, double h)
+    {
+        var min = Math.Min(w, h);
+        var max = Math.Max(w, h);
+        if (Math.Abs(min - 595) <= 4 && Math.Abs(max - 842) <= 4) return "A4";
+        if (Math.Abs(min - 612) <= 4 && Math.Abs(max - 792) <= 4) return "Letter";
+        if (Math.Abs(min - 612) <= 4 && Math.Abs(max - 1008) <= 4) return "Legal";
+        if (Math.Abs(min - 420) <= 4 && Math.Abs(max - 595) <= 4) return "A5";
+        if (Math.Abs(min - 842) <= 4 && Math.Abs(max - 1191) <= 4) return "A3";
+        return "Custom";
+    }
+
+    private static string FormatBytes(long bytes) => bytes switch
+    {
+        >= 1024 * 1024 => $"{bytes / (1024.0 * 1024.0):0.0} MB",
+        >= 1024 => $"{bytes / 1024.0:0} KB",
+        _ => $"{bytes} B"
+    };
+
+    public void Dispose()
+    {
+        _session.PagesChanged -= OnSessionPagesChanged;
+        _session.AnnotationsChanged -= OnSessionAnnotationsChanged;
+        _session.StateChanged -= OnSessionStateChanged;
+        _searchCts?.Cancel();
+        _searchCts?.Dispose();
+        foreach (var page in Pages)
+            page.Dispose();
+    }
+}

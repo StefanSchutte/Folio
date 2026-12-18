@@ -1,0 +1,268 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+  <!-- Ghost Toolbar Button -->
+  <Style Selector="Button.toolbar">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Foreground" Value="{DynamicResource FolioTextSecondary}" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="Padding" Value="8,5" />
+    <Setter Property="MinHeight" Value="28" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.toolbar:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource FolioSurfaceHoverBg}" />
+    <Setter Property="Foreground" Value="{DynamicResource FolioTextPrimary}" />
+  </Style>
+  <Style Selector="Button.toolbar:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource FolioBorderBrush}" />
+  </Style>
+
+  <!-- Active Toggle State for Toolbar Button -->
+  <Style Selector="Button.toolbar.active /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource FolioAccentSubtleBg}" />
+    <Setter Property="Foreground" Value="{DynamicResource FolioAccentBrush}" />
+  </Style>
+  <Style Selector="Button.toolbar.active:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource FolioAccentSubtleBg}" />
+    <Setter Property="Foreground" Value="{DynamicResource FolioAccentBrush}" />
+  </Style>
+
+  <!-- Danger / Redact Active State -->
+  <Style Selector="Button.toolbar.danger:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource FolioBadgePdfBg}" />
+    <Setter Property="Foreground" Value="{DynamicResource FolioBadgePdfFg}" />
+  </Style>
+  <Style Selector="Button.toolbar.danger.active /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource FolioBadgePdfBg}" />
+    <Setter Property="Foreground" Value="{DynamicResource FolioBadgePdfFg}" />
+  </Style>
+
+  <!-- Dirty Save Button Accent -->
+  <Style Selector="Button.toolbar.dirty /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource FolioAccentBrush}" />
+    <Setter Property="Foreground" Value="White" />
+  </Style>
+  <Style Selector="Button.toolbar.dirty:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource FolioAccentHoverBrush}" />
+    <Setter Property="Foreground" Value="White" />
+  </Style>
+
+  <Style Selector="Button.toolbar:disabled">
+    <Setter Property="Opacity" Value="0.32" />
+    <Setter Property="Cursor" Value="Arrow" />
+  </Style>
+  <Style Selector="Button.toolbar:disabled /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+
+  <!-- Subtle Outlined Pill Button (e.g., Ctrl+K, Theme, Secondary CTA) -->
+  <Style Selector="Button.pill">
+    <Setter Property="Background" Value="{DynamicResource FolioSurfaceBg}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource FolioBorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Foreground" Value="{DynamicResource FolioTextSecondary}" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="Padding" Value="10,5" />
+    <Setter Property="MinHeight" Value="28" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.pill:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource FolioSurfaceHoverBg}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource FolioTabBorderBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource FolioTextPrimary}" />
+  </Style>
+
+  <!-- Primary Accent CTA Button -->
+  <Style Selector="Button.primary">
+    <Setter Property="Background" Value="{DynamicResource FolioAccentBrush}" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Foreground" Value="White" />
+    <Setter Property="CornerRadius" Value="7" />
+    <Setter Property="Padding" Value="16,9" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.primary:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource FolioAccentHoverBrush}" />
+    <Setter Property="Foreground" Value="White" />
+  </Style>
+  <Style Selector="Button.primary:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource FolioAccentPressedBrush}" />
+    <Setter Property="Foreground" Value="White" />
+  </Style>
+
+  <!-- Tab Close Button -->
+  <Style Selector="Button.tab-close">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Foreground" Value="{DynamicResource FolioTextMuted}" />
+    <Setter Property="CornerRadius" Value="4" />
+    <Setter Property="Width" Value="18" />
+    <Setter Property="Height" Value="18" />
+    <Setter Property="MinWidth" Value="18" />
+    <Setter Property="MinHeight" Value="18" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.tab-close:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource FolioSurfaceHoverBg}" />
+    <Setter Property="Foreground" Value="{DynamicResource FolioTextPrimary}" />
+  </Style>
+
+  <!-- Clickable Card Button (Welcome Screen) -->
+  <Style Selector="Button.card-action">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="VerticalAlignment" Value="Stretch" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="VerticalContentAlignment" Value="Stretch" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.card-action:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="Button.card-action:pointerover Border.module-card">
+    <Setter Property="BorderBrush" Value="{DynamicResource FolioAccentBrush}" />
+    <Setter Property="Background" Value="{DynamicResource FolioSurfaceHoverBg}" />
+  </Style>
+
+  <!-- Compact Toolbar TextBox -->
+  <Style Selector="TextBox.compact">
+    <Setter Property="Background" Value="{DynamicResource FolioSurfaceBg}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource FolioBorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="Foreground" Value="{DynamicResource FolioTextPrimary}" />
+    <Setter Property="Height" Value="28" />
+    <Setter Property="MinHeight" Value="28" />
+    <Setter Property="Padding" Value="6,2" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+  </Style>
+  <Style Selector="TextBox.compact:focus /template/ Border#PART_BorderElement">
+    <Setter Property="BorderBrush" Value="{DynamicResource FolioAccentBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Background" Value="{DynamicResource FolioSurfaceBg}" />
+  </Style>
+  <Style Selector="TextBox.compact:pointerover /template/ Border#PART_BorderElement">
+    <Setter Property="BorderBrush" Value="{DynamicResource FolioTabBorderBrush}" />
+    <Setter Property="Background" Value="{DynamicResource FolioSurfaceBg}" />
+  </Style>
+
+  <!-- Document Tab ListBox -->
+  <Style Selector="ListBox.tabs > ListBoxItem">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="7" />
+    <Setter Property="Padding" Value="10,0,6,0" />
+    <Setter Property="Height" Value="30" />
+    <Setter Property="MinHeight" Value="30" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Foreground" Value="{DynamicResource FolioTextSecondary}" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="ListBox.tabs > ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource FolioTabHoverBg}" />
+    <Setter Property="Foreground" Value="{DynamicResource FolioTextPrimary}" />
+  </Style>
+  <Style Selector="ListBox.tabs > ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource FolioTabActiveBg}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource FolioTabBorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="7" />
+    <Setter Property="Foreground" Value="{DynamicResource FolioTextPrimary}" />
+  </Style>
+
+  <!-- Thumbnail Rail ListBox -->
+  <Style Selector="ListBox.thumbnails > ListBoxItem">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Padding" Value="4,6" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="ListBox.thumbnails > ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource FolioSurfaceHoverBg}" />
+  </Style>
+  <Style Selector="ListBox.thumbnails > ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="ListBox.thumbnails > ListBoxItem:selected Border.thumb-frame">
+    <Setter Property="BorderBrush" Value="{DynamicResource FolioAccentBrush}" />
+    <Setter Property="BorderThickness" Value="2" />
+  </Style>
+  <Style Selector="ListBox.thumbnails > ListBoxItem:selected TextBlock.thumb-label">
+    <Setter Property="Foreground" Value="{DynamicResource FolioAccentBrush}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+
+  <!-- Command Palette ListBox -->
+  <Style Selector="ListBox.palette > ListBoxItem">
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="Padding" Value="6,4" />
+    <Setter Property="Margin" Value="0,1" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="ListBox.palette > ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource FolioAccentSubtleBg}" />
+  </Style>
+
+  <!-- Sleek Slim ScrollBars -->
+  <Style Selector="ScrollBar:vertical">
+    <Setter Property="Width" Value="10" />
+    <Setter Property="MinWidth" Value="10" />
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="ScrollBar:horizontal">
+    <Setter Property="Height" Value="10" />
+    <Setter Property="MinHeight" Value="10" />
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="ScrollBar /template/ Thumb">
+    <Setter Property="Background" Value="{DynamicResource FolioScrollbarThumb}" />
+    <Setter Property="CornerRadius" Value="5" />
+  </Style>
+  <Style Selector="ScrollBar /template/ Thumb:pointerover">
+    <Setter Property="Background" Value="{DynamicResource FolioScrollbarThumbHover}" />
+  </Style>
+  <Style Selector="ScrollBar /template/ RepeatButton#PART_LineUpButton, ScrollBar /template/ RepeatButton#PART_LineDownButton">
+    <Setter Property="IsVisible" Value="False" />
+    <Setter Property="Height" Value="0" />
+    <Setter Property="Width" Value="0" />
+  </Style>
+
+  <!-- Subtle Card Hover Transition -->
+  <Style Selector="Border.module-card">
+    <Setter Property="Transitions">
+      <Transitions>
+        <BrushTransition Property="BorderBrush" Duration="0:0:0.12" />
+        <BrushTransition Property="Background" Duration="0:0:0.12" />
+      </Transitions>
+    </Setter>
+  </Style>
+
+  <!-- Clean Flyout Popover -->
+  <Style Selector="FlyoutPresenter.folio-popover">
+    <Setter Property="Background" Value="{DynamicResource FolioChromeBg}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource FolioTabBorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="Padding" Value="16" />
+  </Style>
+
+</Styles>

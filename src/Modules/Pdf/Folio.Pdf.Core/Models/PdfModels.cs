@@ -1,0 +1,177 @@
+namespace Folio.Pdf.Core.Models;
+
+public sealed record PdfDocumentMetadata(
+    string? Title,
+    string? Author,
+    string? Subject,
+    string? Creator,
+    string? Producer,
+    int PageCount,
+    long FileSizeBytes);
+
+/// <summary>
+/// Represents a normalized point in top-left page display space ([0..1] x [0..1]),
+/// independent of DPI and zoom level.
+/// </summary>
+public readonly record struct NormalizedPoint(double X, double Y);
+
+/// <summary>
+/// Represents a normalized rectangle in top-left page display space ([0..1] x [0..1]).
+/// </summary>
+public readonly record struct NormalizedRect(double X, double Y, double Width, double Height)
+{
+    public double Right => X + Width;
+    public double Bottom => Y + Height;
+
+    public static NormalizedRect FromPoints(NormalizedPoint a, NormalizedPoint b)
+    {
+        var x = Math.Clamp(Math.Min(a.X, b.X), 0, 1);
+        var y = Math.Clamp(Math.Min(a.Y, b.Y), 0, 1);
+        var r = Math.Clamp(Math.Max(a.X, b.X), 0, 1);
+        var bt = Math.Clamp(Math.Max(a.Y, b.Y), 0, 1);
+        return new NormalizedRect(x, y, r - x, bt - y);
+    }
+
+    public bool Contains(double px, double py, double padding = 0)
+        => px >= X - padding && px <= Right + padding && py >= Y - padding && py <= Bottom + padding;
+}
+
+public sealed record PdfWatermarkOptions(
+    string Text,
+    double Opacity = 0.22,
+    double FontSize = 54,
+    double AngleDegrees = -35,
+    string ColorHex = "#64748B");
+
+public abstract record PdfAnnotation(string Id);
+
+public sealed record HighlightAnnotation(
+    string Id,
+    NormalizedRect Rect,
+    string ColorHex = "#FACC15",
+    double Opacity = 0.38) : PdfAnnotation(Id);
+
+public sealed record RectAnnotation(
+    string Id,
+    NormalizedRect Rect,
+    string StrokeHex = "#EF4444",
+    double StrokeWidth = 2.0) : PdfAnnotation(Id);
+
+public sealed record TextAnnotation(
+    string Id,
+    double X,
+    double Y,
+    string Text,
+    double FontSize = 14,
+    string ColorHex = "#111827") : PdfAnnotation(Id);
+
+public sealed record InkAnnotation(
+    string Id,
+    IReadOnlyList<NormalizedPoint> Points,
+    string StrokeHex = "#2563EB",
+    double StrokeWidth = 2.2) : PdfAnnotation(Id);
+
+/// <summary>
+/// Marks a region for permanent redaction. On save, the page is rasterized at high DPI
+/// with pixels inside this rect permanently zeroed so underlying text cannot be extracted.
+/// </summary>
+public sealed record RedactionAnnotation(
+    string Id,
+    NormalizedRect Rect) : PdfAnnotation(Id);
+
+public sealed record PdfPageInfo(
+    int SourcePageIndex,
+    double WidthPoints,
+    double HeightPoints,
+    int RotationDegrees = 0,
+    string? SourceFilePath = null,
+    string? PageId = null)
+{
+    public string Id { get; init; } = PageId ?? Guid.NewGuid().ToString("N");
+
+    public List<PdfAnnotation> Annotations { get; init; } = [];
+
+    public double EffectiveWidthPoints => NormalizeRotation(RotationDegrees) is 90 or 270
+        ? HeightPoints
+        : WidthPoints;
+
+    public double EffectiveHeightPoints => NormalizeRotation(RotationDegrees) is 90 or 270
+        ? WidthPoints
+        : HeightPoints;
+
+    public bool HasRedactions => Annotations.Any(a => a is RedactionAnnotation);
+
+    public static int NormalizeRotation(int degrees)
+    {
+        var normalized = degrees % 360;
+        return normalized < 0 ? normalized + 360 : normalized;
+    }
+}
+
+public enum RenderPriority
+{
+    VisibleViewport = 0,
+    AdjacentPrefetch = 1,
+    Thumbnail = 2
+}
+
+public readonly record struct RenderKey(
+    string DocumentId,
+    string SourceKey,
+    int SourcePageIndex,
+    int Dpi,
+    int RotationDegrees);
+
+/// <summary>
+/// UI-agnostic rendered raster buffer in BGRA8888 premultiplied format.
+/// </summary>
+public sealed class RenderedPage
+{
+    public RenderedPage(int width, int height, int stride, byte[] bgraPixels)
+    {
+        Width = width;
+        Height = height;
+        Stride = stride;
+        BgraPixels = bgraPixels;
+    }
+
+    public int Width { get; }
+    public int Height { get; }
+    public int Stride { get; }
+    public byte[] BgraPixels { get; }
+    public long ByteSize => BgraPixels.LongLength;
+}
+
+public sealed record PdfSearchMatch(
+    string PageId,
+    int LogicalPageIndex,
+    int GlobalIndex,
+    string Snippet,
+    IReadOnlyList<NormalizedRect> Rects);
+
+/// <summary>
+/// Non-destructive in-memory representation of a PDF document.
+/// Reordering, rotating, deleting, inserting, watermarking, annotating, and marking redactions
+/// mutate this model via IUndoableCommand without touching the source file until Save.
+/// </summary>
+public sealed class PdfDocumentModel
+{
+    public PdfDocumentModel(
+        string documentId,
+        string filePath,
+        PdfDocumentMetadata metadata,
+        IEnumerable<PdfPageInfo> pages)
+    {
+        DocumentId = documentId;
+        FilePath = filePath;
+        Metadata = metadata;
+        Pages = pages.ToList();
+    }
+
+    public string DocumentId { get; }
+    public string FilePath { get; set; }
+    public PdfDocumentMetadata Metadata { get; set; }
+    public List<PdfPageInfo> Pages { get; }
+    public PdfWatermarkOptions? Watermark { get; set; }
+    public bool HasPendingRedactions => Pages.Any(p => p.HasRedactions);
+}

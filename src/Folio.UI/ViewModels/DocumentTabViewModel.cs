@@ -1,0 +1,40 @@
+using Avalonia.Controls;
+using CommunityToolkit.Mvvm.ComponentModel;
+using Folio.Core.Abstractions;
+
+namespace Folio.UI.ViewModels;
+
+public sealed partial class DocumentTabViewModel : ObservableObject, IAsyncDisposable
+{
+    public DocumentTabViewModel(IDocumentSession session, Control content)
+    {
+        Session = session;
+        Content = content;
+        Session.StateChanged += OnSessionStateChanged;
+    }
+
+    public IDocumentSession Session { get; }
+    public Control Content { get; }
+    public string Title => Session.Title;
+    public string? FilePath => Session.FilePath;
+    public bool IsDirty => Session.IsDirty;
+    public bool IsPdf => string.Equals(Session.ModuleId, "folio.pdf", StringComparison.OrdinalIgnoreCase);
+    public bool IsSheets => string.Equals(Session.ModuleId, "folio.sheets", StringComparison.OrdinalIgnoreCase);
+    public bool IsDocs => string.Equals(Session.ModuleId, "folio.docs", StringComparison.OrdinalIgnoreCase);
+    public string DisplayTitle => IsDirty ? $"{Title} •" : Title;
+
+    private void OnSessionStateChanged(object? sender, EventArgs e)
+    {
+        OnPropertyChanged(nameof(Title));
+        OnPropertyChanged(nameof(IsDirty));
+        OnPropertyChanged(nameof(DisplayTitle));
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        Session.StateChanged -= OnSessionStateChanged;
+        if (Content.DataContext is IDisposable disposableVm)
+            disposableVm.Dispose();
+        await Session.DisposeAsync();
+    }
+}

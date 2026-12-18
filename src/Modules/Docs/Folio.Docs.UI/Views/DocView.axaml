@@ -1,0 +1,134 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Folio.Docs.UI.ViewModels"
+             xmlns:uiControls="using:Folio.UI.Controls"
+             xmlns:docControls="using:Folio.Docs.UI.Controls"
+             x:Class="Folio.Docs.UI.Views.DocView"
+             x:DataType="vm:DocViewModel">
+  <Grid RowDefinitions="40,1,*">
+    <!-- Row 0: Docs Toolbar -->
+    <Border Grid.Row="0" Background="{DynamicResource FolioChromeBg}" Padding="12,0">
+      <Grid ColumnDefinitions="Auto,*,Auto">
+        <!-- Left: Save + Formatting -->
+        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+          <Button Classes="toolbar"
+                  Classes.dirty="{Binding IsDirty}"
+                  Command="{Binding SaveCommand}"
+                  Padding="10,4"
+                  FontWeight="Medium"
+                  ToolTip.Tip="Save Document (Ctrl+S)">
+            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+              <uiControls:FolioIcon Data="{StaticResource IconSave}" Size="13" />
+              <TextBlock Text="Save" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+          <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" Margin="5,0" />
+          <Button Classes="toolbar" Content="H1" FontWeight="Bold" FontSize="11.5" Padding="7,4" Click="OnFormatH1" ToolTip.Tip="Heading 1" />
+          <Button Classes="toolbar" Content="H2" FontWeight="Bold" FontSize="11.5" Padding="7,4" Click="OnFormatH2" ToolTip.Tip="Heading 2" />
+          <Button Classes="toolbar" Content="B" FontWeight="Bold" FontSize="12" Width="28" Padding="0" Click="OnFormatBold" ToolTip.Tip="Bold (**text**)" />
+          <Button Classes="toolbar" Content="I" FontStyle="Italic" FontSize="12" Width="28" Padding="0" Click="OnFormatItalic" ToolTip.Tip="Italic (*text*)" />
+          <Button Classes="toolbar" Content="&lt;/&gt;" FontSize="11" Padding="7,4" Click="OnFormatCode" ToolTip.Tip="Inline Code (`code`)" />
+          <Button Classes="toolbar" Content="• List" FontSize="11.5" Padding="7,4" Click="OnFormatList" ToolTip.Tip="Bullet Item" />
+          <Button Classes="toolbar" Content="“ ”" FontSize="12" Padding="7,4" Click="OnFormatQuote" ToolTip.Tip="Blockquote" />
+        </StackPanel>
+
+        <!-- Center: Editor / Split / Preview Switcher -->
+        <Border Grid.Column="1"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Background="{DynamicResource FolioSurfaceBg}"
+                BorderBrush="{DynamicResource FolioBorderBrush}"
+                BorderThickness="1"
+                CornerRadius="7"
+                Padding="2">
+          <StackPanel Orientation="Horizontal" Spacing="2">
+            <Button Classes="toolbar" Classes.active="{Binding IsEditorOnly}" Command="{Binding SetViewModeCommand}" CommandParameter="Editor" Content="Editor" MinHeight="24" Padding="10,2" FontSize="11.5" />
+            <Button Classes="toolbar" Classes.active="{Binding IsSplitMode}" Command="{Binding SetViewModeCommand}" CommandParameter="Split" Content="Split" MinHeight="24" Padding="10,2" FontSize="11.5" />
+            <Button Classes="toolbar" Classes.active="{Binding IsPreviewOnly}" Command="{Binding SetViewModeCommand}" CommandParameter="Preview" Content="Preview" MinHeight="24" Padding="10,2" FontSize="11.5" />
+          </StackPanel>
+        </Border>
+
+        <!-- Right: Export PDF + Word Count Pill -->
+        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+          <Button Classes="toolbar" Command="{Binding ExportPdfCommand}" Padding="9,4" ToolTip.Tip="Export Markdown to A4 PDF and open in PDF Studio">
+            <StackPanel Orientation="Horizontal" Spacing="5">
+              <uiControls:FolioIcon Data="{StaticResource IconFilePdf}" Size="13" />
+              <TextBlock Text="Export PDF" FontSize="12" />
+            </StackPanel>
+          </Button>
+          <Border Background="{DynamicResource FolioSurfaceBg}"
+                  BorderBrush="{DynamicResource FolioBorderBrush}"
+                  BorderThickness="1"
+                  CornerRadius="6"
+                  Padding="9,4"
+                  VerticalAlignment="Center">
+            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+              <Ellipse Width="6" Height="6" Fill="{DynamicResource FolioAccentBrush}" VerticalAlignment="Center" />
+              <TextBlock Text="{Binding TelemetryText}" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" />
+            </StackPanel>
+          </Border>
+        </StackPanel>
+      </Grid>
+    </Border>
+
+    <Border Grid.Row="1" Background="{DynamicResource FolioBorderBrush}" />
+
+    <!-- Row 2: Split-Pane Editor & Preview -->
+    <Grid x:Name="PaneGrid" Grid.Row="2" ColumnDefinitions="*,Auto,*">
+      <!-- Editor Pane -->
+      <Grid x:Name="EditorPane" Grid.Column="0" IsVisible="{Binding ShowEditor}" RowDefinitions="28,1,*"
+            Background="{DynamicResource FolioWindowBg}">
+        <Border Grid.Row="0" Background="{DynamicResource FolioSurfaceBg}" Padding="16,0">
+          <TextBlock Text="MARKDOWN" FontSize="9.5" FontWeight="SemiBold" LetterSpacing="0.9"
+                     VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
+        </Border>
+        <Border Grid.Row="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
+        <TextBox x:Name="EditorBox"
+                 Grid.Row="2"
+                 Text="{Binding Content}"
+                 AcceptsReturn="True"
+                 AcceptsTab="True"
+                 TextWrapping="Wrap"
+                 FontFamily="Cascadia Code, Consolas, Menlo, DejaVu Sans Mono, monospace"
+                 FontSize="13"
+                 LineHeight="22"
+                 Padding="26,22"
+                 BorderThickness="0"
+                 CornerRadius="0"
+                 Background="{DynamicResource FolioWindowBg}"
+                 Foreground="{DynamicResource FolioTextPrimary}"
+                 ScrollViewer.VerticalScrollBarVisibility="Auto"
+                 ScrollViewer.HorizontalScrollBarVisibility="Disabled" />
+      </Grid>
+
+      <!-- Divider -->
+      <Border x:Name="SplitDivider" Grid.Column="1" Width="1"
+              IsVisible="{Binding IsSplitMode}"
+              Background="{DynamicResource FolioBorderBrush}" />
+
+      <!-- Live Preview Pane -->
+      <Grid x:Name="PreviewPane" Grid.Column="2" IsVisible="{Binding ShowPreview}" RowDefinitions="28,1,*"
+            Background="{DynamicResource FolioCanvasBg}">
+        <Border Grid.Row="0" Background="{DynamicResource FolioSurfaceBg}" Padding="16,0">
+          <TextBlock Text="LIVE PREVIEW" FontSize="9.5" FontWeight="SemiBold" LetterSpacing="0.9"
+                     VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
+        </Border>
+        <Border Grid.Row="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
+        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+          <Border MaxWidth="720"
+                  Margin="28,24,28,44"
+                  Padding="38,34"
+                  CornerRadius="10"
+                  Background="{DynamicResource FolioChromeBg}"
+                  BorderBrush="{DynamicResource FolioBorderBrush}"
+                  BorderThickness="1"
+                  BoxShadow="0 8 28 0 #33000000"
+                  HorizontalAlignment="Stretch"
+                  VerticalAlignment="Top">
+            <docControls:MarkdownPreviewControl Markdown="{Binding PreviewMarkdown}" />
+          </Border>
+        </ScrollViewer>
+      </Grid>
+    </Grid>
+  </Grid>
+</UserControl>

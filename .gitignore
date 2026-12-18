@@ -1,0 +1,22 @@
+## .NET / Visual Studio / JetBrains
+bin/
+obj/
+.vs/
+.idea/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+TestResults/
+BenchmarkDotNet.Artifacts/
+publish/
+artifacts/
+*.nupkg
+*.snupkg
+*.log
+*.tmp
+
+## OS files
+.DS_Store
+Thumbs.db
+Desktop.ini

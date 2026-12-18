@@ -1,0 +1,76 @@
+<ResourceDictionary xmlns="https://github.com/avaloniaui"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <ResourceDictionary.ThemeDictionaries>
+    <ResourceDictionary x:Key="Dark">
+      <SolidColorBrush x:Key="FolioWindowBg" Color="#111317" />
+      <SolidColorBrush x:Key="FolioChromeBg" Color="#171A20" />
+      <SolidColorBrush x:Key="FolioSurfaceBg" Color="#1D2129" />
+      <SolidColorBrush x:Key="FolioSurfaceHoverBg" Color="#262B36" />
+      <SolidColorBrush x:Key="FolioCanvasBg" Color="#0C0E12" />
+      <SolidColorBrush x:Key="FolioBorderBrush" Color="#282E3A" />
+      <SolidColorBrush x:Key="FolioBorderSubtleBrush" Color="#1F242E" />
+      <SolidColorBrush x:Key="FolioTextPrimary" Color="#F0F3F8" />
+      <SolidColorBrush x:Key="FolioTextSecondary" Color="#9BA5B4" />
+      <SolidColorBrush x:Key="FolioTextMuted" Color="#687282" />
+      <SolidColorBrush x:Key="FolioAccentBrush" Color="#4F8CFF" />
+      <SolidColorBrush x:Key="FolioAccentHoverBrush" Color="#669BFF" />
+      <SolidColorBrush x:Key="FolioAccentPressedBrush" Color="#3B7AE8" />
+      <SolidColorBrush x:Key="FolioAccentSubtleBg" Color="#192844" />
+      <SolidColorBrush x:Key="FolioTabActiveBg" Color="#222732" />
+      <SolidColorBrush x:Key="FolioTabHoverBg" Color="#1D222B" />
+      <SolidColorBrush x:Key="FolioTabBorderBrush" Color="#323948" />
+      <SolidColorBrush x:Key="FolioScrollbarThumb" Color="#333A48" />
+      <SolidColorBrush x:Key="FolioScrollbarThumbHover" Color="#4B5568" />
+      <SolidColorBrush x:Key="FolioStatusOkBrush" Color="#34D399" />
+      <SolidColorBrush x:Key="FolioBadgePdfBg" Color="#361A22" />
+      <SolidColorBrush x:Key="FolioBadgePdfFg" Color="#F87171" />
+      <SolidColorBrush x:Key="FolioBadgeSheetsBg" Color="#162E25" />
+      <SolidColorBrush x:Key="FolioBadgeSheetsFg" Color="#34D399" />
+      <SolidColorBrush x:Key="FolioBadgeDocsBg" Color="#1A2742" />
+      <SolidColorBrush x:Key="FolioBadgeDocsFg" Color="#60A5FA" />
+      <SolidColorBrush x:Key="FolioBadgeSoonBg" Color="#232833" />
+      <SolidColorBrush x:Key="FolioBadgeSoonFg" Color="#8E98A8" />
+      <SolidColorBrush x:Key="FolioDropOverlayBg" Color="#CC111317" />
+      <RadialGradientBrush x:Key="FolioHeroGlow" Center="50%,18%" GradientOrigin="50%,18%" RadiusX="55%" RadiusY="42%">
+        <GradientStop Offset="0" Color="#1A4F8CFF" />
+        <GradientStop Offset="1" Color="#00111317" />
+      </RadialGradientBrush>
+    </ResourceDictionary>
+
+    <ResourceDictionary x:Key="Light">
+      <SolidColorBrush x:Key="FolioWindowBg" Color="#F4F6F9" />
+      <SolidColorBrush x:Key="FolioChromeBg" Color="#FFFFFF" />
+      <SolidColorBrush x:Key="FolioSurfaceBg" Color="#F8FAFC" />
+      <SolidColorBrush x:Key="FolioSurfaceHoverBg" Color="#EDF1F7" />
+      <SolidColorBrush x:Key="FolioCanvasBg" Color="#E6EAF0" />
+      <SolidColorBrush x:Key="FolioBorderBrush" Color="#DCE1EA" />
+      <SolidColorBrush x:Key="FolioBorderSubtleBrush" Color="#E8ECF2" />
+      <SolidColorBrush x:Key="FolioTextPrimary" Color="#0F172A" />
+      <SolidColorBrush x:Key="FolioTextSecondary" Color="#475569" />
+      <SolidColorBrush x:Key="FolioTextMuted" Color="#64748B" />
+      <SolidColorBrush x:Key="FolioAccentBrush" Color="#2563EB" />
+      <SolidColorBrush x:Key="FolioAccentHoverBrush" Color="#1D4ED8" />
+      <SolidColorBrush x:Key="FolioAccentPressedBrush" Color="#1E40AF" />
+      <SolidColorBrush x:Key="FolioAccentSubtleBg" Color="#E0ECFF" />
+      <SolidColorBrush x:Key="FolioTabActiveBg" Color="#EFF3F8" />
+      <SolidColorBrush x:Key="FolioTabHoverBg" Color="#F5F7FA" />
+      <SolidColorBrush x:Key="FolioTabBorderBrush" Color="#CBD5E1" />
+      <SolidColorBrush x:Key="FolioScrollbarThumb" Color="#CBD5E1" />
+      <SolidColorBrush x:Key="FolioScrollbarThumbHover" Color="#94A3B8" />
+      <SolidColorBrush x:Key="FolioStatusOkBrush" Color="#10B981" />
+      <SolidColorBrush x:Key="FolioBadgePdfBg" Color="#FEE2E2" />
+      <SolidColorBrush x:Key="FolioBadgePdfFg" Color="#DC2626" />
+      <SolidColorBrush x:Key="FolioBadgeSheetsBg" Color="#D1FAE5" />
+      <SolidColorBrush x:Key="FolioBadgeSheetsFg" Color="#059669" />
+      <SolidColorBrush x:Key="FolioBadgeDocsBg" Color="#DBEAFE" />
+      <SolidColorBrush x:Key="FolioBadgeDocsFg" Color="#2563EB" />
+      <SolidColorBrush x:Key="FolioBadgeSoonBg" Color="#E2E8F0" />
+      <SolidColorBrush x:Key="FolioBadgeSoonFg" Color="#475569" />
+      <SolidColorBrush x:Key="FolioDropOverlayBg" Color="#CCF4F6F9" />
+      <RadialGradientBrush x:Key="FolioHeroGlow" Center="50%,18%" GradientOrigin="50%,18%" RadiusX="55%" RadiusY="42%">
+        <GradientStop Offset="0" Color="#182563EB" />
+        <GradientStop Offset="1" Color="#00F4F6F9" />
+      </RadialGradientBrush>
+    </ResourceDictionary>
+  </ResourceDictionary.ThemeDictionaries>
+</ResourceDictionary>
