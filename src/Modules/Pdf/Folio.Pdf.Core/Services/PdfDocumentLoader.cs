@@ -1,5 +1,6 @@
 using Folio.Pdf.Core.Models;
 using UglyToad.PdfPig;
+using UglyToad.PdfPig.Outline;
 
 namespace Folio.Pdf.Core.Services;
 
@@ -45,8 +46,29 @@ public sealed class PdfDocumentLoader : IPdfDocumentLoader
                 PageCount: pages.Count,
                 FileSizeBytes: fileInfo.Length);
 
-            return new PdfDocumentModel(Guid.NewGuid().ToString("N"), fullPath, metadata, pages);
+            var model = new PdfDocumentModel(Guid.NewGuid().ToString("N"), fullPath, metadata, pages);
+            if (document.TryGetBookmarks(out var bookmarks))
+            {
+                CollectBookmarks(bookmarks.Roots, 0, model.Bookmarks);
+            }
+
+            return model;
         }, cancellationToken);
+    }
+
+    private static void CollectBookmarks(IEnumerable<BookmarkNode> nodes, int level, List<PdfBookmarkItem> acc)
+    {
+        foreach (var node in nodes)
+        {
+            if (node is DocumentBookmarkNode docNode && !string.IsNullOrWhiteSpace(docNode.Title))
+            {
+                acc.Add(new PdfBookmarkItem(docNode.Title.Trim(), docNode.PageNumber, level));
+            }
+            if (node.Children.Count > 0)
+            {
+                CollectBookmarks(node.Children, level + 1, acc);
+            }
+        }
     }
 
     private static string? NullIfWhiteSpace(string? value)

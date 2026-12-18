@@ -49,4 +49,18 @@ public sealed class AvaloniaFileDialogService : IFileDialogService
 
         return file?.TryGetLocalPath();
     }
+
+    public async Task<string?> ShowOpenFolderAsync(string title = "Select Folder")
+    {
+        if (_window is null)
+            return null;
+
+        var folders = await _window.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+        {
+            Title = title,
+            AllowMultiple = false
+        });
+
+        return folders.Count > 0 ? folders[0].TryGetLocalPath() : null;
+    }
 }

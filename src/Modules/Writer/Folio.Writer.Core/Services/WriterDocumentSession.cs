@@ -1,0 +1,145 @@
+using Folio.Core.Abstractions;
+using Folio.Core.Services;
+using Folio.Writer.Core.IO;
+using Folio.Writer.Core.Models;
+
+namespace Folio.Writer.Core.Services;
+
+public static class SampleWriterFactory
+{
+    public static WriterDocumentModel CreateSampleProposal()
+    {
+        var model = new WriterDocumentModel { Title = "Project Proposal" };
+        model.Blocks.Add(WriterBlock.Create(WriterBlockKind.Title, "Q3 Platform Modernization Proposal"));
+        model.Blocks.Add(WriterBlock.Create(WriterBlockKind.Subtitle, "Prepared with Folio Writer  ·  Standard OpenXML (.docx)  ·  Draft v1.0"));
+        model.Blocks.Add(WriterBlock.Create(WriterBlockKind.Divider));
+
+        model.Blocks.Add(WriterBlock.Create(WriterBlockKind.Heading1, "Executive Summary"));
+        model.Blocks.Add(WriterBlock.Create(WriterBlockKind.Paragraph,
+            "This proposal outlines the phased migration of our internal document workflows into a unified, cross-platform desktop suite built on .NET 10 and Avalonia UI. Consolidating PDF review, spreadsheet analysis, technical notes, and Word-compatible authoring reduces licensing overhead while keeping sensitive files strictly local."));
+
+        model.Blocks.Add(WriterBlock.Create(WriterBlockKind.Quote,
+            "Every document opens in the same tabbed workspace, exports cleanly to A4 PDF, and prints with a single Ctrl+P shortcut — with zero cloud lock-in."));
+
+        model.Blocks.Add(WriterBlock.Create(WriterBlockKind.Heading2, "Key Deliverables"));
+        model.Blocks.Add(WriterBlock.Create(WriterBlockKind.BulletItem, "Native PDF Studio with annotations, stamps, range splitting, and verified 240-DPI redaction."));
+        model.Blocks.Add(WriterBlock.Create(WriterBlockKind.BulletItem, "Multi-sheet Folio Sheets engine with ~40 formulas, DAG recalculation, and real .xlsx interoperability."));
+        model.Blocks.Add(WriterBlock.Create(WriterBlockKind.BulletItem, "Folio Writer & Folio Markdown for both executive .docx documents and developer specifications."));
+
+        model.Blocks.Add(WriterBlock.Create(WriterBlockKind.Heading2, "Delivery Schedule"));
+        var table = WriterBlock.Create(WriterBlockKind.Table);
+        table.TableRows =
+        [
+            ["Phase", "Scope", "Owner", "Status"],
+            ["Phase 1", "Shell, Home Tab & Printing", "Platform", "Complete"],
+            ["Phase 2", "PDF Studio Pro & Sheets .xlsx", "Core Team", "Complete"],
+            ["Phase 3", "Folio Writer (.docx) & Photos", "Desktop", "In Progress"]
+        ];
+        model.Blocks.Add(table);
+
+        model.Blocks.Add(WriterBlock.Create(WriterBlockKind.Heading2, "Next Steps"));
+        model.Blocks.Add(WriterBlock.Create(WriterBlockKind.NumberedItem, "Review typography and adjust any block using the formatting ribbon above."));
+        model.Blocks.Add(WriterBlock.Create(WriterBlockKind.NumberedItem, "Save directly as a standard .docx file compatible with Microsoft Word and LibreOffice."));
+        model.Blocks.Add(WriterBlock.Create(WriterBlockKind.NumberedItem, "Click Export PDF to render and inspect this proposal inside PDF Studio."));
+
+        return model;
+    }
+}
+
+public sealed class WriterDocumentSession : IDocumentSession
+{
+    private string? _filePath;
+    private bool _isDirty;
+
+    public WriterDocumentSession(WriterDocumentModel model, string? filePath = null, string defaultTitle = "Untitled.docx")
+    {
+        Model = model;
+        _filePath = filePath;
+        DefaultTitle = defaultTitle;
+        SessionId = Guid.NewGuid().ToString("N");
+        CommandHistory = new CommandHistory();
+    }
+
+    public WriterDocumentModel Model { get; }
+    public string DefaultTitle { get; }
+    public string SessionId { get; }
+    public string ModuleId => WriterDocumentModule.Id;
+    public string? FilePath => _filePath;
+    public string Title => _filePath is not null ? Path.GetFileName(_filePath) : DefaultTitle;
+    public bool IsDirty => _isDirty;
+    public bool CanSave => true;
+    public bool CanPrint => true;
+    public ICommandHistory CommandHistory { get; }
+
+    public event EventHandler? StateChanged;
+
+    public void MarkDirty()
+    {
+        _isDirty = true;
+        StateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public Task SaveAsync(CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(_filePath))
+            throw new InvalidOperationException("No file path set. Use Save As first.");
+        return SaveAsAsync(_filePath, cancellationToken);
+    }
+
+    public Task SaveAsAsync(string destinationPath, CancellationToken cancellationToken = default)
+    {
+        return Task.Run(() =>
+        {
+            var fullDest = Path.GetFullPath(destinationPath);
+            Model.Title = Path.GetFileNameWithoutExtension(fullDest);
+            DocxSerializer.Save(Model, fullDest);
+            _filePath = fullDest;
+            _isDirty = false;
+            StateChanged?.Invoke(this, EventArgs.Empty);
+        }, cancellationToken);
+    }
+
+    public Task ExportPdfAsync(string destinationPath, CancellationToken cancellationToken = default)
+        => Task.Run(() => WriterToPdfConverter.ExportToPdf(Model, Path.GetFileNameWithoutExtension(Title), destinationPath, cancellationToken), cancellationToken);
+
+    public async Task<PrintableDocument?> PrepareForPrintAsync(CancellationToken cancellationToken = default)
+    {
+        var tempPdf = Path.Combine(Path.GetTempPath(), $"folio_print_{Guid.NewGuid():N}.pdf");
+        await ExportPdfAsync(tempPdf, cancellationToken);
+        return new PrintableDocument(tempPdf, DeleteAfterPrint: true);
+    }
+
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+}
+
+public sealed class WriterDocumentModule : IDocumentModule
+{
+    public const string Id = "folio.writer";
+    private static readonly string[] Extensions = [".docx"];
+
+    public string ModuleId => Id;
+    public string DisplayName => "Folio Writer";
+    public string Description => "Word-style rich document editor with A4 page canvas, tables, .docx storage, and PDF export.";
+    public IReadOnlyList<string> SupportedExtensions => Extensions;
+
+    public Task<IDocumentSession> OpenAsync(string filePath, CancellationToken cancellationToken = default)
+    {
+        return Task.Run<IDocumentSession>(() =>
+        {
+            var fullPath = Path.GetFullPath(filePath);
+            var model = DocxSerializer.Load(fullPath);
+            return new WriterDocumentSession(model, fullPath);
+        }, cancellationToken);
+    }
+
+    public static WriterDocumentSession CreateNew(bool withSample = false)
+    {
+        if (withSample)
+            return new WriterDocumentSession(SampleWriterFactory.CreateSampleProposal(), defaultTitle: "Project Proposal.docx");
+
+        var model = new WriterDocumentModel();
+        model.Blocks.Add(WriterBlock.Create(WriterBlockKind.Title, "Untitled Document"));
+        model.Blocks.Add(WriterBlock.Create(WriterBlockKind.Paragraph, ""));
+        return new WriterDocumentSession(model);
+    }
+}

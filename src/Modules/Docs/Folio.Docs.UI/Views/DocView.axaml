@@ -3,6 +3,7 @@
              xmlns:vm="using:Folio.Docs.UI.ViewModels"
              xmlns:uiControls="using:Folio.UI.Controls"
              xmlns:docControls="using:Folio.Docs.UI.Controls"
+             xmlns:models="using:Folio.Docs.Core.Models"
              x:Class="Folio.Docs.UI.Views.DocView"
              x:DataType="vm:DocViewModel">
   <Grid RowDefinitions="40,1,*">
@@ -23,13 +24,18 @@
             </StackPanel>
           </Button>
           <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" Margin="5,0" />
-          <Button Classes="toolbar" Content="H1" FontWeight="Bold" FontSize="11.5" Padding="7,4" Click="OnFormatH1" ToolTip.Tip="Heading 1" />
-          <Button Classes="toolbar" Content="H2" FontWeight="Bold" FontSize="11.5" Padding="7,4" Click="OnFormatH2" ToolTip.Tip="Heading 2" />
-          <Button Classes="toolbar" Content="B" FontWeight="Bold" FontSize="12" Width="28" Padding="0" Click="OnFormatBold" ToolTip.Tip="Bold (**text**)" />
-          <Button Classes="toolbar" Content="I" FontStyle="Italic" FontSize="12" Width="28" Padding="0" Click="OnFormatItalic" ToolTip.Tip="Italic (*text*)" />
-          <Button Classes="toolbar" Content="&lt;/&gt;" FontSize="11" Padding="7,4" Click="OnFormatCode" ToolTip.Tip="Inline Code (`code`)" />
-          <Button Classes="toolbar" Content="• List" FontSize="11.5" Padding="7,4" Click="OnFormatList" ToolTip.Tip="Bullet Item" />
-          <Button Classes="toolbar" Content="“ ”" FontSize="12" Padding="7,4" Click="OnFormatQuote" ToolTip.Tip="Blockquote" />
+          <Button Classes="toolbar" Classes.active="{Binding IsTocVisible}" Command="{Binding ToggleTocCommand}" Width="26" Padding="0" ToolTip.Tip="Toggle Table of Contents">
+            <uiControls:FolioIcon Data="{StaticResource IconList}" Size="13" />
+          </Button>
+          <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" Margin="4,0" />
+          <Button Classes="toolbar" Content="H1" FontWeight="Bold" FontSize="11.5" Padding="6,4" Click="OnFormatH1" ToolTip.Tip="Heading 1" />
+          <Button Classes="toolbar" Content="H2" FontWeight="Bold" FontSize="11.5" Padding="6,4" Click="OnFormatH2" ToolTip.Tip="Heading 2" />
+          <Button Classes="toolbar" Content="B" FontWeight="Bold" FontSize="12" Width="26" Padding="0" Click="OnFormatBold" ToolTip.Tip="Bold (Ctrl+B)" />
+          <Button Classes="toolbar" Content="I" FontStyle="Italic" FontSize="12" Width="26" Padding="0" Click="OnFormatItalic" ToolTip.Tip="Italic (Ctrl+I)" />
+          <Button Classes="toolbar" Content="&lt;/&gt;" FontSize="11" Padding="6,4" Click="OnFormatCode" ToolTip.Tip="Inline Code (`code`)" />
+          <Button Classes="toolbar" Content="Task" FontSize="11" Padding="6,4" Click="OnFormatTask" ToolTip.Tip="Task Checkbox" />
+          <Button Classes="toolbar" Content="Table" FontSize="11" Padding="6,4" Click="OnFormatTable" ToolTip.Tip="Insert GFM Table" />
+          <Button Classes="toolbar" Content="“ ”" FontSize="12" Padding="6,4" Click="OnFormatQuote" ToolTip.Tip="Blockquote" />
         </StackPanel>
 
         <!-- Center: Editor / Split / Preview Switcher -->
@@ -50,7 +56,8 @@
 
         <!-- Right: Export PDF + Word Count Pill -->
         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-          <Button Classes="toolbar" Command="{Binding ExportPdfCommand}" Padding="9,4" ToolTip.Tip="Export Markdown to A4 PDF and open in PDF Studio">
+          <Button Classes="toolbar" Command="{Binding ExportHtmlCommand}" Content="HTML" Padding="8,4" FontSize="11.5" ToolTip.Tip="Export standalone HTML5" />
+          <Button Classes="toolbar" Command="{Binding ExportPdfCommand}" Padding="8,4" ToolTip.Tip="Export Markdown to A4 PDF">
             <StackPanel Orientation="Horizontal" Spacing="5">
               <uiControls:FolioIcon Data="{StaticResource IconFilePdf}" Size="13" />
               <TextBlock Text="Export PDF" FontSize="12" />
@@ -73,8 +80,30 @@
 
     <Border Grid.Row="1" Background="{DynamicResource FolioBorderBrush}" />
 
-    <!-- Row 2: Split-Pane Editor & Preview -->
-    <Grid x:Name="PaneGrid" Grid.Row="2" ColumnDefinitions="*,Auto,*">
+    <!-- Row 2: Optional TOC + Split-Pane Editor & Preview -->
+    <Grid Grid.Row="2" ColumnDefinitions="Auto,*">
+      <Border Grid.Column="0" Width="190" IsVisible="{Binding IsTocVisible}"
+              Background="{DynamicResource FolioSurfaceBg}" BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="0,0,1,0">
+        <Grid RowDefinitions="28,1,*">
+          <Border Grid.Row="0" Padding="12,0">
+            <TextBlock Text="OUTLINE" FontSize="9.5" FontWeight="SemiBold" LetterSpacing="0.9" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
+          </Border>
+          <Border Grid.Row="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
+          <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+            <ItemsControl ItemsSource="{Binding TocHeadings}" Margin="6,8">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="models:TocHeading">
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                          Padding="8,5" Click="OnTocClicked" Tag="{Binding LineIndex}">
+                    <TextBlock Text="{Binding Title}" FontSize="11.5" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource FolioTextPrimary}" />
+                  </Button>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+        </Grid>
+      </Border>
+      <Grid x:Name="PaneGrid" Grid.Column="1" ColumnDefinitions="*,Auto,*">
       <!-- Editor Pane -->
       <Grid x:Name="EditorPane" Grid.Column="0" IsVisible="{Binding ShowEditor}" RowDefinitions="28,1,*"
             Background="{DynamicResource FolioWindowBg}">
@@ -129,6 +158,7 @@
           </Border>
         </ScrollViewer>
       </Grid>
+    </Grid>
     </Grid>
   </Grid>
 </UserControl>

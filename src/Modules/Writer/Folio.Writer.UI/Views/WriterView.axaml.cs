@@ -1,0 +1,142 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using Folio.Writer.Core.Models;
+using Folio.Writer.UI.ViewModels;
+
+namespace Folio.Writer.UI.Views;
+
+public partial class WriterView : UserControl
+{
+    public WriterView()
+    {
+        InitializeComponent();
+        DataContextChanged += OnDataContextChanged;
+        AddHandler(KeyDownEvent, OnViewKeyDown, RoutingStrategies.Tunnel);
+    }
+
+    private WriterViewModel? ViewModel => DataContext as WriterViewModel;
+
+    private void OnDataContextChanged(object? sender, EventArgs e)
+    {
+        if (ViewModel is not null)
+        {
+            ViewModel.FocusBlockRequested -= OnFocusBlockRequested;
+            ViewModel.FocusBlockRequested += OnFocusBlockRequested;
+        }
+    }
+
+    private void OnViewKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (ViewModel is null)
+            return;
+
+        if (e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta)
+        {
+            switch (e.Key)
+            {
+                case Key.B:
+                    ViewModel.ToggleBold();
+                    e.Handled = true;
+                    break;
+                case Key.I:
+                    ViewModel.ToggleItalic();
+                    e.Handled = true;
+                    break;
+                case Key.U:
+                    ViewModel.ToggleUnderline();
+                    e.Handled = true;
+                    break;
+            }
+            return;
+        }
+
+        if (e.Key is Key.Enter or Key.Back && e.Source is Visual source)
+        {
+            var tb = source as TextBox ?? source.FindAncestorOfType<TextBox>();
+            if (tb is { DataContext: WriterBlockViewModel block } && tb.Classes.Contains("writer-block"))
+            {
+                HandleBlockNavigationKey(tb, block, e);
+            }
+        }
+    }
+
+    private void OnBlockPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (sender is Control { DataContext: WriterBlockViewModel block })
+            ViewModel?.SelectBlock(block);
+    }
+
+    private void OnBlockTextBoxGotFocus(object? sender, GotFocusEventArgs e)
+    {
+        if (sender is Control { DataContext: WriterBlockViewModel block })
+            ViewModel?.SelectBlock(block);
+    }
+
+    private void OnTableCellGotFocus(object? sender, GotFocusEventArgs e)
+    {
+        if (sender is not Visual visual) return;
+        foreach (var ancestor in visual.GetVisualAncestors())
+        {
+            if (ancestor is Control { DataContext: WriterBlockViewModel block })
+            {
+                ViewModel?.SelectBlock(block);
+                break;
+            }
+        }
+    }
+
+    private void HandleBlockNavigationKey(TextBox tb, WriterBlockViewModel block, KeyEventArgs e)
+    {
+        if (ViewModel is null)
+            return;
+
+        if (e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.None)
+        {
+            var nextKind = block.Model.Kind switch
+            {
+                WriterBlockKind.BulletItem => string.IsNullOrEmpty(tb.Text) ? WriterBlockKind.Paragraph : WriterBlockKind.BulletItem,
+                WriterBlockKind.NumberedItem => string.IsNullOrEmpty(tb.Text) ? WriterBlockKind.Paragraph : WriterBlockKind.NumberedItem,
+                _ => WriterBlockKind.Paragraph
+            };
+
+            // If pressing Enter on an empty list item, convert it to a paragraph instead of adding a blank item
+            if (block.IsListItem && string.IsNullOrEmpty(tb.Text))
+            {
+                ViewModel.SelectBlock(block);
+                ViewModel.SelectedStyle = "Paragraph";
+                e.Handled = true;
+                return;
+            }
+
+            ViewModel.SelectBlock(block);
+            ViewModel.InsertBlockAfterActive(nextKind);
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Back && string.IsNullOrEmpty(tb.Text) && ViewModel.Blocks.Count > 1)
+        {
+            ViewModel.SelectBlock(block);
+            ViewModel.DeleteBlock();
+            e.Handled = true;
+        }
+    }
+
+    private void OnFocusBlockRequested(object? sender, WriterBlockViewModel target)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            foreach (var tb in BlocksHost.GetVisualDescendants().OfType<TextBox>())
+            {
+                if (ReferenceEquals(tb.DataContext, target))
+                {
+                    tb.Focus();
+                    tb.CaretIndex = tb.Text?.Length ?? 0;
+                    break;
+                }
+            }
+        }, DispatcherPriority.Loaded);
+    }
+}

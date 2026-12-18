@@ -17,4 +17,5 @@ public interface IFileDialogService
 {
     Task<string?> ShowOpenFileAsync(IReadOnlyList<string> extensions);
     Task<string?> ShowSaveFileAsync(string defaultFileName, string extension);
+    Task<string?> ShowOpenFolderAsync(string title = "Select Folder");
 }

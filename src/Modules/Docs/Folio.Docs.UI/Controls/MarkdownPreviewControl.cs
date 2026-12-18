@@ -210,6 +210,79 @@ public sealed class MarkdownPreviewControl : StackPanel
                     });
                     break;
                 }
+
+                case TaskListBlock tl:
+                {
+                    var list = new StackPanel { Spacing = 6 };
+                    foreach (var item in tl.Items)
+                    {
+                        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("22,*") };
+                        var box = new Border
+                        {
+                            Width = 14,
+                            Height = 14,
+                            CornerRadius = new CornerRadius(3),
+                            Margin = new Thickness(0, 4, 0, 0),
+                            VerticalAlignment = VerticalAlignment.Top,
+                            BorderBrush = item.IsChecked ? accent : border,
+                            BorderThickness = new Thickness(1.4),
+                            Background = item.IsChecked ? accent : Brushes.Transparent,
+                            Child = item.IsChecked ? new TextBlock { Text = "✓", FontSize = 9.5, FontWeight = FontWeight.Bold, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } : null
+                        };
+                        var tb = BuildInlineTextBlock(item.Inlines, 14, FontWeight.Normal, item.IsChecked ? textMuted : textSecondary, accent, accentSubtle);
+                        if (item.IsChecked) tb.TextDecorations = TextDecorations.Strikethrough;
+                        tb.LineHeight = 22;
+                        Grid.SetColumn(tb, 1);
+                        row.Children.Add(box);
+                        row.Children.Add(tb);
+                        list.Children.Add(row);
+                    }
+                    Children.Add(list);
+                    break;
+                }
+
+                case TableBlock table:
+                {
+                    var cols = Math.Max(1, table.Headers.Count);
+                    var grid = new Grid { Margin = new Thickness(0, 4, 0, 10) };
+                    for (var c = 0; c < cols; c++)
+                        grid.ColumnDefinitions.Add(new ColumnDefinition(1, GridUnitType.Star));
+                    grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+                    for (var c = 0; c < cols; c++)
+                    {
+                        var cell = new Border
+                        {
+                            Background = surface,
+                            BorderBrush = border,
+                            BorderThickness = new Thickness(c == 0 ? 1 : 0, 1, 1, 1),
+                            Padding = new Thickness(10, 7),
+                            Child = BuildInlineTextBlock(MarkdownParser.ParseInlines(table.Headers[c]), 12.5, FontWeight.SemiBold, textPrimary, accent, accentSubtle)
+                        };
+                        Grid.SetRow(cell, 0);
+                        Grid.SetColumn(cell, c);
+                        grid.Children.Add(cell);
+                    }
+                    for (var r = 0; r < table.Rows.Count; r++)
+                    {
+                        grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+                        for (var c = 0; c < cols; c++)
+                        {
+                            var txt = c < table.Rows[r].Count ? table.Rows[r][c] : string.Empty;
+                            var cell = new Border
+                            {
+                                BorderBrush = border,
+                                BorderThickness = new Thickness(c == 0 ? 1 : 0, 0, 1, 1),
+                                Padding = new Thickness(10, 6),
+                                Child = BuildInlineTextBlock(MarkdownParser.ParseInlines(txt), 12.5, FontWeight.Normal, textSecondary, accent, accentSubtle)
+                            };
+                            Grid.SetRow(cell, r + 1);
+                            Grid.SetColumn(cell, c);
+                            grid.Children.Add(cell);
+                        }
+                    }
+                    Children.Add(grid);
+                    break;
+                }
             }
         }
     }
@@ -244,6 +317,12 @@ public sealed class MarkdownPreviewControl : StackPanel
                     break;
                 case ItalicInline it:
                     tb.Inlines.Add(new Run(it.Text) { FontStyle = FontStyle.Italic });
+                    break;
+                case StrikethroughInline st:
+                    tb.Inlines.Add(new Run(st.Text) { TextDecorations = TextDecorations.Strikethrough });
+                    break;
+                case LinkInline lk:
+                    tb.Inlines.Add(new Run(lk.Text) { Foreground = accentBrush, TextDecorations = TextDecorations.Underline });
                     break;
                 case CodeInline c:
                     tb.Inlines.Add(new Run($" {c.Text} ")

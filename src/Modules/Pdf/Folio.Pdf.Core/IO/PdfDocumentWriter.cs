@@ -83,20 +83,25 @@ public sealed class PdfDocumentWriter(IPdfRenderScheduler renderScheduler) : IPd
         {
             using (var output = new PdfDocument())
             {
+                output.Options.FlateEncodeMode = PdfFlateEncodeMode.BestCompression;
                 output.Info.Title = model.Metadata.Title ?? string.Empty;
                 output.Info.Author = model.Metadata.Author ?? string.Empty;
                 output.Info.Subject = model.Metadata.Subject ?? string.Empty;
                 output.Info.Creator = "Folio Document Suite";
 
-                foreach (var pageInfo in pages)
+                for (var pageIdx = 0; pageIdx < pages.Count; pageIdx++)
                 {
+                    var pageInfo = pages[pageIdx];
+                    var pageLabel = model.AddPageNumbers
+                        ? string.Create(CultureInfo.InvariantCulture, $"Page {pageIdx + 1} of {pages.Count}")
+                        : null;
                     cancellationToken.ThrowIfCancellationRequested();
                     var sourcePath = pageInfo.SourceFilePath ?? model.FilePath;
 
                     if (pageInfo.HasRedactions)
                     {
                         var outPage = BuildRedactedPage(output, sourcePath, pageInfo, redactionDpi, disposables);
-                        DrawOverlays(outPage, pageInfo, model.Watermark, includeRedactions: false, pageRotation: 0);
+                        DrawOverlays(outPage, pageInfo, model.Watermark, pageLabel, includeRedactions: false, pageRotation: 0);
                     }
                     else
                     {
@@ -112,9 +117,9 @@ public sealed class PdfDocumentWriter(IPdfRenderScheduler renderScheduler) : IPd
                             outPage.Rotate = PdfPageInfo.NormalizeRotation(outPage.Rotate + pageInfo.RotationDegrees);
                         }
 
-                        if (model.Watermark is not null || pageInfo.Annotations.Count > 0)
+                        if (model.Watermark is not null || pageInfo.Annotations.Count > 0 || pageLabel is not null)
                         {
-                            DrawOverlays(outPage, pageInfo, model.Watermark, includeRedactions: false, pageRotation: outPage.Rotate);
+                            DrawOverlays(outPage, pageInfo, model.Watermark, pageLabel, includeRedactions: false, pageRotation: outPage.Rotate);
                         }
                     }
                 }
@@ -231,6 +236,7 @@ public sealed class PdfDocumentWriter(IPdfRenderScheduler renderScheduler) : IPd
         PdfPage outPage,
         PdfPageInfo pageInfo,
         PdfWatermarkOptions? watermark,
+        string? pageNumberLabel,
         bool includeRedactions,
         int pageRotation)
     {
@@ -287,6 +293,47 @@ public sealed class PdfDocumentWriter(IPdfRenderScheduler renderScheduler) : IPd
                     gfx.DrawRectangle(pen, r.Rect.X * dispW, r.Rect.Y * dispH, r.Rect.Width * dispW, r.Rect.Height * dispH);
                     break;
                 }
+                case EllipseAnnotation el:
+                {
+                    var pen = new XPen(ParseColor(el.StrokeHex, 1.0), el.StrokeWidth);
+                    gfx.DrawEllipse(pen, el.Rect.X * dispW, el.Rect.Y * dispH, el.Rect.Width * dispW, el.Rect.Height * dispH);
+                    break;
+                }
+                case ArrowAnnotation arr:
+                {
+                    var color = ParseColor(arr.StrokeHex, 1.0);
+                    var pen = new XPen(color, arr.StrokeWidth) { LineCap = XLineCap.Round };
+                    var x1 = arr.Start.X * dispW;
+                    var y1 = arr.Start.Y * dispH;
+                    var x2 = arr.End.X * dispW;
+                    var y2 = arr.End.Y * dispH;
+                    gfx.DrawLine(pen, x1, y1, x2, y2);
+                    var angle = Math.Atan2(y2 - y1, x2 - x1);
+                    const double headLen = 11.0;
+                    const double spread = Math.PI / 6.0;
+                    var pA = new XPoint(x2 - headLen * Math.Cos(angle - spread), y2 - headLen * Math.Sin(angle - spread));
+                    var pB = new XPoint(x2 - headLen * Math.Cos(angle + spread), y2 - headLen * Math.Sin(angle + spread));
+                    gfx.DrawPolygon(new XSolidBrush(color), [new XPoint(x2, y2), pA, pB], XFillMode.Winding);
+                    break;
+                }
+                case StampAnnotation st when !string.IsNullOrWhiteSpace(st.Label):
+                {
+                    var stState = gfx.Save();
+                    var color = ParseColor(st.ColorHex, 0.88);
+                    var font = new XFont("FolioSans", 15, XFontStyleEx.Bold);
+                    var text = st.Label.ToUpperInvariant();
+                    var size = gfx.MeasureString(text, font);
+                    var bw = size.Width + 20;
+                    var bh = size.Height + 10;
+                    var cx = st.X * dispW + bw / 2.0;
+                    var cy = st.Y * dispH + bh / 2.0;
+                    gfx.TranslateTransform(cx, cy);
+                    gfx.RotateTransform(-10);
+                    gfx.DrawRoundedRectangle(new XPen(color, 2.2), new XSolidBrush(ParseColor(st.ColorHex, 0.08)), -bw / 2.0, -bh / 2.0, bw, bh, 5, 5);
+                    gfx.DrawString(text, font, new XSolidBrush(color), new XPoint(0, 0), XStringFormats.Center);
+                    gfx.Restore(stState);
+                    break;
+                }
                 case TextAnnotation t when !string.IsNullOrWhiteSpace(t.Text):
                 {
                     var font = new XFont("FolioSans", t.FontSize, XFontStyleEx.Regular);
@@ -311,6 +358,13 @@ public sealed class PdfDocumentWriter(IPdfRenderScheduler renderScheduler) : IPd
                     break;
                 }
             }
+        }
+
+        if (!string.IsNullOrWhiteSpace(pageNumberLabel))
+        {
+            var pnFont = new XFont("FolioSans", 9, XFontStyleEx.Regular);
+            var pnBrush = new XSolidBrush(XColor.FromArgb(180, 75, 85, 99));
+            gfx.DrawString(pageNumberLabel, pnFont, pnBrush, new XPoint(dispW / 2.0, dispH - 22), XStringFormats.Center);
         }
 
         gfx.Restore(state);

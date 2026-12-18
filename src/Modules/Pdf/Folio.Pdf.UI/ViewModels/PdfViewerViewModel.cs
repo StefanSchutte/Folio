@@ -21,6 +21,7 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
 
     private readonly PdfDocumentSession _session;
     private readonly IFileDialogService _fileDialogService;
+    private readonly Func<string, Task>? _openFileInShell;
     private CancellationTokenSource? _searchCts;
     private IReadOnlyList<PdfSearchMatch> _allMatches = Array.Empty<PdfSearchMatch>();
     private string? _selectedAnnotationPageId;
@@ -62,9 +63,44 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
     [NotifyPropertyChangedFor(nameof(IsHighlightTool))]
     [NotifyPropertyChangedFor(nameof(IsTextTool))]
     [NotifyPropertyChangedFor(nameof(IsRectTool))]
+    [NotifyPropertyChangedFor(nameof(IsEllipseTool))]
+    [NotifyPropertyChangedFor(nameof(IsArrowTool))]
     [NotifyPropertyChangedFor(nameof(IsInkTool))]
+    [NotifyPropertyChangedFor(nameof(IsStampTool))]
     [NotifyPropertyChangedFor(nameof(IsRedactTool))]
     private PdfEditTool _activeTool = PdfEditTool.Select;
+
+    [ObservableProperty]
+    private string _activeColorHex = "#EF4444";
+
+    [ObservableProperty]
+    private string _activeStampLabel = "APPROVED";
+
+    [ObservableProperty]
+    private bool _invertColors;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowThumbnailsTab))]
+    [NotifyPropertyChangedFor(nameof(ShowOutlineTab))]
+    private bool _isOutlineMode;
+
+    [ObservableProperty]
+    private string _splitRangeInput = "1-2";
+
+    [ObservableProperty]
+    private string _editableTitle = string.Empty;
+
+    [ObservableProperty]
+    private string _editableAuthor = string.Empty;
+
+    [ObservableProperty]
+    private string _editableSubject = string.Empty;
+
+    [ObservableProperty]
+    private double _watermarkOpacity = 0.22;
+
+    [ObservableProperty]
+    private double _watermarkAngle = -35;
 
     [ObservableProperty]
     private string? _selectedAnnotationId;
@@ -93,15 +129,21 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
     [ObservableProperty]
     private bool _isSaving;
 
-    public PdfViewerViewModel(PdfDocumentSession session, IFileDialogService fileDialogService)
+    public PdfViewerViewModel(
+        PdfDocumentSession session,
+        IFileDialogService fileDialogService,
+        Func<string, Task>? openFileInShell = null)
     {
         _session = session;
         _fileDialogService = fileDialogService;
+        _openFileInShell = openFileInShell;
 
         _session.PagesChanged += OnSessionPagesChanged;
         _session.AnnotationsChanged += OnSessionAnnotationsChanged;
         _session.StateChanged += OnSessionStateChanged;
 
+        SyncMetadataFields();
+        SyncBookmarks();
         RebuildOrSyncPages();
         UpdateTelemetry();
     }
@@ -111,7 +153,22 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
     public event EventHandler? FocusTextInputRequested;
 
     public ObservableCollection<PdfPageViewModel> Pages { get; } = [];
+    public ObservableCollection<PdfBookmarkItem> Bookmarks { get; } = [];
+    public bool HasBookmarks => Bookmarks.Count > 0;
+    public bool NoBookmarks => Bookmarks.Count == 0;
+    public bool ShowThumbnailsTab => !IsOutlineMode;
+    public bool ShowOutlineTab => IsOutlineMode;
     public int PageCount => Pages.Count;
+    public bool AddPageNumbers
+    {
+        get => _session.Model.AddPageNumbers;
+        set
+        {
+            _session.SetAddPageNumbers(value);
+            OnPropertyChanged();
+            UpdatePageNumberFooters();
+        }
+    }
     public bool CanDeletePage => Pages.Count > 1;
     public bool CanMovePageUp => CurrentPage > 1;
     public bool CanMovePageDown => CurrentPage < Pages.Count;
@@ -126,7 +183,10 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
     public bool IsHighlightTool => ActiveTool == PdfEditTool.Highlight;
     public bool IsTextTool => ActiveTool == PdfEditTool.Text;
     public bool IsRectTool => ActiveTool == PdfEditTool.Rectangle;
+    public bool IsEllipseTool => ActiveTool == PdfEditTool.Ellipse;
+    public bool IsArrowTool => ActiveTool == PdfEditTool.Arrow;
     public bool IsInkTool => ActiveTool == PdfEditTool.Ink;
+    public bool IsStampTool => ActiveTool == PdfEditTool.Stamp;
     public bool IsRedactTool => ActiveTool == PdfEditTool.Redact;
 
     public string ZoomLabel => string.Create(CultureInfo.InvariantCulture, $"{Math.Round(ZoomFactor * 100):0}%");
@@ -175,6 +235,70 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
     {
         if (Enum.TryParse<PdfEditTool>(toolName, ignoreCase: true, out var parsed))
             ActiveTool = parsed;
+    }
+
+    [RelayCommand]
+    public void SetColor(string hex) => ActiveColorHex = hex;
+
+    [RelayCommand]
+    public void SetStamp(string label)
+    {
+        ActiveStampLabel = label;
+        ActiveTool = PdfEditTool.Stamp;
+    }
+
+    [RelayCommand]
+    public void ToggleInvertColors()
+    {
+        InvertColors = !InvertColors;
+        ScheduleVisibleRenders(forceCurrentViewport: true);
+    }
+
+    [RelayCommand]
+    public void ShowThumbnails() => IsOutlineMode = false;
+
+    [RelayCommand]
+    public void ShowOutline() => IsOutlineMode = true;
+
+    [RelayCommand]
+    public void SaveMetadata()
+    {
+        _session.UpdateMetadata(EditableTitle, EditableAuthor, EditableSubject);
+        OnPropertyChanged(nameof(DocumentTitle));
+        OnPropertyChanged(nameof(DocumentAuthor));
+    }
+
+    [RelayCommand]
+    public async Task ExtractRangeAsync()
+    {
+        var indices = PdfPageRangeParser.Parse(SplitRangeInput, PageCount);
+        if (indices.Count == 0) return;
+        var baseName = Path.GetFileNameWithoutExtension(FileName);
+        var dest = await _fileDialogService.ShowSaveFileAsync($"{baseName}_extracted.pdf", ".pdf");
+        if (string.IsNullOrWhiteSpace(dest)) return;
+        await _session.ExtractPagesAsync(indices, dest);
+        if (_openFileInShell is not null)
+            await _openFileInShell(dest);
+    }
+
+    [RelayCommand]
+    public async Task ExportCurrentPagePngAsync()
+    {
+        var baseName = Path.GetFileNameWithoutExtension(FileName);
+        var dest = await _fileDialogService.ShowSaveFileAsync($"{baseName}_p{CurrentPage}.png", ".png");
+        if (string.IsNullOrWhiteSpace(dest)) return;
+        await _session.ExportPageAsPngAsync(CurrentPage - 1, dest, dpi: 150);
+    }
+
+    [RelayCommand]
+    public async Task ExtractAllTextAsync()
+    {
+        var baseName = Path.GetFileNameWithoutExtension(FileName);
+        var dest = await _fileDialogService.ShowSaveFileAsync($"{baseName}.txt", ".txt");
+        if (string.IsNullOrWhiteSpace(dest)) return;
+        await _session.ExtractAllTextAsync(dest);
+        if (_openFileInShell is not null)
+            await _openFileInShell(dest);
     }
 
     [RelayCommand]
@@ -272,7 +396,9 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
     public void ApplyWatermark()
     {
         var text = WatermarkInput.Trim();
-        _session.SetWatermark(string.IsNullOrEmpty(text) ? null : new PdfWatermarkOptions(text));
+        _session.SetWatermark(string.IsNullOrEmpty(text)
+            ? null
+            : new PdfWatermarkOptions(text, Opacity: WatermarkOpacity, AngleDegrees: WatermarkAngle));
     }
 
     [RelayCommand]
@@ -341,6 +467,11 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
         _selectedAnnotation = annotation;
         SelectedAnnotationId = annotation?.Id;
         OnPropertyChanged(nameof(HasSelectedAnnotation));
+    }
+
+    public void OnAnnotationMoved(string pageId, string annotationId, double dx, double dy)
+    {
+        _session.MoveAnnotation(pageId, annotationId, dx, dy);
     }
 
     public bool DeleteSelectedAnnotation()
@@ -573,7 +704,38 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
         }
 
         NotifySessionState();
+        SyncMetadataFields();
+        SyncBookmarks();
+        UpdatePageNumberFooters();
         ScheduleVisibleRenders(forceCurrentViewport: true);
+    }
+
+    private void SyncMetadataFields()
+    {
+        EditableTitle = _session.Model.Metadata.Title ?? string.Empty;
+        EditableAuthor = _session.Model.Metadata.Author ?? string.Empty;
+        EditableSubject = _session.Model.Metadata.Subject ?? string.Empty;
+    }
+
+    private void SyncBookmarks()
+    {
+        Bookmarks.Clear();
+        foreach (var bm in _session.Model.Bookmarks)
+            Bookmarks.Add(bm);
+        OnPropertyChanged(nameof(HasBookmarks));
+        OnPropertyChanged(nameof(NoBookmarks));
+    }
+
+    private void UpdatePageNumberFooters()
+    {
+        var show = _session.Model.AddPageNumbers;
+        for (var i = 0; i < Pages.Count; i++)
+        {
+            Pages[i].PageNumberFooter = show
+                ? string.Create(CultureInfo.InvariantCulture, $"Page {i + 1} of {Pages.Count}")
+                : null;
+            Pages[i].NotifyOverlayChanged();
+        }
     }
 
     private void ScheduleVisibleRenders(bool forceCurrentViewport)
@@ -634,9 +796,9 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
         {
             var page = Pages[i];
             if (i >= first && i <= last)
-                page.EnsureRendered(targetDpi, RenderPriority.VisibleViewport, UpdateTelemetry);
+                page.EnsureRendered(targetDpi, RenderPriority.VisibleViewport, InvertColors, UpdateTelemetry);
             else if (i >= first - prefetchRadius && i <= last + prefetchRadius)
-                page.EnsureRendered(targetDpi, RenderPriority.AdjacentPrefetch, UpdateTelemetry);
+                page.EnsureRendered(targetDpi, RenderPriority.AdjacentPrefetch, InvertColors, UpdateTelemetry);
             else if (i < first - keepAliveRadius || i > last + keepAliveRadius)
                 page.ReleasePageImage();
             else

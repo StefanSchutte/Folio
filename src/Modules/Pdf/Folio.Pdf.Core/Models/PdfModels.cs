@@ -71,6 +71,66 @@ public sealed record InkAnnotation(
     string StrokeHex = "#2563EB",
     double StrokeWidth = 2.2) : PdfAnnotation(Id);
 
+public sealed record EllipseAnnotation(
+    string Id,
+    NormalizedRect Rect,
+    string StrokeHex = "#2563EB",
+    double StrokeWidth = 2.0) : PdfAnnotation(Id);
+
+public sealed record ArrowAnnotation(
+    string Id,
+    NormalizedPoint Start,
+    NormalizedPoint End,
+    string StrokeHex = "#EF4444",
+    double StrokeWidth = 2.0) : PdfAnnotation(Id);
+
+public sealed record StampAnnotation(
+    string Id,
+    double X,
+    double Y,
+    string Label,
+    string ColorHex = "#DC2626") : PdfAnnotation(Id);
+
+public sealed record PdfBookmarkItem(string Title, int PageNumber, int Level)
+{
+    public double Indent => Level * 12.0;
+}
+
+public static class PdfPageRangeParser
+{
+    /// <summary>
+    /// Parses a 1-based page range specification (e.g. "1-3, 5, 8-10") into sorted unique 0-based indices.
+    /// </summary>
+    public static List<int> Parse(string spec, int pageCount)
+    {
+        var result = new SortedSet<int>();
+        if (string.IsNullOrWhiteSpace(spec) || pageCount <= 0)
+            return [];
+
+        foreach (var part in spec.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var dash = part.IndexOf('-');
+            if (dash > 0)
+            {
+                if (int.TryParse(part[..dash].Trim(), out var start) &&
+                    int.TryParse(part[(dash + 1)..].Trim(), out var end))
+                {
+                    var lo = Math.Clamp(Math.Min(start, end), 1, pageCount);
+                    var hi = Math.Clamp(Math.Max(start, end), 1, pageCount);
+                    for (var p = lo; p <= hi; p++)
+                        result.Add(p - 1);
+                }
+            }
+            else if (int.TryParse(part, out var single) && single >= 1 && single <= pageCount)
+            {
+                result.Add(single - 1);
+            }
+        }
+
+        return result.ToList();
+    }
+}
+
 /// <summary>
 /// Marks a region for permanent redaction. On save, the page is rasterized at high DPI
 /// with pixels inside this rect permanently zeroed so underlying text cannot be extracted.
@@ -172,6 +232,8 @@ public sealed class PdfDocumentModel
     public string FilePath { get; set; }
     public PdfDocumentMetadata Metadata { get; set; }
     public List<PdfPageInfo> Pages { get; }
+    public List<PdfBookmarkItem> Bookmarks { get; } = [];
     public PdfWatermarkOptions? Watermark { get; set; }
+    public bool AddPageNumbers { get; set; }
     public bool HasPendingRedactions => Pages.Any(p => p.HasRedactions);
 }

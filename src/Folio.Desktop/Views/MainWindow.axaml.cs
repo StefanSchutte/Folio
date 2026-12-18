@@ -44,6 +44,14 @@ public partial class MainWindow : Window
                 else
                     await ViewModel.SaveActiveAsync();
                 break;
+            case Key.T:
+                e.Handled = true;
+                ViewModel.OpenHomeTab();
+                break;
+            case Key.P:
+                e.Handled = true;
+                await ViewModel.PrintActiveAsync();
+                break;
             case Key.W:
                 e.Handled = true;
                 await ViewModel.CloseTabAsync(ViewModel.ActiveTab);

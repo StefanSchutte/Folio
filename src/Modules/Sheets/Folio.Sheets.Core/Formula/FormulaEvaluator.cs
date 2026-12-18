@@ -87,20 +87,49 @@ public static class FormulaEvaluator
             return call.Arguments.Count == 3 ? Evaluate(call.Arguments[2], lookup) : CellValue.FromBoolean(false);
         }
 
+        if (fn == "IFERROR")
+        {
+            if (call.Arguments.Count != 2) return CellValue.FromError("#VALUE!");
+            var primary = Evaluate(call.Arguments[0], lookup);
+            return primary.IsError ? Evaluate(call.Arguments[1], lookup) : primary;
+        }
+
         return fn switch
         {
             "SUM" => EvalAggregate(call.Arguments, lookup, nums => nums.Sum()),
             "AVG" or "AVERAGE" => EvalAggregate(call.Arguments, lookup, nums => nums.Count == 0 ? double.NaN : nums.Average(), emptyError: "#DIV/0!"),
+            "MEDIAN" => EvalMedian(call.Arguments, lookup),
             "MIN" => EvalAggregate(call.Arguments, lookup, nums => nums.Count == 0 ? 0 : nums.Min()),
             "MAX" => EvalAggregate(call.Arguments, lookup, nums => nums.Count == 0 ? 0 : nums.Max()),
+            "LARGE" => EvalRankK(call.Arguments, lookup, largest: true),
+            "SMALL" => EvalRankK(call.Arguments, lookup, largest: false),
             "COUNT" => EvalCount(call.Arguments, lookup, numbersOnly: true),
             "COUNTA" => EvalCount(call.Arguments, lookup, numbersOnly: false),
+            "COUNTIF" => EvalCountIf(call.Arguments, lookup),
+            "SUMIF" => EvalSumIf(call.Arguments, lookup, average: false),
+            "AVERAGEIF" => EvalSumIf(call.Arguments, lookup, average: true),
+            "AND" => EvalLogical(call.Arguments, lookup, requireAll: true),
+            "OR" => EvalLogical(call.Arguments, lookup, requireAll: false),
+            "NOT" => EvalNot(call.Arguments, lookup),
             "ABS" => EvalUnaryMath(call.Arguments, lookup, Math.Abs),
             "SQRT" => EvalUnaryMath(call.Arguments, lookup, Math.Sqrt),
+            "FLOOR" => EvalFloorCeil(call.Arguments, lookup, Math.Floor),
+            "CEILING" => EvalFloorCeil(call.Arguments, lookup, Math.Ceiling),
+            "PI" => CellValue.FromNumber(Math.PI),
+            "TODAY" => CellValue.FromText(DateTime.Today.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)),
+            "POWER" => EvalBinaryMath(call.Arguments, lookup, Math.Pow),
+            "MOD" => EvalBinaryMath(call.Arguments, lookup, (a, b) => Math.Abs(b) < 1e-15 ? double.NaN : a % b),
             "ROUND" => EvalRound(call.Arguments, lookup),
             "LEN" => EvalTextFn(call.Arguments, lookup, s => CellValue.FromNumber(s.Length)),
             "UPPER" => EvalTextFn(call.Arguments, lookup, s => CellValue.FromText(s.ToUpperInvariant())),
             "LOWER" => EvalTextFn(call.Arguments, lookup, s => CellValue.FromText(s.ToLowerInvariant())),
+            "TRIM" => EvalTextFn(call.Arguments, lookup, s => CellValue.FromText(s.Trim())),
+            "PROPER" => EvalTextFn(call.Arguments, lookup, s => CellValue.FromText(System.Globalization.CultureInfo.InvariantCulture.TextInfo.ToTitleCase(s.ToLowerInvariant()))),
+            "LEFT" => EvalLeftRight(call.Arguments, lookup, fromLeft: true),
+            "RIGHT" => EvalLeftRight(call.Arguments, lookup, fromLeft: false),
+            "MID" => EvalMid(call.Arguments, lookup),
+            "SUBSTITUTE" => EvalSubstitute(call.Arguments, lookup),
+            "FIND" => EvalFind(call.Arguments, lookup),
             "CONCAT" => EvalConcat(call.Arguments, lookup),
             _ => CellValue.FromError("#NAME?")
         };
@@ -202,5 +231,159 @@ public static class FormulaEvaluator
         if (a.TryAsNumber(out var an) && b.TryAsNumber(out var bn))
             return an.CompareTo(bn);
         return string.Compare(a.FormatDisplay(), b.FormatDisplay(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static CellValue EvalBinaryMath(IReadOnlyList<FormulaExpr> args, Func<CellAddress, CellValue> lookup, Func<double, double, double> fn)
+    {
+        if (args.Count != 2) return CellValue.FromError("#VALUE!");
+        var a = Evaluate(args[0], lookup); if (a.IsError) return a;
+        var b = Evaluate(args[1], lookup); if (b.IsError) return b;
+        if (!a.TryAsNumber(out var an) || !b.TryAsNumber(out var bn)) return CellValue.FromError("#VALUE!");
+        var res = fn(an, bn);
+        return double.IsNaN(res) ? CellValue.FromError("#DIV/0!") : CellValue.FromNumber(res);
+    }
+
+    private static CellValue EvalMedian(IReadOnlyList<FormulaExpr> args, Func<CellAddress, CellValue> lookup)
+    {
+        var nums = FlattenArgs(args, lookup).Where(v => v.IsNumber).Select(v => v.Number).OrderBy(x => x).ToList();
+        if (nums.Count == 0) return CellValue.FromError("#NUM!");
+        var mid = nums.Count / 2;
+        return CellValue.FromNumber(nums.Count % 2 == 1 ? nums[mid] : (nums[mid - 1] + nums[mid]) / 2.0);
+    }
+
+    private static CellValue EvalRankK(IReadOnlyList<FormulaExpr> args, Func<CellAddress, CellValue> lookup, bool largest)
+    {
+        if (args.Count != 2) return CellValue.FromError("#VALUE!");
+        var kVal = Evaluate(args[1], lookup); if (kVal.IsError) return kVal;
+        if (!kVal.TryAsNumber(out var kd)) return CellValue.FromError("#VALUE!");
+        var k = (int)Math.Round(kd);
+        var nums = FlattenArgs([args[0]], lookup).Where(v => v.IsNumber).Select(v => v.Number).ToList();
+        nums.Sort();
+        if (largest) nums.Reverse();
+        return k >= 1 && k <= nums.Count ? CellValue.FromNumber(nums[k - 1]) : CellValue.FromError("#NUM!");
+    }
+
+    private static CellValue EvalLogical(IReadOnlyList<FormulaExpr> args, Func<CellAddress, CellValue> lookup, bool requireAll)
+    {
+        if (args.Count == 0) return CellValue.FromError("#VALUE!");
+        foreach (var v in FlattenArgs(args, lookup))
+        {
+            if (v.IsError) return v;
+            var truthy = v.Kind == CellValueKind.Boolean ? v.Boolean : v.Kind == CellValueKind.Number && Math.Abs(v.Number) > 1e-15;
+            if (requireAll && !truthy) return CellValue.FromBoolean(false);
+            if (!requireAll && truthy) return CellValue.FromBoolean(true);
+        }
+        return CellValue.FromBoolean(requireAll);
+    }
+
+    private static CellValue EvalFloorCeil(IReadOnlyList<FormulaExpr> args, Func<CellAddress, CellValue> lookup, Func<double, double> op)
+    {
+        if (args.Count == 1) return EvalUnaryMath(args, lookup, op);
+        if (args.Count != 2) return CellValue.FromError("#VALUE!");
+        var v = Evaluate(args[0], lookup); if (v.IsError) return v;
+        var s = Evaluate(args[1], lookup); if (s.IsError) return s;
+        if (!v.TryAsNumber(out var num) || !s.TryAsNumber(out var sig)) return CellValue.FromError("#VALUE!");
+        if (Math.Abs(sig) < 1e-15) return CellValue.FromNumber(0);
+        return CellValue.FromNumber(op(num / sig) * sig);
+    }
+
+    private static CellValue EvalNot(IReadOnlyList<FormulaExpr> args, Func<CellAddress, CellValue> lookup)
+    {
+        if (args.Count != 1) return CellValue.FromError("#VALUE!");
+        var v = Evaluate(args[0], lookup); if (v.IsError) return v;
+        var truthy = v.Kind == CellValueKind.Boolean ? v.Boolean : v.Kind == CellValueKind.Number && Math.Abs(v.Number) > 1e-15;
+        return CellValue.FromBoolean(!truthy);
+    }
+
+    private static bool MatchesCriteria(CellValue candidate, string criteria)
+    {
+        if (criteria.StartsWith(">=", StringComparison.Ordinal) && double.TryParse(criteria[2..], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var gte))
+            return candidate.TryAsNumber(out var n) && n >= gte;
+        if (criteria.StartsWith("<=", StringComparison.Ordinal) && double.TryParse(criteria[2..], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var lte))
+            return candidate.TryAsNumber(out var n) && n <= lte;
+        if (criteria.StartsWith("<>", StringComparison.Ordinal))
+            return !string.Equals(candidate.FormatDisplay(), criteria[2..], StringComparison.OrdinalIgnoreCase);
+        if (criteria.StartsWith('>') && double.TryParse(criteria[1..], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var gt))
+            return candidate.TryAsNumber(out var n) && n > gt;
+        if (criteria.StartsWith('<') && double.TryParse(criteria[1..], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var lt))
+            return candidate.TryAsNumber(out var n) && n < lt;
+        return string.Equals(candidate.FormatDisplay(), criteria, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static CellValue EvalCountIf(IReadOnlyList<FormulaExpr> args, Func<CellAddress, CellValue> lookup)
+    {
+        if (args.Count != 2) return CellValue.FromError("#VALUE!");
+        var crit = Evaluate(args[1], lookup); if (crit.IsError) return crit;
+        var critStr = crit.FormatDisplay();
+        var count = FlattenArgs([args[0]], lookup).Count(v => MatchesCriteria(v, critStr));
+        return CellValue.FromNumber(count);
+    }
+
+    private static CellValue EvalSumIf(IReadOnlyList<FormulaExpr> args, Func<CellAddress, CellValue> lookup, bool average)
+    {
+        if (args.Count is < 2 or > 3) return CellValue.FromError("#VALUE!");
+        var crit = Evaluate(args[1], lookup); if (crit.IsError) return crit;
+        var critStr = crit.FormatDisplay();
+        var rangeVals = FlattenArgs([args[0]], lookup).ToList();
+        var sumVals = args.Count == 3 ? FlattenArgs([args[2]], lookup).ToList() : rangeVals;
+        double sum = 0; int count = 0;
+        for (var i = 0; i < Math.Min(rangeVals.Count, sumVals.Count); i++)
+        {
+            if (MatchesCriteria(rangeVals[i], critStr) && sumVals[i].IsNumber)
+            {
+                sum += sumVals[i].Number;
+                count++;
+            }
+        }
+        return average ? (count == 0 ? CellValue.FromError("#DIV/0!") : CellValue.FromNumber(sum / count)) : CellValue.FromNumber(sum);
+    }
+
+    private static CellValue EvalLeftRight(IReadOnlyList<FormulaExpr> args, Func<CellAddress, CellValue> lookup, bool fromLeft)
+    {
+        if (args.Count is < 1 or > 2) return CellValue.FromError("#VALUE!");
+        var s = Evaluate(args[0], lookup); if (s.IsError) return s;
+        var text = s.FormatDisplay();
+        var count = 1;
+        if (args.Count == 2)
+        {
+            var n = Evaluate(args[1], lookup); if (n.IsError) return n;
+            if (!n.TryAsNumber(out var nd)) return CellValue.FromError("#VALUE!");
+            count = Math.Max(0, (int)Math.Round(nd));
+        }
+        if (count >= text.Length) return CellValue.FromText(text);
+        return CellValue.FromText(fromLeft ? text[..count] : text[^count..]);
+    }
+
+    private static CellValue EvalMid(IReadOnlyList<FormulaExpr> args, Func<CellAddress, CellValue> lookup)
+    {
+        if (args.Count != 3) return CellValue.FromError("#VALUE!");
+        var s = Evaluate(args[0], lookup); if (s.IsError) return s;
+        var st = Evaluate(args[1], lookup); if (st.IsError) return st;
+        var ln = Evaluate(args[2], lookup); if (ln.IsError) return ln;
+        if (!st.TryAsNumber(out var sd) || !ln.TryAsNumber(out var ld)) return CellValue.FromError("#VALUE!");
+        var text = s.FormatDisplay();
+        var startIdx = Math.Max(0, (int)Math.Round(sd) - 1);
+        var length = Math.Max(0, (int)Math.Round(ld));
+        if (startIdx >= text.Length || length == 0) return CellValue.Empty;
+        return CellValue.FromText(text.Substring(startIdx, Math.Min(length, text.Length - startIdx)));
+    }
+
+    private static CellValue EvalSubstitute(IReadOnlyList<FormulaExpr> args, Func<CellAddress, CellValue> lookup)
+    {
+        if (args.Count != 3) return CellValue.FromError("#VALUE!");
+        var s = Evaluate(args[0], lookup); if (s.IsError) return s;
+        var o = Evaluate(args[1], lookup); if (o.IsError) return o;
+        var n = Evaluate(args[2], lookup); if (n.IsError) return n;
+        var oldStr = o.FormatDisplay();
+        return string.IsNullOrEmpty(oldStr) ? s : CellValue.FromText(s.FormatDisplay().Replace(oldStr, n.FormatDisplay(), StringComparison.Ordinal));
+    }
+
+    private static CellValue EvalFind(IReadOnlyList<FormulaExpr> args, Func<CellAddress, CellValue> lookup)
+    {
+        if (args.Count != 2) return CellValue.FromError("#VALUE!");
+        var needle = Evaluate(args[0], lookup); if (needle.IsError) return needle;
+        var hay = Evaluate(args[1], lookup); if (hay.IsError) return hay;
+        var idx = hay.FormatDisplay().IndexOf(needle.FormatDisplay(), StringComparison.Ordinal);
+        return idx < 0 ? CellValue.FromError("#VALUE!") : CellValue.FromNumber(idx + 1);
     }
 }

@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:Folio.Pdf.UI.ViewModels"
+             xmlns:models="using:Folio.Pdf.Core.Models"
              xmlns:uiControls="using:Folio.UI.Controls"
              xmlns:pdfControls="using:Folio.Pdf.UI.Controls"
              x:Name="Root"
@@ -42,7 +43,7 @@
           </Button>
         </StackPanel>
 
-        <!-- Center: Segmented Zoom Controls -->
+        <!-- Center: Segmented Zoom Controls + Fit + Night Mode -->
         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" HorizontalAlignment="Center" VerticalAlignment="Center">
           <Border Background="{DynamicResource FolioSurfaceBg}"
                   BorderBrush="{DynamicResource FolioBorderBrush}"
@@ -59,7 +60,7 @@
               </Button>
             </StackPanel>
           </Border>
-          <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" Margin="6,0" />
+          <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" Margin="5,0" />
           <Button Classes="toolbar" Command="{Binding FitWidthCommand}" ToolTip.Tip="Fit Page Width">
             <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
               <uiControls:FolioIcon Data="{StaticResource IconFitWidth}" Size="13" />
@@ -72,10 +73,13 @@
               <TextBlock Text="Fit Page" VerticalAlignment="Center" />
             </StackPanel>
           </Button>
+          <Button Classes="toolbar" Classes.active="{Binding InvertColors}" Command="{Binding ToggleInvertColorsCommand}" Width="28" Padding="0" ToolTip.Tip="Night Reading Mode (Invert Colors)">
+            <uiControls:FolioIcon Data="{StaticResource IconContrast}" Size="13" />
+          </Button>
         </StackPanel>
 
-        <!-- Right: Search + Cache Telemetry + Document Info -->
-        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+        <!-- Right: Search + Export Menu + Cache Telemetry + Document Info -->
+        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
           <Button Classes="toolbar"
                   Classes.active="{Binding IsSearchOpen}"
                   Command="{Binding OpenSearchCommand}"
@@ -83,6 +87,25 @@
                   Padding="0"
                   ToolTip.Tip="Find in Document (Ctrl+F)">
             <uiControls:FolioIcon Data="{StaticResource IconSearch}" Size="14" />
+          </Button>
+
+          <Button Classes="toolbar" Padding="8,4" ToolTip.Tip="Export PNG or Extract Text">
+            <StackPanel Orientation="Horizontal" Spacing="5">
+              <uiControls:FolioIcon Data="{StaticResource IconDownload}" Size="13" />
+              <TextBlock Text="Export" FontSize="11.5" />
+            </StackPanel>
+            <Button.Flyout>
+              <Flyout Placement="BottomEdgeAlignedRight" FlyoutPresenterClasses="folio-popover">
+                <StackPanel Width="200" Spacing="4">
+                  <TextBlock Text="EXPORT PDF" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.9" Margin="4,0,0,4"
+                             Foreground="{DynamicResource FolioTextMuted}" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                          Command="{Binding ExportCurrentPagePngCommand}" Content="Current Page as PNG..." />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                          Command="{Binding ExtractAllTextCommand}" Content="Extract All Text (.txt)..." />
+                </StackPanel>
+              </Flyout>
+            </Button.Flyout>
           </Button>
 
           <Border Background="{DynamicResource FolioSurfaceBg}"
@@ -94,36 +117,34 @@
                   ToolTip.Tip="PDF render LRU cache usage &amp; hit rate">
             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
               <Ellipse Width="6" Height="6" Fill="{DynamicResource FolioStatusOkBrush}" VerticalAlignment="Center" />
-              <TextBlock Text="{Binding TelemetryText}"
-                         FontSize="11"
-                         Foreground="{DynamicResource FolioTextMuted}" />
+              <TextBlock Text="{Binding TelemetryText}" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" />
             </StackPanel>
           </Border>
 
-          <Button Classes="toolbar" Width="28" Padding="0" ToolTip.Tip="Document Info">
+          <Button Classes="toolbar" Width="28" Padding="0" ToolTip.Tip="Document Info &amp; Metadata">
             <uiControls:FolioIcon Data="{StaticResource IconInfo}" Size="14" />
             <Button.Flyout>
               <Flyout Placement="BottomEdgeAlignedRight" FlyoutPresenterClasses="folio-popover">
-                <StackPanel Width="250" Spacing="10">
-                  <TextBlock Text="DOCUMENT INFO"
-                             FontSize="10" FontWeight="Bold" LetterSpacing="0.9"
+                <StackPanel Width="265" Spacing="10">
+                  <TextBlock Text="DOCUMENT METADATA" FontSize="10" FontWeight="Bold" LetterSpacing="0.9"
                              Foreground="{DynamicResource FolioTextMuted}" />
-                  <Grid ColumnDefinitions="72,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto" RowSpacing="6">
-                    <TextBlock Grid.Row="0" Grid.Column="0" Text="File" FontSize="12" Foreground="{DynamicResource FolioTextMuted}" />
-                    <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding FileName}" FontSize="12" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource FolioTextPrimary}" />
-                    <TextBlock Grid.Row="1" Grid.Column="0" Text="Title" FontSize="12" Foreground="{DynamicResource FolioTextMuted}" />
-                    <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding DocumentTitle}" FontSize="12" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource FolioTextPrimary}" />
-                    <TextBlock Grid.Row="2" Grid.Column="0" Text="Author" FontSize="12" Foreground="{DynamicResource FolioTextMuted}" />
-                    <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding DocumentAuthor}" FontSize="12" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource FolioTextPrimary}" />
-                    <TextBlock Grid.Row="3" Grid.Column="0" Text="Pages" FontSize="12" Foreground="{DynamicResource FolioTextMuted}" />
-                    <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding PageCount}" FontSize="12" Foreground="{DynamicResource FolioTextPrimary}" />
-                    <TextBlock Grid.Row="4" Grid.Column="0" Text="Page Size" FontSize="12" Foreground="{DynamicResource FolioTextMuted}" />
-                    <TextBlock Grid.Row="4" Grid.Column="1" Text="{Binding PageSizeLabel}" FontSize="12" Foreground="{DynamicResource FolioTextPrimary}" />
-                  </Grid>
+                  <StackPanel Spacing="6">
+                    <TextBlock Text="Title" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" />
+                    <TextBox Classes="compact" Text="{Binding EditableTitle}" HorizontalContentAlignment="Left" Watermark="Untitled" />
+                    <TextBlock Text="Author" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" />
+                    <TextBox Classes="compact" Text="{Binding EditableAuthor}" HorizontalContentAlignment="Left" Watermark="Unknown" />
+                    <TextBlock Text="Subject" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" />
+                    <TextBox Classes="compact" Text="{Binding EditableSubject}" HorizontalContentAlignment="Left" Watermark="Optional" />
+                  </StackPanel>
+                  <Button Classes="primary" Content="Update Metadata" Command="{Binding SaveMetadataCommand}" Padding="10,5" FontSize="11.5" HorizontalAlignment="Right" />
                   <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
-                  <Grid ColumnDefinitions="72,*">
-                    <TextBlock Grid.Column="0" Text="File Size" FontSize="12" Foreground="{DynamicResource FolioTextMuted}" />
-                    <TextBlock Grid.Column="1" Text="{Binding FileSizeLabel}" FontSize="12" Foreground="{DynamicResource FolioTextPrimary}" />
+                  <Grid ColumnDefinitions="72,*" RowDefinitions="Auto,Auto,Auto" RowSpacing="4">
+                    <TextBlock Grid.Row="0" Grid.Column="0" Text="Pages" FontSize="11.5" Foreground="{DynamicResource FolioTextMuted}" />
+                    <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding PageCount}" FontSize="11.5" Foreground="{DynamicResource FolioTextPrimary}" />
+                    <TextBlock Grid.Row="1" Grid.Column="0" Text="Page Size" FontSize="11.5" Foreground="{DynamicResource FolioTextMuted}" />
+                    <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding PageSizeLabel}" FontSize="11.5" Foreground="{DynamicResource FolioTextPrimary}" />
+                    <TextBlock Grid.Row="2" Grid.Column="0" Text="File Size" FontSize="11.5" Foreground="{DynamicResource FolioTextMuted}" />
+                    <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding FileSizeLabel}" FontSize="11.5" Foreground="{DynamicResource FolioTextPrimary}" />
                   </Grid>
                 </StackPanel>
               </Flyout>
@@ -139,12 +160,12 @@
     <Border Grid.Row="2" Background="{DynamicResource FolioSurfaceBg}" Padding="12,0">
       <Grid ColumnDefinitions="Auto,*,Auto">
         <!-- Left: Save + Undo / Redo -->
-        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
           <Button Classes="toolbar"
                   Classes.dirty="{Binding IsDirty}"
                   Command="{Binding SaveCommand}"
                   IsEnabled="{Binding !IsSaving}"
-                  Padding="10,4"
+                  Padding="9,4"
                   FontWeight="Medium"
                   ToolTip.Tip="Save Changes Atomically (Ctrl+S)">
             <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
@@ -153,102 +174,149 @@
             </StackPanel>
           </Button>
           <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" Margin="4,0" />
-          <Button Classes="toolbar" Command="{Binding UndoCommand}" IsEnabled="{Binding CanUndo}" Width="28" Padding="0" ToolTip.Tip="Undo (Ctrl+Z)">
+          <Button Classes="toolbar" Command="{Binding UndoCommand}" IsEnabled="{Binding CanUndo}" Width="26" Padding="0" ToolTip.Tip="Undo (Ctrl+Z)">
             <uiControls:FolioIcon Data="{StaticResource IconUndo}" Size="13" />
           </Button>
-          <Button Classes="toolbar" Command="{Binding RedoCommand}" IsEnabled="{Binding CanRedo}" Width="28" Padding="0" ToolTip.Tip="Redo (Ctrl+Y)">
+          <Button Classes="toolbar" Command="{Binding RedoCommand}" IsEnabled="{Binding CanRedo}" Width="26" Padding="0" ToolTip.Tip="Redo (Ctrl+Y)">
             <uiControls:FolioIcon Data="{StaticResource IconRedo}" Size="13" />
           </Button>
         </StackPanel>
 
-        <!-- Center: Annotation & Redaction Tool Selector -->
-        <Border Grid.Column="1"
-                HorizontalAlignment="Center"
-                VerticalAlignment="Center"
-                Background="{DynamicResource FolioChromeBg}"
-                BorderBrush="{DynamicResource FolioBorderBrush}"
-                BorderThickness="1"
-                CornerRadius="7"
-                Padding="2">
-          <StackPanel Orientation="Horizontal" Spacing="2">
-            <Button Classes="toolbar" Classes.active="{Binding IsSelectTool}" Command="{Binding SetToolCommand}" CommandParameter="Select" MinHeight="24" Padding="8,2" ToolTip.Tip="Select / Delete Annotations (Esc)">
-              <StackPanel Orientation="Horizontal" Spacing="5">
-                <uiControls:FolioIcon Data="{StaticResource IconCursor}" Size="12" />
-                <TextBlock Text="Select" FontSize="11.5" />
-              </StackPanel>
+        <!-- Center: Annotation Tools + Color Swatches + Stamp + Redact -->
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" VerticalAlignment="Center">
+          <Border Background="{DynamicResource FolioChromeBg}"
+                  BorderBrush="{DynamicResource FolioBorderBrush}"
+                  BorderThickness="1"
+                  CornerRadius="7"
+                  Padding="2">
+            <StackPanel Orientation="Horizontal" Spacing="1">
+              <Button Classes="toolbar" Classes.active="{Binding IsSelectTool}" Command="{Binding SetToolCommand}" CommandParameter="Select" Width="28" MinHeight="24" Padding="0" ToolTip.Tip="Select / Drag / Delete Annotations (Esc)">
+                <uiControls:FolioIcon Data="{StaticResource IconCursor}" Size="13" />
+              </Button>
+              <Button Classes="toolbar" Classes.active="{Binding IsHighlightTool}" Command="{Binding SetToolCommand}" CommandParameter="Highlight" Width="28" MinHeight="24" Padding="0" ToolTip.Tip="Highlight">
+                <uiControls:FolioIcon Data="{StaticResource IconHighlight}" Size="13" />
+              </Button>
+              <Button Classes="toolbar" Classes.active="{Binding IsTextTool}" Command="{Binding SetToolCommand}" CommandParameter="Text" Width="28" MinHeight="24" Padding="0" ToolTip.Tip="Text Note">
+                <uiControls:FolioIcon Data="{StaticResource IconType}" Size="13" />
+              </Button>
+              <Button Classes="toolbar" Classes.active="{Binding IsRectTool}" Command="{Binding SetToolCommand}" CommandParameter="Rectangle" Width="28" MinHeight="24" Padding="0" ToolTip.Tip="Rectangle">
+                <uiControls:FolioIcon Data="{StaticResource IconSquare}" Size="13" />
+              </Button>
+              <Button Classes="toolbar" Classes.active="{Binding IsEllipseTool}" Command="{Binding SetToolCommand}" CommandParameter="Ellipse" Width="28" MinHeight="24" Padding="0" ToolTip.Tip="Ellipse / Circle">
+                <uiControls:FolioIcon Data="{StaticResource IconCircle}" Size="13" />
+              </Button>
+              <Button Classes="toolbar" Classes.active="{Binding IsArrowTool}" Command="{Binding SetToolCommand}" CommandParameter="Arrow" Width="28" MinHeight="24" Padding="0" ToolTip.Tip="Arrow">
+                <uiControls:FolioIcon Data="{StaticResource IconArrowUpRight}" Size="13" />
+              </Button>
+              <Button Classes="toolbar" Classes.active="{Binding IsInkTool}" Command="{Binding SetToolCommand}" CommandParameter="Ink" Width="28" MinHeight="24" Padding="0" ToolTip.Tip="Freehand Ink / Signature">
+                <uiControls:FolioIcon Data="{StaticResource IconPen}" Size="13" />
+              </Button>
+              <Button Classes="toolbar" Classes.active="{Binding IsStampTool}" MinHeight="24" Padding="7,2" ToolTip.Tip="Place Stamp">
+                <StackPanel Orientation="Horizontal" Spacing="4">
+                  <uiControls:FolioIcon Data="{StaticResource IconStamp}" Size="12" />
+                  <TextBlock Text="Stamp" FontSize="11" />
+                </StackPanel>
+                <Button.Flyout>
+                  <Flyout Placement="Bottom" FlyoutPresenterClasses="folio-popover">
+                    <StackPanel Width="150" Spacing="4">
+                      <TextBlock Text="CHOOSE STAMP" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Margin="4,0,0,4" Foreground="{DynamicResource FolioTextMuted}" />
+                      <Button Classes="toolbar" HorizontalAlignment="Stretch" Content="APPROVED" Foreground="#16A34A" FontWeight="Bold" Command="{Binding SetStampCommand}" CommandParameter="APPROVED" />
+                      <Button Classes="toolbar" HorizontalAlignment="Stretch" Content="REVIEWED" Foreground="#2563EB" FontWeight="Bold" Command="{Binding SetStampCommand}" CommandParameter="REVIEWED" />
+                      <Button Classes="toolbar" HorizontalAlignment="Stretch" Content="DRAFT" Foreground="#D97706" FontWeight="Bold" Command="{Binding SetStampCommand}" CommandParameter="DRAFT" />
+                      <Button Classes="toolbar" HorizontalAlignment="Stretch" Content="CONFIDENTIAL" Foreground="#DC2626" FontWeight="Bold" Command="{Binding SetStampCommand}" CommandParameter="CONFIDENTIAL" />
+                      <Button Classes="toolbar" HorizontalAlignment="Stretch" Content="FINAL" Foreground="#7C3AED" FontWeight="Bold" Command="{Binding SetStampCommand}" CommandParameter="FINAL" />
+                    </StackPanel>
+                  </Flyout>
+                </Button.Flyout>
+              </Button>
+              <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" Margin="3,0" />
+              <Button Classes="toolbar danger" Classes.active="{Binding IsRedactTool}" Command="{Binding SetToolCommand}" CommandParameter="Redact" MinHeight="24" Padding="8,2" ToolTip.Tip="Mark Permanent Redaction (burned at 240 DPI on Save)">
+                <StackPanel Orientation="Horizontal" Spacing="4">
+                  <uiControls:FolioIcon Data="{StaticResource IconRedact}" Size="12" />
+                  <TextBlock Text="Redact" FontSize="11" />
+                </StackPanel>
+              </Button>
+            </StackPanel>
+          </Border>
+
+          <!-- Compact Color Swatches -->
+          <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" ToolTip.Tip="Annotation Color">
+            <Button Classes="toolbar" Width="20" Height="20" MinHeight="20" Padding="0" Command="{Binding SetColorCommand}" CommandParameter="#EF4444">
+              <Ellipse Width="12" Height="12" Fill="#EF4444" />
             </Button>
-            <Button Classes="toolbar" Classes.active="{Binding IsHighlightTool}" Command="{Binding SetToolCommand}" CommandParameter="Highlight" MinHeight="24" Padding="8,2" ToolTip.Tip="Highlight Text or Region">
-              <StackPanel Orientation="Horizontal" Spacing="5">
-                <uiControls:FolioIcon Data="{StaticResource IconHighlight}" Size="12" />
-                <TextBlock Text="Highlight" FontSize="11.5" />
-              </StackPanel>
+            <Button Classes="toolbar" Width="20" Height="20" MinHeight="20" Padding="0" Command="{Binding SetColorCommand}" CommandParameter="#2563EB">
+              <Ellipse Width="12" Height="12" Fill="#2563EB" />
             </Button>
-            <Button Classes="toolbar" Classes.active="{Binding IsTextTool}" Command="{Binding SetToolCommand}" CommandParameter="Text" MinHeight="24" Padding="8,2" ToolTip.Tip="Add Text Annotation">
-              <StackPanel Orientation="Horizontal" Spacing="5">
-                <uiControls:FolioIcon Data="{StaticResource IconType}" Size="12" />
-                <TextBlock Text="Text" FontSize="11.5" />
-              </StackPanel>
+            <Button Classes="toolbar" Width="20" Height="20" MinHeight="20" Padding="0" Command="{Binding SetColorCommand}" CommandParameter="#10B981">
+              <Ellipse Width="12" Height="12" Fill="#10B981" />
             </Button>
-            <Button Classes="toolbar" Classes.active="{Binding IsRectTool}" Command="{Binding SetToolCommand}" CommandParameter="Rectangle" MinHeight="24" Padding="8,2" ToolTip.Tip="Draw Rectangle">
-              <StackPanel Orientation="Horizontal" Spacing="5">
-                <uiControls:FolioIcon Data="{StaticResource IconSquare}" Size="12" />
-                <TextBlock Text="Box" FontSize="11.5" />
-              </StackPanel>
+            <Button Classes="toolbar" Width="20" Height="20" MinHeight="20" Padding="0" Command="{Binding SetColorCommand}" CommandParameter="#F59E0B">
+              <Ellipse Width="12" Height="12" Fill="#F59E0B" />
             </Button>
-            <Button Classes="toolbar" Classes.active="{Binding IsInkTool}" Command="{Binding SetToolCommand}" CommandParameter="Ink" MinHeight="24" Padding="8,2" ToolTip.Tip="Freehand Ink / Signature">
-              <StackPanel Orientation="Horizontal" Spacing="5">
-                <uiControls:FolioIcon Data="{StaticResource IconPen}" Size="12" />
-                <TextBlock Text="Ink" FontSize="11.5" />
-              </StackPanel>
+            <Button Classes="toolbar" Width="20" Height="20" MinHeight="20" Padding="0" Command="{Binding SetColorCommand}" CommandParameter="#8B5CF6">
+              <Ellipse Width="12" Height="12" Fill="#8B5CF6" />
             </Button>
-            <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" Margin="2,0" />
-            <Button Classes="toolbar danger" Classes.active="{Binding IsRedactTool}" Command="{Binding SetToolCommand}" CommandParameter="Redact" MinHeight="24" Padding="8,2" ToolTip.Tip="Mark Permanent Redaction (burned at 240 DPI on Save)">
-              <StackPanel Orientation="Horizontal" Spacing="5">
-                <uiControls:FolioIcon Data="{StaticResource IconRedact}" Size="12" />
-                <TextBlock Text="Redact" FontSize="11.5" />
-              </StackPanel>
+            <Button Classes="toolbar" Width="20" Height="20" MinHeight="20" Padding="0" Command="{Binding SetColorCommand}" CommandParameter="#111827">
+              <Ellipse Width="12" Height="12" Fill="#111827" Stroke="#6B7280" StrokeThickness="1" />
             </Button>
           </StackPanel>
-        </Border>
+        </StackPanel>
 
         <!-- Right: Page Operations -->
-        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
-          <Button Classes="toolbar" Command="{Binding RotateLeftCommand}" Width="28" Padding="0" ToolTip.Tip="Rotate Page Left">
+        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+          <Button Classes="toolbar" Command="{Binding RotateLeftCommand}" Width="26" Padding="0" ToolTip.Tip="Rotate Page Left">
             <uiControls:FolioIcon Data="{StaticResource IconRotateCcw}" Size="13" />
           </Button>
-          <Button Classes="toolbar" Command="{Binding RotateRightCommand}" Width="28" Padding="0" ToolTip.Tip="Rotate Page Right">
+          <Button Classes="toolbar" Command="{Binding RotateRightCommand}" Width="26" Padding="0" ToolTip.Tip="Rotate Page Right">
             <uiControls:FolioIcon Data="{StaticResource IconRotateCw}" Size="13" />
           </Button>
-          <Button Classes="toolbar" Command="{Binding InsertPdfCommand}" Padding="8,4" ToolTip.Tip="Insert / Merge Another PDF After Current Page">
-            <StackPanel Orientation="Horizontal" Spacing="5">
-              <uiControls:FolioIcon Data="{StaticResource IconFilePlus}" Size="13" />
-              <TextBlock Text="Merge" FontSize="11.5" />
+          <Button Classes="toolbar" Command="{Binding InsertPdfCommand}" Padding="7,4" ToolTip.Tip="Insert / Merge Another PDF">
+            <StackPanel Orientation="Horizontal" Spacing="4">
+              <uiControls:FolioIcon Data="{StaticResource IconFilePlus}" Size="12" />
+              <TextBlock Text="Merge" FontSize="11" />
             </StackPanel>
           </Button>
-          <Button Classes="toolbar" Classes.active="{Binding HasWatermark}" Padding="8,4" ToolTip.Tip="Add or Edit Diagonal Watermark">
-            <StackPanel Orientation="Horizontal" Spacing="5">
-              <uiControls:FolioIcon Data="{StaticResource IconWatermark}" Size="13" />
-              <TextBlock Text="Watermark" FontSize="11.5" />
+          <Button Classes="toolbar" Padding="7,4" ToolTip.Tip="Split / Extract Page Range">
+            <StackPanel Orientation="Horizontal" Spacing="4">
+              <uiControls:FolioIcon Data="{StaticResource IconSplit}" Size="12" />
+              <TextBlock Text="Split" FontSize="11" />
             </StackPanel>
             <Button.Flyout>
               <Flyout Placement="BottomEdgeAlignedRight" FlyoutPresenterClasses="folio-popover">
-                <StackPanel Width="240" Spacing="10">
-                  <TextBlock Text="WATERMARK" FontSize="10" FontWeight="Bold" LetterSpacing="0.9"
-                             Foreground="{DynamicResource FolioTextMuted}" />
-                  <TextBox Classes="compact"
-                           Text="{Binding WatermarkInput}"
-                           HorizontalContentAlignment="Left"
-                           Watermark="e.g. CONFIDENTIAL" />
-                  <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
-                    <Button Classes="toolbar" Content="Clear" Command="{Binding ClearWatermarkCommand}" />
-                    <Button Classes="primary" Content="Apply" Command="{Binding ApplyWatermarkCommand}" Padding="12,5" FontSize="12" />
-                  </StackPanel>
+                <StackPanel Width="220" Spacing="10">
+                  <TextBlock Text="EXTRACT PAGES" FontSize="10" FontWeight="Bold" LetterSpacing="0.9" Foreground="{DynamicResource FolioTextMuted}" />
+                  <TextBox Classes="compact" Text="{Binding SplitRangeInput}" HorizontalContentAlignment="Left" Watermark="e.g. 1-3, 5" />
+                  <Button Classes="primary" Content="Extract to New PDF..." Command="{Binding ExtractRangeCommand}" Padding="10,5" FontSize="11.5" HorizontalAlignment="Right" />
                 </StackPanel>
               </Flyout>
             </Button.Flyout>
           </Button>
-          <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" Margin="3,0" />
-          <Button Classes="toolbar danger" Command="{Binding DeleteCurrentPageCommand}" IsEnabled="{Binding CanDeletePage}" Width="28" Padding="0" ToolTip.Tip="Delete Current Page">
+          <Button Classes="toolbar" Classes.active="{Binding HasWatermark}" Padding="7,4" ToolTip.Tip="Watermark &amp; Page Numbers">
+            <StackPanel Orientation="Horizontal" Spacing="4">
+              <uiControls:FolioIcon Data="{StaticResource IconWatermark}" Size="12" />
+              <TextBlock Text="Overlay" FontSize="11" />
+            </StackPanel>
+            <Button.Flyout>
+              <Flyout Placement="BottomEdgeAlignedRight" FlyoutPresenterClasses="folio-popover">
+                <StackPanel Width="245" Spacing="10">
+                  <TextBlock Text="WATERMARK &amp; NUMBERS" FontSize="10" FontWeight="Bold" LetterSpacing="0.9" Foreground="{DynamicResource FolioTextMuted}" />
+                  <TextBox Classes="compact" Text="{Binding WatermarkInput}" HorizontalContentAlignment="Left" Watermark="e.g. CONFIDENTIAL" />
+                  <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                    <TextBlock Grid.Column="0" Text="Opacity" FontSize="11" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
+                    <Slider Grid.Column="1" Minimum="0.06" Maximum="0.65" Value="{Binding WatermarkOpacity}" />
+                  </Grid>
+                  <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
+                    <Button Classes="toolbar" Content="Clear" Command="{Binding ClearWatermarkCommand}" />
+                    <Button Classes="primary" Content="Apply" Command="{Binding ApplyWatermarkCommand}" Padding="12,5" FontSize="12" />
+                  </StackPanel>
+                  <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
+                  <CheckBox Content="Add footer page numbers on save" IsChecked="{Binding AddPageNumbers}" FontSize="12" />
+                </StackPanel>
+              </Flyout>
+            </Button.Flyout>
+          </Button>
+          <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" Margin="2,0" />
+          <Button Classes="toolbar danger" Command="{Binding DeleteCurrentPageCommand}" IsEnabled="{Binding CanDeletePage}" Width="26" Padding="0" ToolTip.Tip="Delete Current Page">
             <uiControls:FolioIcon Data="{StaticResource IconTrash}" Size="13" />
           </Button>
         </StackPanel>
@@ -265,43 +333,32 @@
             BorderThickness="0,0,0,1"
             Padding="14,6">
       <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
-        <uiControls:FolioIcon Grid.Column="0" Data="{StaticResource IconRedact}" Size="14"
-                              Stroke="{DynamicResource FolioBadgePdfFg}" VerticalAlignment="Center" />
+        <uiControls:FolioIcon Grid.Column="0" Data="{StaticResource IconRedact}" Size="14" Stroke="{DynamicResource FolioBadgePdfFg}" VerticalAlignment="Center" />
         <TextBlock Grid.Column="1"
                    Text="Pending redactions — save to permanently burn marked regions into those pages (untouched pages remain vector)."
-                   FontSize="11.5"
-                   VerticalAlignment="Center"
-                   Foreground="{DynamicResource FolioBadgePdfFg}" />
-        <Button Grid.Column="2"
-                Classes="pill"
-                Content="Save &amp; Apply"
-                Command="{Binding SaveCommand}"
-                Padding="10,3"
-                MinHeight="24"
-                FontSize="11" />
+                   FontSize="11.5" VerticalAlignment="Center" Foreground="{DynamicResource FolioBadgePdfFg}" />
+        <Button Grid.Column="2" Classes="pill" Content="Save &amp; Apply" Command="{Binding SaveCommand}" Padding="10,3" MinHeight="24" FontSize="11" />
       </Grid>
     </Border>
 
-    <!-- Row 5: Thumbnail Rail + Virtualized Page Canvas + Floating Overlays -->
+    <!-- Row 5: Left Sidebar (Thumbnails | Outline) + Canvas -->
     <Grid Grid.Row="5" ColumnDefinitions="Auto,*">
-      <!-- Thumbnail Sidebar -->
       <Border Grid.Column="0"
-              Width="172"
+              Width="182"
               IsVisible="{Binding IsThumbnailRailVisible}"
               Background="{DynamicResource FolioSurfaceBg}"
               BorderBrush="{DynamicResource FolioBorderBrush}"
               BorderThickness="0,0,1,0">
-        <Grid RowDefinitions="32,1,*,1,34">
-          <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="14,0,12,0">
-            <TextBlock Grid.Column="0" Text="THUMBNAILS" FontSize="10" FontWeight="SemiBold" LetterSpacing="0.8"
-                       VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
-            <Border Grid.Column="1" Background="{DynamicResource FolioChromeBg}" BorderBrush="{DynamicResource FolioBorderBrush}"
-                    BorderThickness="1" CornerRadius="4" Padding="6,1" VerticalAlignment="Center">
-              <TextBlock Text="{Binding PageCount}" FontSize="10" Foreground="{DynamicResource FolioTextSecondary}" />
-            </Border>
-          </Grid>
+        <Grid RowDefinitions="34,1,*,1,34">
+          <UniformGrid Grid.Row="0" Columns="2" Margin="6,4">
+            <Button Classes="toolbar" Classes.active="{Binding ShowThumbnailsTab}" Command="{Binding ShowThumbnailsCommand}" Content="Pages" FontSize="10.5" MinHeight="22" Padding="4,1" />
+            <Button Classes="toolbar" Classes.active="{Binding ShowOutlineTab}" Command="{Binding ShowOutlineCommand}" Content="Outline" FontSize="10.5" MinHeight="22" Padding="4,1" />
+          </UniformGrid>
           <Border Grid.Row="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
+
+          <!-- Thumbnails List -->
           <ListBox Grid.Row="2"
+                   IsVisible="{Binding ShowThumbnailsTab}"
                    Classes="thumbnails"
                    ItemsSource="{Binding Pages}"
                    SelectedItem="{Binding SelectedThumbnail}"
@@ -318,15 +375,38 @@
                       <Image Source="{Binding ThumbnailImage}" Stretch="Uniform" />
                     </Border>
                   </Border>
-                  <TextBlock Classes="thumb-label" Text="{Binding DisplayNumber}"
-                             HorizontalAlignment="Center" FontSize="11"
-                             Foreground="{DynamicResource FolioTextSecondary}" />
+                  <TextBlock Classes="thumb-label" Text="{Binding DisplayNumber}" HorizontalAlignment="Center" FontSize="11" Foreground="{DynamicResource FolioTextSecondary}" />
                 </StackPanel>
               </DataTemplate>
             </ListBox.ItemTemplate>
           </ListBox>
+
+          <!-- Outline / Bookmarks List -->
+          <Grid Grid.Row="2" IsVisible="{Binding ShowOutlineTab}" Margin="8">
+            <TextBlock Text="No bookmarks found in this PDF."
+                       IsVisible="{Binding NoBookmarks}"
+                       FontSize="11.5" TextWrapping="Wrap" Margin="8,16"
+                       Foreground="{DynamicResource FolioTextMuted}" />
+            <ScrollViewer IsVisible="{Binding HasBookmarks}" VerticalScrollBarVisibility="Auto">
+              <ItemsControl ItemsSource="{Binding Bookmarks}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="models:PdfBookmarkItem">
+                    <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                            Padding="6,5" Click="OnBookmarkClicked" Tag="{Binding PageNumber}">
+                      <Grid ColumnDefinitions="*,Auto" Margin="0">
+                        <TextBlock Grid.Column="0" Text="{Binding Title}" FontSize="11.5" TextTrimming="CharacterEllipsis"
+                                   Foreground="{DynamicResource FolioTextPrimary}" />
+                        <TextBlock Grid.Column="1" Text="{Binding PageNumber}" FontSize="10.5" Margin="6,0,0,0"
+                                   Foreground="{DynamicResource FolioTextMuted}" />
+                      </Grid>
+                    </Button>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </ScrollViewer>
+          </Grid>
+
           <Border Grid.Row="3" Background="{DynamicResource FolioBorderSubtleBrush}" />
-          <!-- Compact Page Reorder Footer -->
           <StackPanel Grid.Row="4" Orientation="Horizontal" Spacing="2" HorizontalAlignment="Center" VerticalAlignment="Center">
             <Button Classes="toolbar" Command="{Binding MovePageUpCommand}" IsEnabled="{Binding CanMovePageUp}" Width="30" MinHeight="24" Padding="0" ToolTip.Tip="Move Page Up">
               <uiControls:FolioIcon Data="{StaticResource IconChevronUp}" Size="13" />
@@ -366,26 +446,25 @@
                         BoxShadow="0 10 32 0 #55000000"
                         HorizontalAlignment="Center">
                   <Grid>
-                    <Image Source="{Binding PageImage}"
-                           Stretch="Fill"
-                           RenderOptions.BitmapInterpolationMode="HighQuality" />
+                    <Image Source="{Binding PageImage}" Stretch="Fill" RenderOptions.BitmapInterpolationMode="HighQuality" />
                     <TextBlock Text="{Binding DisplayNumber, StringFormat='Rendering page {0}...'}"
                                IsVisible="{Binding PageImage, Converter={x:Static ObjectConverters.IsNull}}"
-                               HorizontalAlignment="Center"
-                               VerticalAlignment="Center"
-                               FontSize="12"
-                               Foreground="#6B7280" />
+                               HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="12" Foreground="#6B7280" />
                     <pdfControls:PdfAnnotationOverlay
                       PageId="{Binding PageId}"
                       Annotations="{Binding Annotations}"
                       SearchMatches="{Binding SearchMatches}"
                       Watermark="{Binding Watermark}"
+                      PageNumberFooter="{Binding PageNumberFooter}"
                       OverlayVersion="{Binding OverlayVersion}"
                       ActiveTool="{Binding #Root.((vm:PdfViewerViewModel)DataContext).ActiveTool}"
+                      ActiveColorHex="{Binding #Root.((vm:PdfViewerViewModel)DataContext).ActiveColorHex}"
+                      ActiveStampLabel="{Binding #Root.((vm:PdfViewerViewModel)DataContext).ActiveStampLabel}"
                       SelectedAnnotationId="{Binding #Root.((vm:PdfViewerViewModel)DataContext).SelectedAnnotationId}"
                       ActiveMatchGlobalIndex="{Binding #Root.((vm:PdfViewerViewModel)DataContext).ActiveMatchGlobalIndex}"
                       AnnotationCreated="OnOverlayAnnotationCreated"
                       AnnotationSelected="OnOverlayAnnotationSelected"
+                      AnnotationMoved="OnOverlayAnnotationMoved"
                       TextPlacementRequested="OnOverlayTextPlacementRequested" />
                   </Grid>
                 </Border>
@@ -395,63 +474,34 @@
         </ScrollViewer>
 
         <!-- Floating Ctrl+F Search Bar -->
-        <Border IsVisible="{Binding IsSearchOpen}"
-                HorizontalAlignment="Right"
-                VerticalAlignment="Top"
-                Margin="0,14,20,0"
-                Padding="10,6"
-                CornerRadius="10"
-                Background="{DynamicResource FolioChromeBg}"
-                BorderBrush="{DynamicResource FolioTabBorderBrush}"
-                BorderThickness="1"
-                BoxShadow="0 12 32 0 #66000000">
+        <Border IsVisible="{Binding IsSearchOpen}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,14,20,0"
+                Padding="10,6" CornerRadius="10" Background="{DynamicResource FolioChromeBg}"
+                BorderBrush="{DynamicResource FolioTabBorderBrush}" BorderThickness="1" BoxShadow="0 12 32 0 #66000000">
           <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
             <uiControls:FolioIcon Data="{StaticResource IconSearch}" Size="13" Stroke="{DynamicResource FolioTextMuted}" VerticalAlignment="Center" />
-            <TextBox x:Name="SearchBox"
-                     Classes="compact"
-                     Width="200"
-                     HorizontalContentAlignment="Left"
-                     Watermark="Find in PDF..."
-                     Text="{Binding SearchQuery}"
-                     KeyDown="OnSearchBoxKeyDown" />
-            <TextBlock Text="{Binding SearchStatusLabel}"
-                       MinWidth="54"
-                       FontSize="11"
-                       VerticalAlignment="Center"
-                       HorizontalAlignment="Center"
-                       Foreground="{DynamicResource FolioTextMuted}" />
-            <Button Classes="toolbar" Command="{Binding PreviousMatchCommand}" Width="26" Padding="0" ToolTip.Tip="Previous Match (Shift+Enter)">
+            <TextBox x:Name="SearchBox" Classes="compact" Width="200" HorizontalContentAlignment="Left" Watermark="Find in PDF..."
+                     Text="{Binding SearchQuery}" KeyDown="OnSearchBoxKeyDown" />
+            <TextBlock Text="{Binding SearchStatusLabel}" MinWidth="54" FontSize="11" VerticalAlignment="Center" HorizontalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
+            <Button Classes="toolbar" Command="{Binding PreviousMatchCommand}" Width="26" Padding="0">
               <uiControls:FolioIcon Data="{StaticResource IconChevronUp}" Size="13" />
             </Button>
-            <Button Classes="toolbar" Command="{Binding NextMatchCommand}" Width="26" Padding="0" ToolTip.Tip="Next Match (Enter)">
+            <Button Classes="toolbar" Command="{Binding NextMatchCommand}" Width="26" Padding="0">
               <uiControls:FolioIcon Data="{StaticResource IconChevronDown}" Size="13" />
             </Button>
-            <Button Classes="toolbar" Command="{Binding CloseSearchCommand}" Width="26" Padding="0" ToolTip.Tip="Close Search (Esc)">
+            <Button Classes="toolbar" Command="{Binding CloseSearchCommand}" Width="26" Padding="0">
               <uiControls:FolioIcon Data="{StaticResource IconClose}" Size="12" />
             </Button>
           </StackPanel>
         </Border>
 
         <!-- Floating Text Annotation Input -->
-        <Border IsVisible="{Binding IsTextInputOpen}"
-                HorizontalAlignment="Center"
-                VerticalAlignment="Top"
-                Margin="0,14,0,0"
-                Padding="10,6"
-                CornerRadius="10"
-                Background="{DynamicResource FolioChromeBg}"
-                BorderBrush="{DynamicResource FolioAccentBrush}"
-                BorderThickness="1"
-                BoxShadow="0 12 32 0 #66000000">
+        <Border IsVisible="{Binding IsTextInputOpen}" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,14,0,0"
+                Padding="10,6" CornerRadius="10" Background="{DynamicResource FolioChromeBg}"
+                BorderBrush="{DynamicResource FolioAccentBrush}" BorderThickness="1" BoxShadow="0 12 32 0 #66000000">
           <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
             <uiControls:FolioIcon Data="{StaticResource IconType}" Size="14" Stroke="{DynamicResource FolioAccentBrush}" VerticalAlignment="Center" />
-            <TextBox x:Name="AnnotationTextBox"
-                     Classes="compact"
-                     Width="260"
-                     HorizontalContentAlignment="Left"
-                     Watermark="Type note text and press Enter..."
-                     Text="{Binding PendingTextValue}"
-                     KeyDown="OnAnnotationTextKeyDown" />
+            <TextBox x:Name="AnnotationTextBox" Classes="compact" Width="260" HorizontalContentAlignment="Left"
+                     Watermark="Type note text and press Enter..." Text="{Binding PendingTextValue}" KeyDown="OnAnnotationTextKeyDown" />
             <Button Classes="primary" Content="Add" Command="{Binding CommitTextInputCommand}" Padding="10,4" FontSize="12" />
             <Button Classes="toolbar" Command="{Binding CancelTextInputCommand}" Width="26" Padding="0">
               <uiControls:FolioIcon Data="{StaticResource IconClose}" Size="12" />

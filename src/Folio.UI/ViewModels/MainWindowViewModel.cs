@@ -16,11 +16,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private readonly IFileDialogService _fileDialogService;
     private readonly IRecentFilesService _recentFilesService;
     private readonly IBackgroundJobService _jobService;
+    private readonly IPrintService _printService;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasOpenTabs))]
     [NotifyPropertyChangedFor(nameof(ShowWelcome))]
     [NotifyPropertyChangedFor(nameof(WindowTitle))]
+    [NotifyPropertyChangedFor(nameof(CanPrintActive))]
     private DocumentTabViewModel? _activeTab;
 
     [ObservableProperty]
@@ -42,13 +44,15 @@ public sealed partial class MainWindowViewModel : ObservableObject
         IEnumerable<IDocumentViewFactory> viewFactories,
         IFileDialogService fileDialogService,
         IRecentFilesService recentFilesService,
-        IBackgroundJobService jobService)
+        IBackgroundJobService jobService,
+        IPrintService printService)
     {
         _moduleRegistry = moduleRegistry;
         _viewFactories = viewFactories.ToList();
         _fileDialogService = fileDialogService;
         _recentFilesService = recentFilesService;
         _jobService = jobService;
+        _printService = printService;
 
         _jobService.ProgressChanged += OnJobProgressChanged;
         RefreshRecentFiles();
@@ -59,13 +63,15 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public CommandPaletteViewModel CommandPalette { get; } = new();
     public Func<bool, IDocumentSession>? NewSpreadsheetFactory { get; set; }
     public Func<bool, IDocumentSession>? NewDocumentFactory { get; set; }
+    public Func<bool, IDocumentSession>? NewWriterFactory { get; set; }
 
-    public bool HasOpenTabs => Tabs.Count > 0;
-    public bool ShowWelcome => Tabs.Count == 0;
+    public bool HasOpenTabs => Tabs.Count > 0 && ActiveTab is { IsHome: false };
+    public bool ShowWelcome => Tabs.Count == 0 || ActiveTab is { IsHome: true };
     public bool HasRecentFiles => RecentFiles.Count > 0;
+    public bool CanPrintActive => ActiveTab?.Session.CanPrint == true;
     public bool IsLightTheme => !IsDarkTheme;
     public string ThemeTooltip => IsDarkTheme ? "Switch to Light Theme" : "Switch to Dark Theme";
-    public string WindowTitle => ActiveTab is { } tab ? $"{tab.DisplayTitle} — Folio" : "Folio";
+    public string WindowTitle => ActiveTab is { IsHome: false } tab ? $"{tab.DisplayTitle} — Folio" : "Folio";
 
     partial void OnActiveTabChanged(DocumentTabViewModel? oldValue, DocumentTabViewModel? newValue)
     {
@@ -142,9 +148,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 ?? throw new InvalidOperationException($"No UI view registered for module '{module.ModuleId}'.");
 
             var view = factory.CreateView(session);
-            var tab = new DocumentTabViewModel(session, view);
-            Tabs.Add(tab);
-            ActiveTab = tab;
+            InsertOrReplaceHomeTab(new DocumentTabViewModel(session, view));
 
             _recentFilesService.RecordOpened(fullPath);
             RefreshRecentFiles();
@@ -187,6 +191,28 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public void ToggleTheme() => IsDarkTheme = !IsDarkTheme;
 
     [RelayCommand]
+    public void OpenHomeTab()
+    {
+        var existingHome = Tabs.FirstOrDefault(t => t.IsHome);
+        if (existingHome is not null)
+        {
+            ActiveTab = existingHome;
+            NotifyTabCollectionState();
+            return;
+        }
+
+        // If already on the initial empty welcome screen (0 tabs), stay there.
+        if (Tabs.Count == 0)
+            return;
+
+        var homeTab = new DocumentTabViewModel(new HomeDocumentSession(), new Avalonia.Controls.Border());
+        Tabs.Add(homeTab);
+        ActiveTab = homeTab;
+        NotifyTabCollectionState();
+        StatusMessage = "Home — open another file or create a new document in this tab";
+    }
+
+    [RelayCommand]
     public void NewSpreadsheet() => OpenCreatedSession(NewSpreadsheetFactory, false, "Created new spreadsheet");
 
     [RelayCommand]
@@ -198,6 +224,30 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [RelayCommand]
     public void OpenSampleDocument() => OpenCreatedSession(NewDocumentFactory, true, "Opened sample Architecture Brief");
 
+    [RelayCommand]
+    public void NewWriterDocument() => OpenCreatedSession(NewWriterFactory, false, "Created new Word document");
+
+    [RelayCommand]
+    public void OpenSampleWriterDocument() => OpenCreatedSession(NewWriterFactory, true, "Opened sample Project Proposal");
+
+    private void InsertOrReplaceHomeTab(DocumentTabViewModel newTab)
+    {
+        if (ActiveTab is { IsHome: true } homeTab)
+        {
+            var idx = Tabs.IndexOf(homeTab);
+            if (idx >= 0)
+            {
+                Tabs[idx] = newTab;
+                ActiveTab = newTab;
+                _ = homeTab.DisposeAsync().AsTask();
+                return;
+            }
+        }
+
+        Tabs.Add(newTab);
+        ActiveTab = newTab;
+    }
+
     private void OpenCreatedSession(Func<bool, IDocumentSession>? factoryFn, bool withSample, string status)
     {
         if (factoryFn is null) return;
@@ -206,9 +256,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             var session = factoryFn(withSample);
             var viewFactory = _viewFactories.FirstOrDefault(f => f.CanCreate(session))
                 ?? throw new InvalidOperationException($"No UI view registered for module '{session.ModuleId}'.");
-            var tab = new DocumentTabViewModel(session, viewFactory.CreateView(session));
-            Tabs.Add(tab);
-            ActiveTab = tab;
+            InsertOrReplaceHomeTab(new DocumentTabViewModel(session, viewFactory.CreateView(session)));
             NotifyTabCollectionState();
             StatusMessage = status;
         }
@@ -219,17 +267,66 @@ public sealed partial class MainWindowViewModel : ObservableObject
     }
 
     [RelayCommand]
+    public async Task PrintActiveAsync()
+    {
+        if (ActiveTab is not { } tab || !tab.Session.CanPrint)
+            return;
+
+        PrintableDocument? payload = null;
+        try
+        {
+            IsBusy = true;
+            StatusMessage = $"Preparing {tab.Title} for printing...";
+            payload = await tab.Session.PrepareForPrintAsync();
+            if (payload is null)
+            {
+                StatusMessage = "Nothing to print.";
+                return;
+            }
+
+            var result = await _printService.PrintPdfAsync(payload.PdfFilePath, tab.Title);
+            StatusMessage = result.Message;
+
+            if (payload.DeleteAfterPrint)
+            {
+                var pathToDelete = payload.PdfFilePath;
+                // Delay cleanup so the OS print spooler / viewer finishes reading the temp PDF.
+                _ = Task.Run(async () =>
+                {
+                    await Task.Delay(TimeSpan.FromMinutes(2));
+                    try { if (File.Exists(pathToDelete)) File.Delete(pathToDelete); } catch { /* ignore */ }
+                });
+            }
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"Print failed: {ex.Message}";
+            if (payload is { DeleteAfterPrint: true })
+            {
+                try { if (File.Exists(payload.PdfFilePath)) File.Delete(payload.PdfFilePath); } catch { /* ignore */ }
+            }
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    [RelayCommand]
     public void OpenCommandPalette()
     {
         var commands = new List<SuiteCommand>
         {
+            new("file.home", "New Home Tab", "File", "Ctrl+T", _ => { OpenHomeTab(); return Task.CompletedTask; }),
             new("file.open", "Open File...", "File", "Ctrl+O", _ => OpenFileDialogAsync()),
+            new("file.newWriter", "New Word Document (.docx)", "File", null, _ => { NewWriterDocument(); return Task.CompletedTask; }, () => NewWriterFactory is not null),
             new("file.newSheet", "New Spreadsheet", "File", null, _ => { NewSpreadsheet(); return Task.CompletedTask; }, () => NewSpreadsheetFactory is not null),
-            new("file.sampleSheet", "Open Sample Budget Spreadsheet", "File", null, _ => { OpenSampleSpreadsheet(); return Task.CompletedTask; }, () => NewSpreadsheetFactory is not null),
             new("file.newDoc", "New Markdown Document", "File", null, _ => { NewDocument(); return Task.CompletedTask; }, () => NewDocumentFactory is not null),
-            new("file.sampleDoc", "Open Sample Architecture Brief", "File", null, _ => { OpenSampleDocument(); return Task.CompletedTask; }, () => NewDocumentFactory is not null),
+            new("file.sampleSheet", "Open Sample Budget Spreadsheet", "File", null, _ => { OpenSampleSpreadsheet(); return Task.CompletedTask; }, () => NewSpreadsheetFactory is not null),
+            new("file.sampleDoc", "Open Sample Markdown Brief", "File", null, _ => { OpenSampleDocument(); return Task.CompletedTask; }, () => NewDocumentFactory is not null),
             new("file.save", "Save", "File", "Ctrl+S", _ => SaveActiveAsync(), () => ActiveTab?.Session.CanSave == true),
             new("file.saveAs", "Save As...", "File", "Ctrl+Shift+S", _ => SaveActiveAsAsync(), () => ActiveTab?.Session.CanSave == true),
+            new("file.print", "Print...", "File", "Ctrl+P", _ => PrintActiveAsync(), () => ActiveTab?.Session.CanPrint == true),
             new("file.close", "Close Active Tab", "File", "Ctrl+W", _ => CloseTabAsync(ActiveTab), () => ActiveTab is not null),
             new("edit.undo", "Undo", "Edit", "Ctrl+Z", _ => { Undo(); return Task.CompletedTask; }, () => ActiveTab?.Session.CommandHistory.CanUndo == true),
             new("edit.redo", "Redo", "Edit", "Ctrl+Y", _ => { Redo(); return Task.CompletedTask; }, () => ActiveTab?.Session.CommandHistory.CanRedo == true),
@@ -360,6 +457,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(HasOpenTabs));
         OnPropertyChanged(nameof(ShowWelcome));
+        OnPropertyChanged(nameof(CanPrintActive));
+        OnPropertyChanged(nameof(WindowTitle));
     }
 
     private void OnJobProgressChanged(object? sender, JobProgress progress)

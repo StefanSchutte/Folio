@@ -22,6 +22,8 @@
     <ProjectReference Include="..\Modules\Sheets\Folio.Sheets.UI\Folio.Sheets.UI.csproj" />
     <ProjectReference Include="..\Modules\Docs\Folio.Docs.Core\Folio.Docs.Core.csproj" />
     <ProjectReference Include="..\Modules\Docs\Folio.Docs.UI\Folio.Docs.UI.csproj" />
+    <ProjectReference Include="..\Modules\Writer\Folio.Writer.Core\Folio.Writer.Core.csproj" />
+    <ProjectReference Include="..\Modules\Writer\Folio.Writer.UI\Folio.Writer.UI.csproj" />
   </ItemGroup>
 
   <ItemGroup>

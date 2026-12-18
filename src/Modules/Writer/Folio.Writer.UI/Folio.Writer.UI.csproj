@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Folio.Writer.UI</RootNamespace>
+    <AssemblyName>Folio.Writer.UI</AssemblyName>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\Folio.Core\Folio.Core.csproj" />
+    <ProjectReference Include="..\..\..\Folio.UI\Folio.UI.csproj" />
+    <ProjectReference Include="..\Folio.Writer.Core\Folio.Writer.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia" />
+    <PackageReference Include="CommunityToolkit.Mvvm" />
+  </ItemGroup>
+</Project>

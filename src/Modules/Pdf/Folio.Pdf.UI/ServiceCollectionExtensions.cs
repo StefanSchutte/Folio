@@ -8,7 +8,9 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Folio.Pdf.UI;
 
-public sealed class PdfDocumentViewFactory(IFileDialogService fileDialogService) : IDocumentViewFactory
+public sealed class PdfDocumentViewFactory(
+    IFileDialogService fileDialogService,
+    Func<string, Task>? openFileInShell = null) : IDocumentViewFactory
 {
     public bool CanCreate(IDocumentSession session) => session is PdfDocumentSession;
 
@@ -19,16 +21,20 @@ public sealed class PdfDocumentViewFactory(IFileDialogService fileDialogService)
 
         return new PdfViewerView
         {
-            DataContext = new PdfViewerViewModel(pdfSession, fileDialogService)
+            DataContext = new PdfViewerViewModel(pdfSession, fileDialogService, openFileInShell)
         };
     }
 }
 
 public static class ServiceCollectionExtensions
 {
-    public static IServiceCollection AddFolioPdfUI(this IServiceCollection services)
+    public static IServiceCollection AddFolioPdfUI(
+        this IServiceCollection services,
+        Func<IServiceProvider, Func<string, Task>>? openFileResolver = null)
     {
-        services.AddSingleton<IDocumentViewFactory, PdfDocumentViewFactory>();
+        services.AddSingleton<IDocumentViewFactory>(sp => new PdfDocumentViewFactory(
+            sp.GetRequiredService<IFileDialogService>(),
+            openFileResolver?.Invoke(sp)));
         return services;
     }
 }

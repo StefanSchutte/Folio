@@ -40,25 +40,33 @@ public static class SampleBudgetFactory
 
 public sealed class SheetDocumentSession : IDocumentSession
 {
+    private readonly List<SheetModel> _sheets;
+    private int _activeSheetIndex;
     private string? _filePath;
     private int _mutationVersion;
     private int _cleanMutationVersion;
 
     public SheetDocumentSession(SheetModel model, string? filePath = null)
+        : this([model], filePath) { }
+
+    public SheetDocumentSession(IReadOnlyList<SheetModel> sheets, string? filePath = null)
     {
-        Model = model;
+        _sheets = sheets.Count > 0 ? sheets.ToList() : [new SheetModel { Name = "Sheet1" }];
         _filePath = filePath;
         SessionId = Guid.NewGuid().ToString("N");
         CommandHistory = new CommandHistory();
     }
 
-    public SheetModel Model { get; }
+    public IReadOnlyList<SheetModel> Sheets => _sheets;
+    public int ActiveSheetIndex => _activeSheetIndex;
+    public SheetModel Model => _sheets[_activeSheetIndex];
     public string SessionId { get; }
     public string ModuleId => SheetDocumentModule.Id;
     public string? FilePath => _filePath;
     public string Title => _filePath is not null ? Path.GetFileName(_filePath) : $"{Model.Name}.fsheet";
     public bool IsDirty => _mutationVersion != _cleanMutationVersion;
     public bool CanSave => true;
+    public bool CanPrint => true;
     public ICommandHistory CommandHistory { get; }
 
     public event EventHandler? StateChanged;
@@ -73,6 +81,54 @@ public sealed class SheetDocumentSession : IDocumentSession
             _cleanMutationVersion = int.MinValue;
 
         CommandHistory.Execute(new SetCellCommand(Model, address, rawInput));
+        _mutationVersion++;
+        CellsChanged?.Invoke(this, EventArgs.Empty);
+        StateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void SetActiveSheet(int index)
+    {
+        if (index < 0 || index >= _sheets.Count || index == _activeSheetIndex) return;
+        _activeSheetIndex = index;
+        CellsChanged?.Invoke(this, EventArgs.Empty);
+        StateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void AddSheet()
+    {
+        var nextNum = _sheets.Count + 1;
+        while (_sheets.Any(s => string.Equals(s.Name, $"Sheet{nextNum}", StringComparison.OrdinalIgnoreCase)))
+            nextNum++;
+        _sheets.Add(new SheetModel { Name = $"Sheet{nextNum}" });
+        _activeSheetIndex = _sheets.Count - 1;
+        _mutationVersion++;
+        CellsChanged?.Invoke(this, EventArgs.Empty);
+        StateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public bool DeleteActiveSheet()
+    {
+        if (_sheets.Count <= 1) return false;
+        _sheets.RemoveAt(_activeSheetIndex);
+        _activeSheetIndex = Math.Min(_activeSheetIndex, _sheets.Count - 1);
+        _mutationVersion++;
+        CellsChanged?.Invoke(this, EventArgs.Empty);
+        StateChanged?.Invoke(this, EventArgs.Empty);
+        return true;
+    }
+
+    public void UpdateStyle(IEnumerable<CellAddress> addresses, Func<CellStyle, CellStyle> transform)
+    {
+        foreach (var addr in addresses)
+            Model.SetStyle(addr, transform(Model.GetStyle(addr)));
+        _mutationVersion++;
+        CellsChanged?.Invoke(this, EventArgs.Empty);
+        StateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void SortColumn(int column, bool ascending)
+    {
+        Model.SortByColumn(column, ascending);
         _mutationVersion++;
         CellsChanged?.Invoke(this, EventArgs.Empty);
         StateChanged?.Invoke(this, EventArgs.Empty);
@@ -120,9 +176,8 @@ public sealed class SheetDocumentSession : IDocumentSession
         return Task.Run(() =>
         {
             var fullDest = Path.GetFullPath(destinationPath);
-            SheetSerializer.Save(Model, fullDest);
+            SheetSerializer.SaveWorkbook(_sheets, fullDest);
             _filePath = fullDest;
-            Model.Name = Path.GetFileNameWithoutExtension(fullDest);
             _cleanMutationVersion = _mutationVersion;
             StateChanged?.Invoke(this, EventArgs.Empty);
         }, cancellationToken);
@@ -131,6 +186,13 @@ public sealed class SheetDocumentSession : IDocumentSession
     public Task ExportPdfAsync(string destinationPath, CancellationToken cancellationToken = default)
         => Task.Run(() => SheetToPdfConverter.ExportModelToPdf(Model, destinationPath, cancellationToken), cancellationToken);
 
+    public async Task<PrintableDocument?> PrepareForPrintAsync(CancellationToken cancellationToken = default)
+    {
+        var tempPdf = Path.Combine(Path.GetTempPath(), $"folio_print_{Guid.NewGuid():N}.pdf");
+        await ExportPdfAsync(tempPdf, cancellationToken);
+        return new PrintableDocument(tempPdf, DeleteAfterPrint: true);
+    }
+
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
 
@@ -138,19 +200,19 @@ public sealed class SheetDocumentModule : IDocumentModule
 {
     public const string Id = "folio.sheets";
 
-    private static readonly string[] Extensions = [".csv", ".fsheet"];
+    private static readonly string[] Extensions = [".xlsx", ".csv", ".fsheet"];
 
     public string ModuleId => Id;
     public string DisplayName => "Folio Sheets";
-    public string Description => "From-scratch spreadsheet engine with formula AST, DAG dependency graph, and CSV/.fsheet support.";
+    public string Description => "From-scratch spreadsheet engine with 40+ formulas, DAG dependency graph, multi-sheet workbooks, and .xlsx/.csv/.fsheet support.";
     public IReadOnlyList<string> SupportedExtensions => Extensions;
 
     public Task<IDocumentSession> OpenAsync(string filePath, CancellationToken cancellationToken = default)
     {
         return Task.Run<IDocumentSession>(() =>
         {
-            var model = SheetSerializer.Load(filePath);
-            return new SheetDocumentSession(model, Path.GetFullPath(filePath));
+            var sheets = SheetSerializer.LoadWorkbook(filePath);
+            return new SheetDocumentSession(sheets, Path.GetFullPath(filePath));
         }, cancellationToken);
     }
 

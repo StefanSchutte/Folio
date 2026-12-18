@@ -1,0 +1,360 @@
+using System.Globalization;
+using Folio.Core.Abstractions;
+using Folio.Writer.Core.Models;
+using PdfSharp.Drawing;
+using PdfSharp.Fonts;
+using PdfSharp.Pdf;
+
+namespace Folio.Writer.Core.IO;
+
+/// <summary>
+/// Converts Word (.docx) documents into styled A4 PDFs using PDFsharp (MIT).
+/// </summary>
+public sealed class WriterToPdfConverter : IDocumentConverter
+{
+    public string SourceExtension => ".docx";
+    public string TargetExtension => ".pdf";
+    public string DisplayName => "Word Document (.docx) to PDF";
+
+    public Task ConvertAsync(
+        ConversionRequest request,
+        IProgress<double>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        return Task.Run(() =>
+        {
+            var model = DocxSerializer.Load(request.SourcePath);
+            ExportToPdf(model, model.Title, request.DestinationPath, cancellationToken);
+            progress?.Report(1.0);
+        }, cancellationToken);
+    }
+
+    public static void ExportToPdf(
+        WriterDocumentModel model,
+        string title,
+        string destinationPath,
+        CancellationToken cancellationToken = default)
+    {
+        WriterFontResolver.EnsureRegistered();
+
+        var fullDest = Path.GetFullPath(destinationPath);
+        var dir = Path.GetDirectoryName(fullDest) ?? ".";
+        Directory.CreateDirectory(dir);
+        var tempPath = Path.Combine(dir, $".{Path.GetFileName(fullDest)}.{Guid.NewGuid():N}.folio.tmp");
+
+        try
+        {
+            using var doc = new PdfDocument();
+            doc.Info.Title = title;
+            doc.Info.Creator = "Folio Writer";
+            doc.Options.FlateEncodeMode = PdfFlateEncodeMode.BestCompression;
+
+            const double pageW = 595;
+            const double pageH = 842;
+            const double marginX = 56;
+            const double marginTop = 56;
+            const double marginBottom = 60;
+            var contentW = pageW - marginX * 2;
+
+            var page = doc.AddPage();
+            page.Width = XUnit.FromPoint(pageW);
+            page.Height = XUnit.FromPoint(pageH);
+            var gfx = XGraphics.FromPdfPage(page);
+            var y = marginTop;
+
+            void EnsureSpace(double needed)
+            {
+                if (y + needed <= pageH - marginBottom) return;
+                gfx.Dispose();
+                page = doc.AddPage();
+                page.Width = XUnit.FromPoint(pageW);
+                page.Height = XUnit.FromPoint(pageH);
+                gfx = XGraphics.FromPdfPage(page);
+                y = marginTop;
+            }
+
+            void DrawAlignedLine(string line, XFont font, XBrush brush, double x, double maxW, WriterAlignment align, bool underline, bool strike)
+            {
+                var size = gfx.MeasureString(line, font);
+                var drawX = align switch
+                {
+                    WriterAlignment.Center => x + Math.Max(0, (maxW - size.Width) / 2.0),
+                    WriterAlignment.Right => x + Math.Max(0, maxW - size.Width),
+                    _ => x
+                };
+                gfx.DrawString(line, font, brush, new XPoint(drawX, y), XStringFormats.TopLeft);
+                if (underline)
+                    gfx.DrawLine(new XPen(((XSolidBrush)brush).Color, Math.Max(0.6, font.Size * 0.06)), drawX, y + size.Height * 0.88, drawX + size.Width, y + size.Height * 0.88);
+                if (strike)
+                    gfx.DrawLine(new XPen(((XSolidBrush)brush).Color, Math.Max(0.6, font.Size * 0.06)), drawX, y + size.Height * 0.50, drawX + size.Width, y + size.Height * 0.50);
+            }
+
+            void DrawWrapped(string text, XFont font, XBrush brush, double x, double maxW, double lineH, WriterAlignment align, bool underline, bool strike)
+            {
+                var paragraphs = (text ?? string.Empty).Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+                foreach (var para in paragraphs)
+                {
+                    if (string.IsNullOrEmpty(para))
+                    {
+                        EnsureSpace(lineH);
+                        y += lineH;
+                        continue;
+                    }
+
+                    var words = para.Split(' ');
+                    var current = string.Empty;
+                    foreach (var word in words)
+                    {
+                        var candidate = string.IsNullOrEmpty(current) ? word : $"{current} {word}";
+                        if (gfx.MeasureString(candidate, font).Width > maxW && !string.IsNullOrEmpty(current))
+                        {
+                            EnsureSpace(lineH);
+                            DrawAlignedLine(current, font, brush, x, maxW, align, underline, strike);
+                            y += lineH;
+                            current = word;
+                        }
+                        else
+                        {
+                            current = candidate;
+                        }
+                    }
+
+                    if (!string.IsNullOrEmpty(current))
+                    {
+                        EnsureSpace(lineH);
+                        DrawAlignedLine(current, font, brush, x, maxW, align, underline, strike);
+                        y += lineH;
+                    }
+                }
+            }
+
+            var numberedIndex = 0;
+            foreach (var block in model.Blocks)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                if (block.Kind != WriterBlockKind.NumberedItem)
+                    numberedIndex = 0;
+
+                if (block.Kind == WriterBlockKind.Divider)
+                {
+                    EnsureSpace(18);
+                    y += 8;
+                    gfx.DrawLine(new XPen(XColor.FromArgb(203, 213, 225), 0.9), marginX, y, pageW - marginX, y);
+                    y += 12;
+                    continue;
+                }
+
+                if (block.Kind == WriterBlockKind.Table)
+                {
+                    if (block.TableRows.Count == 0) continue;
+                    var cols = Math.Max(1, block.TableRows.Max(r => r.Count));
+                    var colW = contentW / cols;
+                    const double rowH = 22;
+                    var pen = new XPen(XColor.FromArgb(203, 213, 225), 0.6);
+                    var headerBrush = new XSolidBrush(XColor.FromArgb(241, 245, 249));
+                    var textBrush = new XSolidBrush(ParseColor(block.TextColorHex));
+                    var fontFamily = MapFamily(block.FontFamily);
+                    var headerFont = new XFont(fontFamily, Math.Clamp(block.FontSize - 0.5, 8, 16), XFontStyleEx.Bold);
+                    var cellFont = new XFont(fontFamily, Math.Clamp(block.FontSize - 0.5, 8, 16), XFontStyleEx.Regular);
+
+                    y += 4;
+                    for (var r = 0; r < block.TableRows.Count; r++)
+                    {
+                        EnsureSpace(rowH);
+                        if (r == 0)
+                            gfx.DrawRectangle(headerBrush, marginX, y, contentW, rowH);
+                        for (var c = 0; c < cols; c++)
+                        {
+                            gfx.DrawRectangle(pen, marginX + c * colW, y, colW, rowH);
+                            var cell = c < block.TableRows[r].Count ? block.TableRows[r][c] : string.Empty;
+                            gfx.DrawString(cell, r == 0 ? headerFont : cellFont, textBrush,
+                                new XRect(marginX + c * colW + 6, y, colW - 12, rowH), XStringFormats.CenterLeft);
+                        }
+                        y += rowH;
+                    }
+                    y += 12;
+                    continue;
+                }
+
+                var style = (block.Bold, block.Italic) switch
+                {
+                    (true, true) => XFontStyleEx.BoldItalic,
+                    (true, false) => XFontStyleEx.Bold,
+                    (false, true) => XFontStyleEx.Italic,
+                    _ => XFontStyleEx.Regular
+                };
+                var font = new XFont(MapFamily(block.FontFamily), Math.Clamp(block.FontSize, 7, 64), style);
+                var brush = new XSolidBrush(ParseColor(block.TextColorHex));
+                var lineH = block.FontSize * Math.Clamp(model.LineSpacing, 1.1, 2.2);
+
+                y += block.Kind switch
+                {
+                    WriterBlockKind.Heading1 => 14,
+                    WriterBlockKind.Heading2 => 11,
+                    WriterBlockKind.Heading3 => 8,
+                    _ => 0
+                };
+
+                switch (block.Kind)
+                {
+                    case WriterBlockKind.BulletItem:
+                        EnsureSpace(lineH);
+                        gfx.DrawString("•", font, brush, new XPoint(marginX + 10, y), XStringFormats.TopLeft);
+                        DrawWrapped(block.Text, font, brush, marginX + 24, contentW - 24, lineH, block.Alignment, block.Underline, block.Strikethrough);
+                        y += 3;
+                        break;
+
+                    case WriterBlockKind.NumberedItem:
+                        numberedIndex++;
+                        EnsureSpace(lineH);
+                        var marker = string.Create(CultureInfo.InvariantCulture, $"{numberedIndex}.");
+                        gfx.DrawString(marker, font, brush, new XPoint(marginX + 6, y), XStringFormats.TopLeft);
+                        DrawWrapped(block.Text, font, brush, marginX + 26, contentW - 26, lineH, block.Alignment, block.Underline, block.Strikethrough);
+                        y += 3;
+                        break;
+
+                    case WriterBlockKind.Quote:
+                        var startY = y;
+                        DrawWrapped(block.Text, font, brush, marginX + 18, contentW - 18, lineH, block.Alignment, block.Underline, block.Strikethrough);
+                        gfx.DrawRectangle(new XSolidBrush(XColor.FromArgb(99, 102, 241)), marginX + 4, startY, 2.8, Math.Max(lineH, y - startY));
+                        y += 8;
+                        break;
+
+                    default:
+                        DrawWrapped(block.Text, font, brush, marginX, contentW, lineH, block.Alignment, block.Underline, block.Strikethrough);
+                        y += block.Kind switch
+                        {
+                            WriterBlockKind.Title => 4,
+                            WriterBlockKind.Subtitle => 10,
+                            WriterBlockKind.Heading1 => 6,
+                            WriterBlockKind.Heading2 => 4,
+                            _ => 8
+                        };
+                        break;
+                }
+            }
+
+            gfx.Dispose();
+
+            // Subtle page footer when multi-page
+            if (doc.PageCount > 1)
+            {
+                var footerFont = new XFont("FolioSans", 8.5, XFontStyleEx.Regular);
+                var footerBrush = new XSolidBrush(XColor.FromArgb(148, 163, 184));
+                for (var i = 0; i < doc.PageCount; i++)
+                {
+                    using var fg = XGraphics.FromPdfPage(doc.Pages[i], XGraphicsPdfPageOptions.Append);
+                    var label = string.Create(CultureInfo.InvariantCulture, $"Page {i + 1} of {doc.PageCount}");
+                    fg.DrawString(label, footerFont, footerBrush, new XRect(marginX, pageH - 34, contentW, 18), XStringFormats.Center);
+                }
+            }
+
+            doc.Save(tempPath);
+            File.Move(tempPath, fullDest, overwrite: true);
+        }
+        catch
+        {
+            if (File.Exists(tempPath))
+            {
+                try { File.Delete(tempPath); } catch { /* best-effort */ }
+            }
+            throw;
+        }
+    }
+
+    private static string MapFamily(string? family)
+    {
+        if (string.IsNullOrWhiteSpace(family)) return "FolioSans";
+        if (family.Contains("Consola", StringComparison.OrdinalIgnoreCase) ||
+            family.Contains("Mono", StringComparison.OrdinalIgnoreCase) ||
+            family.Contains("Courier", StringComparison.OrdinalIgnoreCase))
+            return "FolioMono";
+        if (family.Contains("Georgia", StringComparison.OrdinalIgnoreCase) ||
+            family.Contains("Times", StringComparison.OrdinalIgnoreCase) ||
+            family.Contains("Serif", StringComparison.OrdinalIgnoreCase))
+            return "FolioSerif";
+        return "FolioSans";
+    }
+
+    private static XColor ParseColor(string? hex)
+    {
+        var clean = (hex ?? "111827").Trim().TrimStart('#');
+        if (clean.Length == 8) clean = clean[2..];
+        if (clean.Length == 6 &&
+            byte.TryParse(clean[0..2], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var r) &&
+            byte.TryParse(clean[2..4], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var g) &&
+            byte.TryParse(clean[4..6], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var b))
+        {
+            return XColor.FromArgb(r, g, b);
+        }
+        return XColor.FromArgb(17, 24, 39);
+    }
+
+    private sealed class WriterFontResolver : IFontResolver
+    {
+        private static readonly string[] SansCandidates =
+        [
+            @"C:\Windows\Fonts\segoeui.ttf",
+            @"C:\Windows\Fonts\arial.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+            "/System/Library/Fonts/Supplemental/Arial.ttf"
+        ];
+
+        private static readonly string[] SerifCandidates =
+        [
+            @"C:\Windows\Fonts\georgia.ttf",
+            @"C:\Windows\Fonts\times.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf"
+        ];
+
+        private static readonly string[] MonoCandidates =
+        [
+            @"C:\Windows\Fonts\consola.ttf",
+            @"C:\Windows\Fonts\cour.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf"
+        ];
+
+        private static readonly object Gate = new();
+        private readonly byte[] _sans;
+        private readonly byte[] _serif;
+        private readonly byte[] _mono;
+
+        private WriterFontResolver()
+        {
+            var sansPath = SansCandidates.FirstOrDefault(File.Exists)
+                ?? throw new FileNotFoundException("No supported sans-serif TrueType font found.");
+            _sans = File.ReadAllBytes(sansPath);
+            var serifPath = SerifCandidates.FirstOrDefault(File.Exists);
+            _serif = serifPath is not null ? File.ReadAllBytes(serifPath) : _sans;
+            var monoPath = MonoCandidates.FirstOrDefault(File.Exists);
+            _mono = monoPath is not null ? File.ReadAllBytes(monoPath) : _sans;
+        }
+
+        public static void EnsureRegistered()
+        {
+            lock (Gate)
+            {
+                GlobalFontSettings.FontResolver ??= new WriterFontResolver();
+            }
+        }
+
+        public FontResolverInfo? ResolveTypeface(string familyName, bool isBold, bool isItalic)
+        {
+            var face = familyName.Contains("Mono", StringComparison.OrdinalIgnoreCase) ? "FolioMono"
+                : familyName.Contains("Serif", StringComparison.OrdinalIgnoreCase) ? "FolioSerif"
+                : "FolioSans";
+            return new FontResolverInfo(face, mustSimulateBold: isBold, mustSimulateItalic: isItalic);
+        }
+
+        public byte[]? GetFont(string faceName) => faceName switch
+        {
+            "FolioMono" => _mono,
+            "FolioSerif" => _serif,
+            _ => _sans
+        };
+    }
+}

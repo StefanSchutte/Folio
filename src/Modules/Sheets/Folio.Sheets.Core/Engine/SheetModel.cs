@@ -11,6 +11,7 @@ namespace Folio.Sheets.Core.Engine;
 public sealed class SheetModel
 {
     private readonly Dictionary<CellAddress, string> _raw = new();
+    private readonly Dictionary<CellAddress, CellStyle> _styles = new();
     private readonly Dictionary<CellAddress, FormulaExpr?> _asts = new();
     private readonly Dictionary<CellAddress, string?> _parseErrors = new();
     private readonly Dictionary<CellAddress, CellValue> _values = new();
@@ -27,7 +28,78 @@ public sealed class SheetModel
     public CellValue GetValue(CellAddress address)
         => _values.TryGetValue(address, out var val) ? val : CellValue.Empty;
 
+    public CellStyle GetStyle(CellAddress address)
+        => _styles.TryGetValue(address, out var style) ? style : new CellStyle();
+
+    public void SetStyle(CellAddress address, CellStyle style)
+    {
+        if (style.IsDefault) _styles.Remove(address);
+        else _styles[address] = style;
+    }
+
+    public IEnumerable<KeyValuePair<CellAddress, CellStyle>> GetAllStyles() => _styles;
+
+    public string GetFormattedValue(CellAddress address)
+        => GetValue(address).FormatDisplay(GetStyle(address).NumberFormat);
+
     public IEnumerable<KeyValuePair<CellAddress, string>> GetAllRawCells() => _raw;
+
+    public void SortByColumn(int column, bool ascending, bool skipHeaderRow = true)
+    {
+        var (maxRow, maxCol) = GetUsedBounds();
+        var startRow = skipHeaderRow ? 1 : 0;
+        if (maxRow <= startRow) return;
+
+        var rows = new List<(int OrigRow, CellValue Key, List<(int Col, string Raw, CellStyle Style)> Cells)>();
+        for (var r = startRow; r <= maxRow; r++)
+        {
+            var cells = new List<(int, string, CellStyle)>();
+            for (var c = 0; c <= maxCol; c++)
+            {
+                var addr = new CellAddress(r, c);
+                var raw = GetRaw(addr);
+                var style = GetStyle(addr);
+                if (!string.IsNullOrEmpty(raw) || !style.IsDefault)
+                    cells.Add((c, raw, style));
+            }
+            if (cells.Count > 0)
+                rows.Add((r, GetValue(new CellAddress(r, column)), cells));
+        }
+
+        rows.Sort((a, b) =>
+        {
+            var cmp = a.Key.TryAsNumber(out var an) && b.Key.TryAsNumber(out var bn) && a.Key.IsNumber && b.Key.IsNumber
+                ? an.CompareTo(bn)
+                : string.Compare(a.Key.FormatDisplay(), b.Key.FormatDisplay(), StringComparison.OrdinalIgnoreCase);
+            return ascending ? cmp : -cmp;
+        });
+
+        var rebuilt = new List<KeyValuePair<CellAddress, string>>();
+        var rebuiltStyles = new Dictionary<CellAddress, CellStyle>();
+        for (var r = 0; r < startRow; r++)
+        {
+            for (var c = 0; c <= maxCol; c++)
+            {
+                var addr = new CellAddress(r, c);
+                var raw = GetRaw(addr);
+                if (!string.IsNullOrEmpty(raw)) rebuilt.Add(new(addr, raw));
+                var st = GetStyle(addr);
+                if (!st.IsDefault) rebuiltStyles[addr] = st;
+            }
+        }
+        for (var i = 0; i < rows.Count; i++)
+        {
+            var targetRow = startRow + i;
+            foreach (var (c, raw, style) in rows[i].Cells)
+            {
+                var addr = new CellAddress(targetRow, c);
+                if (!string.IsNullOrEmpty(raw)) rebuilt.Add(new(addr, raw));
+                if (!style.IsDefault) rebuiltStyles[addr] = style;
+            }
+        }
+
+        LoadBulk(rebuilt, rebuiltStyles);
+    }
 
     public IReadOnlySet<CellAddress> SetCell(CellAddress address, string? rawInput)
     {
@@ -95,14 +167,23 @@ public sealed class SheetModel
         return changed;
     }
 
-    public void LoadBulk(IEnumerable<KeyValuePair<CellAddress, string>> cells)
+    public void LoadBulk(IEnumerable<KeyValuePair<CellAddress, string>> cells, IDictionary<CellAddress, CellStyle>? styles = null)
     {
         var sw = Stopwatch.StartNew();
         _raw.Clear();
+        _styles.Clear();
         _asts.Clear();
         _parseErrors.Clear();
         _values.Clear();
         _graph.Clear();
+
+        if (styles is not null)
+        {
+            foreach (var (addr, st) in styles)
+            {
+                if (!st.IsDefault) _styles[addr] = st;
+            }
+        }
 
         foreach (var (addr, raw) in cells)
         {

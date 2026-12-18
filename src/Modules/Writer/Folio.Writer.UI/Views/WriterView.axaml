@@ -1,0 +1,328 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Folio.Writer.UI.ViewModels"
+             xmlns:uiControls="using:Folio.UI.Controls"
+             x:Class="Folio.Writer.UI.Views.WriterView"
+             x:DataType="vm:WriterViewModel">
+  <UserControl.Styles>
+    <Style Selector="TextBox.writer-block">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Padding" Value="2,1" />
+      <Setter Property="MinHeight" Value="20" />
+      <Setter Property="CornerRadius" Value="0" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+      <Setter Property="AcceptsReturn" Value="True" />
+      <Setter Property="CaretBrush" Value="#0F172A" />
+      <Setter Property="SelectionBrush" Value="#BFDBFE" />
+      <Setter Property="SelectionForegroundBrush" Value="#0F172A" />
+    </Style>
+    <Style Selector="TextBox.writer-block /template/ Border#PART_BorderElement">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+    </Style>
+    <Style Selector="TextBox.writer-block:pointerover /template/ Border#PART_BorderElement">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+    </Style>
+    <Style Selector="TextBox.writer-block:focus /template/ Border#PART_BorderElement">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+    </Style>
+    <Style Selector="TextBox.writer-block:focus /template/ TextPresenter#PART_TextPresenter">
+      <Setter Property="CaretBrush" Value="#0F172A" />
+    </Style>
+    <Style Selector="TextBox.writer-block /template/ TextBlock#PART_Watermark">
+      <Setter Property="Foreground" Value="#94A3B8" />
+    </Style>
+
+    <Style Selector="TextBox.writer-cell">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Foreground" Value="#0F172A" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Padding" Value="8,6" />
+      <Setter Property="FontSize" Value="12.5" />
+      <Setter Property="MinHeight" Value="28" />
+      <Setter Property="CornerRadius" Value="0" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+      <Setter Property="CaretBrush" Value="#0F172A" />
+      <Setter Property="SelectionBrush" Value="#BFDBFE" />
+    </Style>
+    <Style Selector="TextBox.writer-cell /template/ Border#PART_BorderElement">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+    </Style>
+    <Style Selector="TextBox.writer-cell:pointerover /template/ Border#PART_BorderElement">
+      <Setter Property="Background" Value="#08000000" />
+      <Setter Property="BorderThickness" Value="0" />
+    </Style>
+    <Style Selector="TextBox.writer-cell:focus /template/ Border#PART_BorderElement">
+      <Setter Property="Background" Value="#126366F1" />
+      <Setter Property="BorderThickness" Value="0" />
+    </Style>
+
+    <Style Selector="Border.block-host">
+      <Setter Property="BorderBrush" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="2,0,0,0" />
+      <Setter Property="Padding" Value="8,0,0,0" />
+    </Style>
+    <Style Selector="Border.block-host.active">
+      <Setter Property="BorderBrush" Value="#446366F1" />
+    </Style>
+  </UserControl.Styles>
+
+  <Grid RowDefinitions="40,1,34,1,*">
+    <!-- Row 0: Primary Formatting Ribbon -->
+    <Border Grid.Row="0" Background="{DynamicResource FolioChromeBg}" Padding="12,0">
+      <Grid ColumnDefinitions="Auto,*,Auto">
+        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+          <Button Classes="toolbar"
+                  Classes.dirty="{Binding IsDirty}"
+                  Command="{Binding SaveCommand}"
+                  Padding="10,4"
+                  FontWeight="Medium"
+                  ToolTip.Tip="Save Word Document (Ctrl+S)">
+            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+              <uiControls:FolioIcon Data="{StaticResource IconSave}" Size="13" />
+              <TextBlock Text="Save" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+          <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" Margin="4,0" />
+
+          <ComboBox ItemsSource="{x:Static vm:WriterViewModel.StyleOptions}"
+                    SelectedItem="{Binding SelectedStyle}"
+                    Width="118"
+                    MinHeight="26"
+                    Padding="8,3"
+                    FontSize="11.5"
+                    VerticalAlignment="Center"
+                    ToolTip.Tip="Paragraph Style" />
+
+          <ComboBox ItemsSource="{x:Static vm:WriterViewModel.FontOptions}"
+                    SelectedItem="{Binding SelectedFont}"
+                    Width="112"
+                    MinHeight="26"
+                    Padding="8,3"
+                    FontSize="11.5"
+                    VerticalAlignment="Center"
+                    ToolTip.Tip="Font Family" />
+
+          <ComboBox ItemsSource="{x:Static vm:WriterViewModel.FontSizeOptions}"
+                    SelectedItem="{Binding SelectedFontSize}"
+                    Width="62"
+                    MinHeight="26"
+                    Padding="8,3"
+                    FontSize="11.5"
+                    VerticalAlignment="Center"
+                    ToolTip.Tip="Font Size (pt)" />
+
+          <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" Margin="4,0" />
+
+          <Button Classes="toolbar" Classes.active="{Binding IsBold}" Command="{Binding ToggleBoldCommand}"
+                  Content="B" FontWeight="Bold" FontSize="12" Width="26" Padding="0" ToolTip.Tip="Bold (Ctrl+B)" />
+          <Button Classes="toolbar" Classes.active="{Binding IsItalic}" Command="{Binding ToggleItalicCommand}"
+                  Content="I" FontStyle="Italic" FontSize="12" Width="26" Padding="0" ToolTip.Tip="Italic (Ctrl+I)" />
+          <Button Classes="toolbar" Classes.active="{Binding IsUnderline}" Command="{Binding ToggleUnderlineCommand}"
+                  Width="26" Padding="0" ToolTip.Tip="Underline (Ctrl+U)">
+            <TextBlock Text="U" FontSize="12" TextDecorations="Underline" />
+          </Button>
+          <Button Classes="toolbar" Classes.active="{Binding IsStrikethrough}" Command="{Binding ToggleStrikethroughCommand}"
+                  Width="26" Padding="0" ToolTip.Tip="Strikethrough">
+            <TextBlock Text="S" FontSize="12" TextDecorations="Strikethrough" />
+          </Button>
+
+          <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" Margin="4,0" />
+
+          <Button Classes="toolbar" Classes.active="{Binding IsAlignLeft}" Command="{Binding SetAlignmentCommand}" CommandParameter="Left"
+                  Width="26" Padding="0" ToolTip.Tip="Align Left">
+            <uiControls:FolioIcon Data="{StaticResource IconAlignLeft}" Size="13" />
+          </Button>
+          <Button Classes="toolbar" Classes.active="{Binding IsAlignCenter}" Command="{Binding SetAlignmentCommand}" CommandParameter="Center"
+                  Width="26" Padding="0" ToolTip.Tip="Align Center">
+            <uiControls:FolioIcon Data="{StaticResource IconAlignCenter}" Size="13" />
+          </Button>
+          <Button Classes="toolbar" Classes.active="{Binding IsAlignRight}" Command="{Binding SetAlignmentCommand}" CommandParameter="Right"
+                  Width="26" Padding="0" ToolTip.Tip="Align Right">
+            <uiControls:FolioIcon Data="{StaticResource IconAlignRight}" Size="13" />
+          </Button>
+
+          <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" Margin="4,0" />
+
+          <!-- Ink Color Swatches -->
+          <Button Classes="toolbar" Command="{Binding SetColorCommand}" CommandParameter="#111827" Width="22" Height="22" MinHeight="22" Padding="0" ToolTip.Tip="Ink Black">
+            <Ellipse Width="11" Height="11" Fill="#111827" Stroke="#64748B" StrokeThickness="1" />
+          </Button>
+          <Button Classes="toolbar" Command="{Binding SetColorCommand}" CommandParameter="#475569" Width="22" Height="22" MinHeight="22" Padding="0" ToolTip.Tip="Slate Gray">
+            <Ellipse Width="11" Height="11" Fill="#475569" />
+          </Button>
+          <Button Classes="toolbar" Command="{Binding SetColorCommand}" CommandParameter="#1D4ED8" Width="22" Height="22" MinHeight="22" Padding="0" ToolTip.Tip="Royal Blue">
+            <Ellipse Width="11" Height="11" Fill="#1D4ED8" />
+          </Button>
+          <Button Classes="toolbar" Command="{Binding SetColorCommand}" CommandParameter="#4F46E5" Width="22" Height="22" MinHeight="22" Padding="0" ToolTip.Tip="Indigo">
+            <Ellipse Width="11" Height="11" Fill="#4F46E5" />
+          </Button>
+          <Button Classes="toolbar" Command="{Binding SetColorCommand}" CommandParameter="#B91C1C" Width="22" Height="22" MinHeight="22" Padding="0" ToolTip.Tip="Crimson">
+            <Ellipse Width="11" Height="11" Fill="#B91C1C" />
+          </Button>
+        </StackPanel>
+
+        <!-- Right: Export PDF + Telemetry -->
+        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+          <Button Classes="toolbar" Command="{Binding ExportPdfCommand}" Padding="8,4" ToolTip.Tip="Export .docx to A4 PDF">
+            <StackPanel Orientation="Horizontal" Spacing="5">
+              <uiControls:FolioIcon Data="{StaticResource IconFilePdf}" Size="13" />
+              <TextBlock Text="Export PDF" FontSize="12" />
+            </StackPanel>
+          </Button>
+          <Border Background="{DynamicResource FolioSurfaceBg}"
+                  BorderBrush="{DynamicResource FolioBorderBrush}"
+                  BorderThickness="1"
+                  CornerRadius="6"
+                  Padding="9,4"
+                  VerticalAlignment="Center">
+            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+              <Ellipse Width="6" Height="6" Fill="#6366F1" VerticalAlignment="Center" />
+              <TextBlock Text="{Binding TelemetryText}" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" />
+            </StackPanel>
+          </Border>
+        </StackPanel>
+      </Grid>
+    </Border>
+
+    <Border Grid.Row="1" Background="{DynamicResource FolioBorderBrush}" />
+
+    <!-- Row 2: Insert & Block Structure Bar -->
+    <Border Grid.Row="2" Background="{DynamicResource FolioSurfaceBg}" Padding="12,0">
+      <Grid ColumnDefinitions="Auto,*,Auto">
+        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+          <TextBlock Text="INSERT" FontSize="9.5" FontWeight="SemiBold" LetterSpacing="0.8"
+                     Foreground="{DynamicResource FolioTextMuted}" VerticalAlignment="Center" Margin="0,0,6,0" />
+          <Button Classes="toolbar" Command="{Binding InsertParagraphCommand}" Content="Paragraph" FontSize="11" MinHeight="24" Padding="8,2" />
+          <Button Classes="toolbar" Command="{Binding InsertHeadingCommand}" Content="Heading" FontSize="11" MinHeight="24" Padding="8,2" />
+          <Button Classes="toolbar" Command="{Binding InsertBulletCommand}" Content="• Bullet" FontSize="11" MinHeight="24" Padding="8,2" />
+          <Button Classes="toolbar" Command="{Binding InsertNumberedCommand}" Content="1. Numbered" FontSize="11" MinHeight="24" Padding="8,2" />
+          <Button Classes="toolbar" Command="{Binding InsertQuoteCommand}" Content="Quote" FontSize="11" MinHeight="24" Padding="8,2" />
+          <Button Classes="toolbar" Command="{Binding InsertTableCommand}" MinHeight="24" Padding="8,2">
+            <StackPanel Orientation="Horizontal" Spacing="4">
+              <uiControls:FolioIcon Data="{StaticResource IconTable}" Size="12" />
+              <TextBlock Text="Table" FontSize="11" />
+            </StackPanel>
+          </Button>
+          <Button Classes="toolbar" Command="{Binding InsertDividerCommand}" Content="Divider" FontSize="11" MinHeight="24" Padding="8,2" />
+
+          <StackPanel Orientation="Horizontal" Spacing="3" IsVisible="{Binding IsActiveTable}" Margin="8,0,0,0">
+            <Border Width="1" Height="14" Background="{DynamicResource FolioBorderBrush}" Margin="0,0,5,0" />
+            <Button Classes="toolbar" Command="{Binding AddTableRowCommand}" Content="+ Row" FontSize="11" MinHeight="24" Padding="7,2" />
+            <Button Classes="toolbar" Command="{Binding AddTableColumnCommand}" Content="+ Column" FontSize="11" MinHeight="24" Padding="7,2" />
+          </StackPanel>
+        </StackPanel>
+
+        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+          <Button Classes="toolbar" Command="{Binding MoveBlockUpCommand}" Width="24" MinHeight="24" Padding="0" ToolTip.Tip="Move Block Up">
+            <uiControls:FolioIcon Data="{StaticResource IconChevronUp}" Size="12" />
+          </Button>
+          <Button Classes="toolbar" Command="{Binding MoveBlockDownCommand}" Width="24" MinHeight="24" Padding="0" ToolTip.Tip="Move Block Down">
+            <uiControls:FolioIcon Data="{StaticResource IconChevronDown}" Size="12" />
+          </Button>
+          <Button Classes="toolbar" Command="{Binding DeleteBlockCommand}" Width="24" MinHeight="24" Padding="0" ToolTip.Tip="Delete Block">
+            <uiControls:FolioIcon Data="{StaticResource IconTrash}" Size="12" />
+          </Button>
+        </StackPanel>
+      </Grid>
+    </Border>
+
+    <Border Grid.Row="3" Background="{DynamicResource FolioBorderBrush}" />
+
+    <!-- Row 4: White A4 Paper Canvas -->
+    <ScrollViewer Grid.Row="4"
+                  Background="{DynamicResource FolioCanvasBg}"
+                  VerticalScrollBarVisibility="Auto"
+                  HorizontalScrollBarVisibility="Auto">
+      <Border Width="794"
+              MinHeight="1040"
+              Margin="36,28,36,48"
+              Padding="62,56"
+              Background="#FFFFFF"
+              CornerRadius="2"
+              BoxShadow="0 10 36 0 #44000000"
+              HorizontalAlignment="Center"
+              VerticalAlignment="Top">
+        <ItemsControl x:Name="BlocksHost" ItemsSource="{Binding Blocks}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:WriterBlockViewModel">
+              <Border Classes="block-host"
+                      Classes.active="{Binding IsActive}"
+                      Margin="{Binding BlockMargin}"
+                      PointerPressed="OnBlockPointerPressed">
+                <Panel>
+                  <!-- Text-based block (Title, Subtitle, Heading, Paragraph, Quote, List) -->
+                  <Border IsVisible="{Binding IsTextBlock}"
+                          BorderBrush="#6366F1"
+                          BorderThickness="{Binding QuoteBorderThickness}"
+                          Padding="{Binding QuotePadding}">
+                    <Grid ColumnDefinitions="Auto,*">
+                      <TextBlock Grid.Column="0"
+                                 IsVisible="{Binding IsListItem}"
+                                 Text="{Binding ListMarker}"
+                                 FontFamily="{Binding AvaloniaFontFamily}"
+                                 FontSize="{Binding DisplayFontSize}"
+                                 Foreground="{Binding AvaloniaForeground}"
+                                 Width="20"
+                                 Margin="0,2,4,0"
+                                 VerticalAlignment="Top" />
+                      <TextBox Grid.Column="1"
+                               Classes="writer-block"
+                               Text="{Binding Text}"
+                               Watermark="{Binding Watermark}"
+                               FontFamily="{Binding AvaloniaFontFamily}"
+                               FontSize="{Binding DisplayFontSize}"
+                               LineHeight="{Binding DisplayLineHeight}"
+                               FontWeight="{Binding AvaloniaFontWeight}"
+                               FontStyle="{Binding AvaloniaFontStyle}"
+                               Foreground="{Binding AvaloniaForeground}"
+                               TextAlignment="{Binding AvaloniaTextAlignment}"
+                               GotFocus="OnBlockTextBoxGotFocus" />
+                    </Grid>
+                  </Border>
+
+                  <!-- Horizontal Divider -->
+                  <Border IsVisible="{Binding IsDivider}"
+                          Height="14"
+                          Background="Transparent">
+                    <Border Height="1" Background="#CBD5E1" VerticalAlignment="Center" />
+                  </Border>
+
+                  <!-- Editable Table -->
+                  <Border IsVisible="{Binding IsTable}"
+                          BorderBrush="#CBD5E1"
+                          BorderThickness="1,1,0,0"
+                          CornerRadius="2">
+                    <ItemsControl ItemsSource="{Binding TableCells}">
+                      <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                          <UniformGrid Columns="{Binding ColumnCount}" />
+                        </ItemsPanelTemplate>
+                      </ItemsControl.ItemsPanel>
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:WriterTableCellViewModel">
+                          <Border Background="{Binding CellBackground}"
+                                  BorderBrush="#CBD5E1"
+                                  BorderThickness="0,0,1,1">
+                            <TextBox Classes="writer-cell"
+                                     Text="{Binding Value}"
+                                     FontWeight="{Binding CellFontWeight}"
+                                     GotFocus="OnTableCellGotFocus" />
+                          </Border>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </Border>
+                </Panel>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </Border>
+    </ScrollViewer>
+  </Grid>
+</UserControl>

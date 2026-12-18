@@ -181,6 +181,48 @@ public sealed class DocToPdfConverter(string sourceExtension) : IDocumentConvert
                         gfx.DrawLine(new XPen(XColor.FromArgb(209, 213, 219), 0.8), margin, y, pageW - margin, y);
                         y += 10;
                         break;
+
+                    case TaskListBlock tl:
+                        foreach (var item in tl.Items)
+                        {
+                            EnsureSpace(16);
+                            gfx.DrawString(item.IsChecked ? "[x]" : "[ ]", codeFont, primaryBrush, new XPoint(margin + 2, y + 1), XStringFormats.TopLeft);
+                            DrawWrappedText(MarkdownParser.ToPlainText(item.Inlines), bodyFont, item.IsChecked ? mutedBrush : primaryBrush, margin + 22, contentW - 22, 16);
+                            y += 2;
+                        }
+                        y += 6;
+                        break;
+
+                    case TableBlock tb:
+                    {
+                        var cols = Math.Max(1, tb.Headers.Count);
+                        var colW = contentW / cols;
+                        const double rowH = 19;
+                        var gridPen = new XPen(XColor.FromArgb(209, 213, 219), 0.6);
+                        var boldCell = new XFont("FolioSans", 9, XFontStyleEx.Bold);
+                        var regCell = new XFont("FolioSans", 9, XFontStyleEx.Regular);
+                        EnsureSpace(rowH * 2);
+                        gfx.DrawRectangle(gridPen, new XSolidBrush(XColor.FromArgb(243, 244, 246)), margin, y, contentW, rowH);
+                        for (var c = 0; c < cols; c++)
+                        {
+                            gfx.DrawRectangle(gridPen, margin + c * colW, y, colW, rowH);
+                            gfx.DrawString(MarkdownParser.ToPlainText(MarkdownParser.ParseInlines(tb.Headers[c])), boldCell, primaryBrush, new XRect(margin + c * colW + 4, y, colW - 8, rowH), XStringFormats.CenterLeft);
+                        }
+                        y += rowH;
+                        foreach (var row in tb.Rows)
+                        {
+                            EnsureSpace(rowH);
+                            for (var c = 0; c < cols; c++)
+                            {
+                                gfx.DrawRectangle(gridPen, margin + c * colW, y, colW, rowH);
+                                var txt = c < row.Count ? MarkdownParser.ToPlainText(MarkdownParser.ParseInlines(row[c])) : string.Empty;
+                                gfx.DrawString(txt, regCell, primaryBrush, new XRect(margin + c * colW + 4, y, colW - 8, rowH), XStringFormats.CenterLeft);
+                            }
+                            y += rowH;
+                        }
+                        y += 10;
+                        break;
+                    }
                 }
             }
 

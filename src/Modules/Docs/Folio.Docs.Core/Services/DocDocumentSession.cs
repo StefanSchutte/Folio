@@ -16,9 +16,19 @@ public static class SampleDocFactory
 
         ## Active Suite Modules
 
-        - **PDF Studio** — priority-queued `PDFium` render scheduler, bounded LRU cache, `Ctrl+F` search, annotations, and verified 240-DPI true redaction.
-        - **Folio Sheets** — hand-written formula lexer/parser, immutable AST, Kahn's-algorithm DAG recalculation, `#CYCLE!` detection, and CSV/`.fsheet` storage.
-        - **Folio Docs** — zero-dependency Markdown AST parser, live split-pane preview, formatting toolbar, and clean A4 PDF export.
+        | Module | Formats | Highlights |
+        | --- | --- | --- |
+        | **PDF Studio** | `.pdf` | `PDFium` scheduler, annotations, stamps, split, 240-DPI redaction |
+        | **Folio Sheets** | `.xlsx`, `.csv`, `.fsheet` | ~40 formulas, DAG recalculation, multi-sheet, styles, auto-sum |
+        | **Folio Writer** | `.docx` | Word-style A4 canvas, typography ribbon, tables, PDF export |
+        | **Folio Markdown** | `.md`, `.txt` | GFM parser, live outline, HTML5 & A4 PDF export |
+
+        ## Release Checklist
+
+        - [x] Multi-tab workspace with dedicated **Home** tab (`Ctrl+T`)
+        - [x] Universal printing (`Ctrl+P`) across all modules
+        - [x] Real `.xlsx` and `.docx` OpenXML interoperability
+        - [ ] **Folio Photos** image viewer & editor *(next release)*
 
         ## Shared Module Contract
 
@@ -65,6 +75,7 @@ public sealed class DocDocumentSession : IDocumentSession
     public string Content => _content;
     public bool IsDirty => !string.Equals(_content, _savedContent, StringComparison.Ordinal);
     public bool CanSave => true;
+    public bool CanPrint => true;
     public ICommandHistory CommandHistory { get; }
 
     public event EventHandler? StateChanged;
@@ -118,6 +129,16 @@ public sealed class DocDocumentSession : IDocumentSession
     public Task ExportPdfAsync(string destinationPath, CancellationToken cancellationToken = default)
         => Task.Run(() => DocToPdfConverter.ExportMarkdownToPdf(_content, Path.GetFileNameWithoutExtension(Title), destinationPath, cancellationToken), cancellationToken);
 
+    public Task ExportHtmlAsync(string destinationPath, CancellationToken cancellationToken = default)
+        => Task.Run(() => DocToHtmlExporter.Export(_content, Path.GetFileNameWithoutExtension(Title), destinationPath), cancellationToken);
+
+    public async Task<PrintableDocument?> PrepareForPrintAsync(CancellationToken cancellationToken = default)
+    {
+        var tempPdf = Path.Combine(Path.GetTempPath(), $"folio_print_{Guid.NewGuid():N}.pdf");
+        await ExportPdfAsync(tempPdf, cancellationToken);
+        return new PrintableDocument(tempPdf, DeleteAfterPrint: true);
+    }
+
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
 
@@ -127,8 +148,8 @@ public sealed class DocDocumentModule : IDocumentModule
     private static readonly string[] Extensions = [".md", ".txt"];
 
     public string ModuleId => Id;
-    public string DisplayName => "Folio Docs";
-    public string Description => "Markdown editor with live split-pane preview and A4 PDF export.";
+    public string DisplayName => "Folio Markdown";
+    public string Description => "Markdown editor with live split-pane preview, GFM tables, TOC, and A4 PDF/HTML export.";
     public IReadOnlyList<string> SupportedExtensions => Extensions;
 
     public Task<IDocumentSession> OpenAsync(string filePath, CancellationToken cancellationToken = default)

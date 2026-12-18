@@ -1,0 +1,463 @@
+using System.Collections.ObjectModel;
+using System.Globalization;
+using Avalonia.Threading;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Folio.Core.Abstractions;
+using Folio.UI.Abstractions;
+using Folio.Writer.Core.Models;
+using Folio.Writer.Core.Services;
+
+namespace Folio.Writer.UI.ViewModels;
+
+public sealed partial class WriterViewModel : ObservableObject, ISessionCommandContributor, IDisposable
+{
+    private readonly WriterDocumentSession _session;
+    private readonly IFileDialogService _fileDialogService;
+    private readonly Func<string, Task>? _openFileInShell;
+    private bool _syncingRibbon;
+
+    public static IReadOnlyList<string> StyleOptions { get; } =
+    [
+        "Paragraph",
+        "Title",
+        "Subtitle",
+        "Heading 1",
+        "Heading 2",
+        "Heading 3",
+        "Quote",
+        "Bullet List",
+        "Numbered List"
+    ];
+
+    public static IReadOnlyList<string> FontOptions { get; } =
+    [
+        "Segoe UI",
+        "Inter",
+        "Georgia",
+        "Times New Roman",
+        "Consolas"
+    ];
+
+    public static IReadOnlyList<double> FontSizeOptions { get; } =
+    [
+        9, 10, 10.5, 11.5, 12, 13.5, 14.5, 16, 18, 22, 26, 32
+    ];
+
+    [ObservableProperty]
+    private WriterBlockViewModel? _activeBlock;
+
+    [ObservableProperty]
+    private string _selectedStyle = "Paragraph";
+
+    [ObservableProperty]
+    private string _selectedFont = "Segoe UI";
+
+    [ObservableProperty]
+    private double _selectedFontSize = 11.5;
+
+    [ObservableProperty]
+    private bool _isBold;
+
+    [ObservableProperty]
+    private bool _isItalic;
+
+    [ObservableProperty]
+    private bool _isUnderline;
+
+    [ObservableProperty]
+    private bool _isStrikethrough;
+
+    [ObservableProperty]
+    private bool _isAlignLeft = true;
+
+    [ObservableProperty]
+    private bool _isAlignCenter;
+
+    [ObservableProperty]
+    private bool _isAlignRight;
+
+    [ObservableProperty]
+    private string _activeColorHex = "#111827";
+
+    [ObservableProperty]
+    private bool _isActiveTable;
+
+    [ObservableProperty]
+    private string _telemetryText = string.Empty;
+
+    public WriterViewModel(
+        WriterDocumentSession session,
+        IFileDialogService fileDialogService,
+        Func<string, Task>? openFileInShell = null)
+    {
+        _session = session;
+        _fileDialogService = fileDialogService;
+        _openFileInShell = openFileInShell;
+        _session.StateChanged += OnSessionStateChanged;
+
+        RebuildBlocks();
+        if (Blocks.Count > 0)
+            SelectBlock(Blocks[0]);
+        UpdateTelemetry();
+    }
+
+    public ObservableCollection<WriterBlockViewModel> Blocks { get; } = [];
+    public bool IsDirty => _session.IsDirty;
+
+    public event EventHandler<WriterBlockViewModel>? FocusBlockRequested;
+
+    private void RebuildBlocks()
+    {
+        Blocks.Clear();
+        if (_session.Model.Blocks.Count == 0)
+            _session.Model.Blocks.Add(WriterBlock.Create(WriterBlockKind.Paragraph));
+
+        foreach (var block in _session.Model.Blocks)
+            Blocks.Add(new WriterBlockViewModel(block, _session.Model.LineSpacing, OnDocumentMutated));
+
+        RefreshListMarkers();
+    }
+
+    public void SelectBlock(WriterBlockViewModel? block)
+    {
+        if (ReferenceEquals(ActiveBlock, block)) return;
+        if (ActiveBlock is not null) ActiveBlock.IsActive = false;
+        ActiveBlock = block;
+        if (ActiveBlock is not null) ActiveBlock.IsActive = true;
+        SyncRibbonFromActive();
+    }
+
+    private void SyncRibbonFromActive()
+    {
+        _syncingRibbon = true;
+        try
+        {
+            var m = ActiveBlock?.Model;
+            if (m is null)
+            {
+                IsActiveTable = false;
+                return;
+            }
+
+            SelectedStyle = m.Kind switch
+            {
+                WriterBlockKind.Title => "Title",
+                WriterBlockKind.Subtitle => "Subtitle",
+                WriterBlockKind.Heading1 => "Heading 1",
+                WriterBlockKind.Heading2 => "Heading 2",
+                WriterBlockKind.Heading3 => "Heading 3",
+                WriterBlockKind.Quote => "Quote",
+                WriterBlockKind.BulletItem => "Bullet List",
+                WriterBlockKind.NumberedItem => "Numbered List",
+                _ => "Paragraph"
+            };
+            SelectedFont = FontOptions.Contains(m.FontFamily) ? m.FontFamily : "Segoe UI";
+            SelectedFontSize = FontSizeOptions.Contains(m.FontSize) ? m.FontSize : m.FontSize;
+            IsBold = m.Bold;
+            IsItalic = m.Italic;
+            IsUnderline = m.Underline;
+            IsStrikethrough = m.Strikethrough;
+            IsAlignLeft = m.Alignment == WriterAlignment.Left;
+            IsAlignCenter = m.Alignment == WriterAlignment.Center;
+            IsAlignRight = m.Alignment == WriterAlignment.Right;
+            ActiveColorHex = m.TextColorHex;
+            IsActiveTable = m.Kind == WriterBlockKind.Table;
+        }
+        finally
+        {
+            _syncingRibbon = false;
+        }
+    }
+
+    partial void OnSelectedStyleChanged(string value)
+    {
+        if (_syncingRibbon || ActiveBlock is null || ActiveBlock.IsTable || ActiveBlock.IsDivider) return;
+        var kind = value switch
+        {
+            "Title" => WriterBlockKind.Title,
+            "Subtitle" => WriterBlockKind.Subtitle,
+            "Heading 1" => WriterBlockKind.Heading1,
+            "Heading 2" => WriterBlockKind.Heading2,
+            "Heading 3" => WriterBlockKind.Heading3,
+            "Quote" => WriterBlockKind.Quote,
+            "Bullet List" => WriterBlockKind.BulletItem,
+            "Numbered List" => WriterBlockKind.NumberedItem,
+            _ => WriterBlockKind.Paragraph
+        };
+        WriterBlock.ApplyKindDefaults(ActiveBlock.Model, kind);
+        ActiveBlock.RefreshVisuals();
+        RefreshListMarkers();
+        SyncRibbonFromActive();
+        OnDocumentMutated();
+    }
+
+    partial void OnSelectedFontChanged(string value)
+    {
+        if (_syncingRibbon || ActiveBlock is null || string.IsNullOrWhiteSpace(value)) return;
+        ActiveBlock.Model.FontFamily = value;
+        ActiveBlock.RefreshVisuals();
+        OnDocumentMutated();
+    }
+
+    partial void OnSelectedFontSizeChanged(double value)
+    {
+        if (_syncingRibbon || ActiveBlock is null || value < 7) return;
+        ActiveBlock.Model.FontSize = value;
+        ActiveBlock.RefreshVisuals();
+        OnDocumentMutated();
+    }
+
+    [RelayCommand]
+    public void ToggleBold()
+    {
+        if (ActiveBlock is null || !ActiveBlock.IsTextBlock) return;
+        ActiveBlock.Model.Bold = !ActiveBlock.Model.Bold;
+        IsBold = ActiveBlock.Model.Bold;
+        ActiveBlock.RefreshVisuals();
+        OnDocumentMutated();
+    }
+
+    [RelayCommand]
+    public void ToggleItalic()
+    {
+        if (ActiveBlock is null || !ActiveBlock.IsTextBlock) return;
+        ActiveBlock.Model.Italic = !ActiveBlock.Model.Italic;
+        IsItalic = ActiveBlock.Model.Italic;
+        ActiveBlock.RefreshVisuals();
+        OnDocumentMutated();
+    }
+
+    [RelayCommand]
+    public void ToggleUnderline()
+    {
+        if (ActiveBlock is null || !ActiveBlock.IsTextBlock) return;
+        ActiveBlock.Model.Underline = !ActiveBlock.Model.Underline;
+        IsUnderline = ActiveBlock.Model.Underline;
+        ActiveBlock.RefreshVisuals();
+        OnDocumentMutated();
+    }
+
+    [RelayCommand]
+    public void ToggleStrikethrough()
+    {
+        if (ActiveBlock is null || !ActiveBlock.IsTextBlock) return;
+        ActiveBlock.Model.Strikethrough = !ActiveBlock.Model.Strikethrough;
+        IsStrikethrough = ActiveBlock.Model.Strikethrough;
+        ActiveBlock.RefreshVisuals();
+        OnDocumentMutated();
+    }
+
+    [RelayCommand]
+    public void SetAlignment(string align)
+    {
+        if (ActiveBlock is null || !ActiveBlock.IsTextBlock) return;
+        var parsed = align switch
+        {
+            "Center" => WriterAlignment.Center,
+            "Right" => WriterAlignment.Right,
+            _ => WriterAlignment.Left
+        };
+        ActiveBlock.Model.Alignment = parsed;
+        ActiveBlock.RefreshVisuals();
+        SyncRibbonFromActive();
+        OnDocumentMutated();
+    }
+
+    [RelayCommand]
+    public void SetColor(string hex)
+    {
+        if (ActiveBlock is null || string.IsNullOrWhiteSpace(hex)) return;
+        ActiveBlock.Model.TextColorHex = hex;
+        ActiveColorHex = hex;
+        ActiveBlock.RefreshVisuals();
+        OnDocumentMutated();
+    }
+
+    [RelayCommand]
+    public void InsertParagraph() => InsertBlockAfterActive(WriterBlockKind.Paragraph);
+
+    [RelayCommand]
+    public void InsertHeading() => InsertBlockAfterActive(WriterBlockKind.Heading2);
+
+    [RelayCommand]
+    public void InsertBullet() => InsertBlockAfterActive(WriterBlockKind.BulletItem);
+
+    [RelayCommand]
+    public void InsertNumbered() => InsertBlockAfterActive(WriterBlockKind.NumberedItem);
+
+    [RelayCommand]
+    public void InsertQuote() => InsertBlockAfterActive(WriterBlockKind.Quote);
+
+    [RelayCommand]
+    public void InsertTable() => InsertBlockAfterActive(WriterBlockKind.Table);
+
+    [RelayCommand]
+    public void InsertDivider() => InsertBlockAfterActive(WriterBlockKind.Divider);
+
+    public void InsertBlockAfterActive(WriterBlockKind kind, string initialText = "")
+    {
+        var idx = ActiveBlock is not null ? Blocks.IndexOf(ActiveBlock) : Blocks.Count - 1;
+        if (idx < 0) idx = Blocks.Count - 1;
+
+        var model = WriterBlock.Create(kind, initialText);
+        if (ActiveBlock is not null)
+            model.FontFamily = ActiveBlock.Model.FontFamily;
+
+        var insertAt = idx + 1;
+        _session.Model.Blocks.Insert(insertAt, model);
+        var vm = new WriterBlockViewModel(model, _session.Model.LineSpacing, OnDocumentMutated);
+        Blocks.Insert(insertAt, vm);
+        RefreshListMarkers();
+        SelectBlock(vm);
+        OnDocumentMutated();
+        FocusBlockRequested?.Invoke(this, vm);
+    }
+
+    [RelayCommand]
+    public void AddTableRow()
+    {
+        if (ActiveBlock is null || !ActiveBlock.IsTable) return;
+        var cols = ActiveBlock.ColumnCount;
+        ActiveBlock.Model.TableRows.Add(Enumerable.Repeat(string.Empty, cols).ToList());
+        ActiveBlock.RebuildTableCells();
+        OnDocumentMutated();
+    }
+
+    [RelayCommand]
+    public void AddTableColumn()
+    {
+        if (ActiveBlock is null || !ActiveBlock.IsTable) return;
+        for (var r = 0; r < ActiveBlock.Model.TableRows.Count; r++)
+            ActiveBlock.Model.TableRows[r].Add(r == 0 ? string.Create(CultureInfo.InvariantCulture, $"Column {ActiveBlock.ColumnCount + 1}") : string.Empty);
+        ActiveBlock.RebuildTableCells();
+        OnDocumentMutated();
+    }
+
+    [RelayCommand]
+    public void MoveBlockUp()
+    {
+        if (ActiveBlock is null) return;
+        var idx = Blocks.IndexOf(ActiveBlock);
+        if (idx <= 0) return;
+        var vm = ActiveBlock;
+        var model = _session.Model.Blocks[idx];
+        _session.Model.Blocks.RemoveAt(idx);
+        _session.Model.Blocks.Insert(idx - 1, model);
+        Blocks.Move(idx, idx - 1);
+        RefreshListMarkers();
+        OnDocumentMutated();
+        FocusBlockRequested?.Invoke(this, vm);
+    }
+
+    [RelayCommand]
+    public void MoveBlockDown()
+    {
+        if (ActiveBlock is null) return;
+        var idx = Blocks.IndexOf(ActiveBlock);
+        if (idx < 0 || idx >= Blocks.Count - 1) return;
+        var vm = ActiveBlock;
+        var model = _session.Model.Blocks[idx];
+        _session.Model.Blocks.RemoveAt(idx);
+        _session.Model.Blocks.Insert(idx + 1, model);
+        Blocks.Move(idx, idx + 1);
+        RefreshListMarkers();
+        OnDocumentMutated();
+        FocusBlockRequested?.Invoke(this, vm);
+    }
+
+    [RelayCommand]
+    public void DeleteBlock()
+    {
+        if (ActiveBlock is null || Blocks.Count <= 1) return;
+        var idx = Blocks.IndexOf(ActiveBlock);
+        if (idx < 0) return;
+        _session.Model.Blocks.RemoveAt(idx);
+        Blocks.RemoveAt(idx);
+        var next = Blocks[Math.Max(0, idx - 1)];
+        SelectBlock(next);
+        RefreshListMarkers();
+        OnDocumentMutated();
+        FocusBlockRequested?.Invoke(this, next);
+    }
+
+    [RelayCommand]
+    public async Task SaveAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_session.FilePath))
+        {
+            await SaveAsAsync();
+            return;
+        }
+        await _session.SaveAsync();
+    }
+
+    [RelayCommand]
+    public async Task SaveAsAsync()
+    {
+        var dest = await _fileDialogService.ShowSaveFileAsync(_session.Title, ".docx");
+        if (string.IsNullOrWhiteSpace(dest)) return;
+        await _session.SaveAsAsync(dest);
+    }
+
+    [RelayCommand]
+    public async Task ExportPdfAsync()
+    {
+        var baseName = Path.GetFileNameWithoutExtension(_session.Title);
+        var dest = await _fileDialogService.ShowSaveFileAsync($"{baseName}.pdf", ".pdf");
+        if (string.IsNullOrWhiteSpace(dest)) return;
+        await _session.ExportPdfAsync(dest);
+        if (_openFileInShell is not null)
+            await _openFileInShell(dest);
+    }
+
+    private void RefreshListMarkers()
+    {
+        var num = 0;
+        foreach (var b in Blocks)
+        {
+            if (b.Model.Kind == WriterBlockKind.NumberedItem)
+            {
+                num++;
+                b.ListMarker = string.Create(CultureInfo.InvariantCulture, $"{num}.");
+            }
+            else
+            {
+                num = 0;
+                b.ListMarker = b.Model.Kind == WriterBlockKind.BulletItem ? "•" : string.Empty;
+            }
+        }
+    }
+
+    private void OnDocumentMutated()
+    {
+        _session.MarkDirty();
+        UpdateTelemetry();
+    }
+
+    private void UpdateTelemetry()
+    {
+        var stats = _session.Model.ComputeStats();
+        var pageLabel = stats.EstimatedPages == 1 ? "1 page" : string.Create(CultureInfo.InvariantCulture, $"{stats.EstimatedPages} pages");
+        TelemetryText = string.Create(CultureInfo.InvariantCulture, $"{stats.Words} words · {pageLabel}");
+    }
+
+    private void OnSessionStateChanged(object? sender, EventArgs e)
+    {
+        Dispatcher.UIThread.Post(() => OnPropertyChanged(nameof(IsDirty)));
+    }
+
+    public IReadOnlyList<SuiteCommand> GetContextualCommands() =>
+    [
+        new("writer.heading", "Writer: Insert Heading", "Writer", null, _ => { InsertHeading(); return Task.CompletedTask; }),
+        new("writer.table", "Writer: Insert Table", "Writer", null, _ => { InsertTable(); return Task.CompletedTask; }),
+        new("writer.divider", "Writer: Insert Divider", "Writer", null, _ => { InsertDivider(); return Task.CompletedTask; }),
+        new("writer.quote", "Writer: Insert Quote", "Writer", null, _ => { InsertQuote(); return Task.CompletedTask; }),
+        new("writer.exportPdf", "Export Word Document to PDF...", "Writer", null, _ => ExportPdfAsync())
+    ];
+
+    public void Dispose()
+    {
+        _session.StateChanged -= OnSessionStateChanged;
+    }
+}

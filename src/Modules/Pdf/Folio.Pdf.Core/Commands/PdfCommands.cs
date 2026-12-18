@@ -103,6 +103,9 @@ public sealed class AddAnnotationCommand(PdfPageInfo page, PdfAnnotation annotat
     {
         HighlightAnnotation => "Add highlight",
         RectAnnotation => "Add rectangle",
+        EllipseAnnotation => "Add ellipse",
+        ArrowAnnotation => "Add arrow",
+        StampAnnotation s => $"Add stamp ({s.Label})",
         TextAnnotation => "Add text note",
         InkAnnotation => "Add ink stroke",
         RedactionAnnotation => "Mark redaction",
@@ -133,5 +136,69 @@ public sealed class RemoveAnnotationCommand(PdfPageInfo page, PdfAnnotation anno
             page.Annotations.Insert(_removedIndex, annotation);
         else
             page.Annotations.Add(annotation);
+    }
+}
+
+public sealed class MoveAnnotationCommand(PdfPageInfo page, string annotationId, double deltaX, double deltaY) : IUndoableCommand
+{
+    public string Description => "Move annotation";
+
+    public void Execute() => Shift(deltaX, deltaY);
+    public void Undo() => Shift(-deltaX, -deltaY);
+
+    private void Shift(double dx, double dy)
+    {
+        var idx = page.Annotations.FindIndex(a => a.Id == annotationId);
+        if (idx < 0) return;
+
+        page.Annotations[idx] = page.Annotations[idx] switch
+        {
+            HighlightAnnotation h => h with { Rect = OffsetRect(h.Rect, dx, dy) },
+            RectAnnotation r => r with { Rect = OffsetRect(r.Rect, dx, dy) },
+            EllipseAnnotation e => e with { Rect = OffsetRect(e.Rect, dx, dy) },
+            RedactionAnnotation d => d with { Rect = OffsetRect(d.Rect, dx, dy) },
+            TextAnnotation t => t with { X = Math.Clamp(t.X + dx, 0, 0.98), Y = Math.Clamp(t.Y + dy, 0, 0.98) },
+            StampAnnotation s => s with { X = Math.Clamp(s.X + dx, 0, 0.95), Y = Math.Clamp(s.Y + dy, 0, 0.95) },
+            ArrowAnnotation a => a with
+            {
+                Start = new NormalizedPoint(Math.Clamp(a.Start.X + dx, 0, 1), Math.Clamp(a.Start.Y + dy, 0, 1)),
+                End = new NormalizedPoint(Math.Clamp(a.End.X + dx, 0, 1), Math.Clamp(a.End.Y + dy, 0, 1))
+            },
+            InkAnnotation ink => ink with
+            {
+                Points = ink.Points.Select(p => new NormalizedPoint(Math.Clamp(p.X + dx, 0, 1), Math.Clamp(p.Y + dy, 0, 1))).ToArray()
+            },
+            var other => other
+        };
+    }
+
+    private static NormalizedRect OffsetRect(NormalizedRect r, double dx, double dy) => new(
+        Math.Clamp(r.X + dx, 0, Math.Max(0, 1 - r.Width)),
+        Math.Clamp(r.Y + dy, 0, Math.Max(0, 1 - r.Height)),
+        r.Width,
+        r.Height);
+}
+
+public sealed class UpdateMetadataCommand(PdfDocumentModel model, string? title, string? author, string? subject) : IUndoableCommand
+{
+    private PdfDocumentMetadata? _previous;
+
+    public string Description => "Update document metadata";
+
+    public void Execute()
+    {
+        _previous = model.Metadata;
+        model.Metadata = model.Metadata with
+        {
+            Title = string.IsNullOrWhiteSpace(title) ? null : title.Trim(),
+            Author = string.IsNullOrWhiteSpace(author) ? null : author.Trim(),
+            Subject = string.IsNullOrWhiteSpace(subject) ? null : subject.Trim()
+        };
+    }
+
+    public void Undo()
+    {
+        if (_previous is not null)
+            model.Metadata = _previous;
     }
 }

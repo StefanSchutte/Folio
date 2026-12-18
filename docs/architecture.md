@@ -2,26 +2,30 @@
 
 ## High-Level Module Graph
 
-Every suite module is split into a **UI-agnostic `*.Core` engine** and a **thin `*.UI` Avalonia module**. Sibling modules never reference each other directly — cross-suite workflows (such as exporting a spreadsheet to PDF and opening it in PDF Studio) flow through `Folio.Core` contracts (`IDocumentModule`, `IDocumentConverter`, `IDocumentSession`) composed at startup in `Folio.Desktop`.
+Every suite module is split into a **UI-agnostic `*.Core` engine** and a **thin `*.UI` Avalonia module**. Sibling modules never reference each other directly — cross-suite workflows (such as exporting a `.xlsx` workbook or `.docx` proposal to PDF and opening it in PDF Studio, or printing any active tab via `Ctrl+P`) flow through `Folio.Core` contracts (`IDocumentModule`, `IDocumentConverter`, `IDocumentSession`, `IPrintService`) composed at startup in `Folio.Desktop`.
 
 ```mermaid
 flowchart TD
-    Shell["Folio.Desktop (DI Host + Shell)"]
-    UI["Folio.UI (Themes, Tabs, Ctrl+K Palette)"]
+    Shell["Folio.Desktop (DI Host, Shell, SystemPrintService)"]
+    UI["Folio.UI (Themes, Tabs, Home Tab, Ctrl+K Palette)"]
     Core["Folio.Core (Contracts, Undo/Redo, Registries)"]
 
     PdfUI["Folio.Pdf.UI"]
     PdfCore["Folio.Pdf.Core (Render Scheduler, LRU, Writer, Search)"]
 
-    SheetsUI["Folio.Sheets.UI (Virtualized Grid, Formula Bar)"]
-    SheetsCore["Folio.Sheets.Core (Lexer/Parser, AST, DAG, CSV/.fsheet)"]
+    SheetsUI["Folio.Sheets.UI (Virtualized Grid, Ribbon, Sheet Tabs)"]
+    SheetsCore["Folio.Sheets.Core (AST, DAG, ~40 Fns, ClosedXML .xlsx)"]
 
-    DocsUI["Folio.Docs.UI (Split Editor, Live Preview)"]
-    DocsCore["Folio.Docs.Core (Markdown AST, Stats, PDF Export)"]
+    WriterUI["Folio.Writer.UI (A4 Paper Canvas, Word Ribbon)"]
+    WriterCore["Folio.Writer.Core (Block Model, OpenXML .docx, PDF Export)"]
+
+    DocsUI["Folio.Docs.UI (Split Editor, TOC, Live Preview)"]
+    DocsCore["Folio.Docs.Core (GFM AST, HTML5 & PDF Export)"]
 
     Shell --> UI
     Shell --> PdfUI
     Shell --> SheetsUI
+    Shell --> WriterUI
     Shell --> DocsUI
     UI --> Core
     PdfUI --> PdfCore
@@ -30,6 +34,9 @@ flowchart TD
     SheetsUI --> SheetsCore
     SheetsUI --> UI
     SheetsCore --> Core
+    WriterUI --> WriterCore
+    WriterUI --> UI
+    WriterCore --> Core
     DocsUI --> DocsCore
     DocsUI --> UI
     DocsCore --> Core
@@ -44,15 +51,18 @@ flowchart TD
 
 ### 2. Pinning `PDFsharp` to `6.2.4`
 * **Problem:** `PDFsharp 6.5.0` switched from MIT to dual **AGPL-3.0 / Commercial** licensing and throws `PdfSharpLicenseException` at runtime without a license key.
-* **Decision:** Pin `PDFsharp` to `6.2.4` (the final pure MIT release) in `Directory.Packages.props`, keeping the entire dependency tree strictly permissive (MIT / Apache 2.0 / BSD).
+* **Decision:** Pin `PDFsharp` to `6.2.4` (the final pure MIT release) in `Directory.Packages.props`, alongside MIT-licensed `ClosedXML` (`0.105.1`) and `DocumentFormat.OpenXml` (`3.5.1`), keeping the entire dependency tree strictly permissive (MIT / Apache 2.0 / BSD).
 
 ### 3. Verified High-DPI Burn-In Redaction (Not a Fake Black Box)
 * **Problem:** Drawing a black rectangle over PDF text leaves the underlying text stream copy-pasteable and searchable.
 * **Decision:** On save, only pages containing `RedactionAnnotation`s are rendered at 240 DPI (serialized safely through `IPdfRenderScheduler`), masked pixels are permanently zeroed in the BGRA buffer, and those pages are rebuilt as PNG-backed pages — while all untouched pages remain 100% vector. An automated `PdfPig` integration test verifies redacted strings cannot be extracted.
 
 ### 4. From-Scratch Formula Engine & Incremental DAG Recalculation
-* **Problem:** Wrapping a large spreadsheet library hides algorithmic complexity.
-* **Decision:** `Folio.Sheets.Core` implements its own lexer, recursive-descent parser (with operator precedence and right-associative `^`), immutable `record` AST, `DependencyGraph` (Kahn's algorithm topological sort on only the affected subgraph), cycle detection (`#CYCLE!` with automatic recovery when broken), and sparse cell storage.
+* **Problem:** Wrapping a large spreadsheet engine hides algorithmic complexity, while users still expect real Excel `.xlsx` files.
+* **Decision:** `Folio.Sheets.Core` owns its own lexer, recursive-descent parser (with operator precedence and right-associative `^`), immutable `record` AST, ~40-function evaluator, `DependencyGraph` (Kahn's algorithm topological sort on only the affected subgraph), cycle detection (`#CYCLE!` with automatic recovery), and sparse cell/style storage. `ClosedXML` is used strictly at the I/O boundary (`SheetSerializer`) to load/save real multi-sheet `.xlsx` workbooks via streams (so atomic `.folio.tmp` → `File.Move` remains intact).
 
-### 5. Zero-Dependency Markdown AST & Cross-Suite PDF Export
-* **Decision:** `Folio.Docs.Core` implements a lightweight, deterministic Markdown block/inline AST parser shared between the live Avalonia `MarkdownPreviewControl` and `DocToPdfConverter` (A4 PDF export via `PDFsharp`). Just like `Folio.Sheets`, it registers an `IDocumentConverter` against `Folio.Core` and never references `Folio.Pdf`.
+### 5. Separate `Folio Writer` (`.docx`) and `Folio Markdown` (`.md`)
+* **Decision:** Rather than overloading a Markdown editor with Word metaphors, `Folio.Docs` was focused on GitHub-Flavored Markdown (GFM tables, task lists, TOC outline, HTML5 & PDF export), while `Folio.Writer` provides a dedicated block-based A4 page canvas backed by `DocumentFormat.OpenXml` for standard `.docx` interoperability (styles, numbering definitions, typography, and tables).
+
+### 6. Universal Printing & Home Tab Sentinel
+* **Decision:** `IDocumentSession.PrepareForPrintAsync()` returns a `PrintableDocument(PdfFilePath, DeleteAfterPrint)` so `MainWindowViewModel` can print any module uniformly without knowing its format. Similarly, `HomeDocumentSession` is a lightweight sentinel session (`folio.home`) so the Welcome view lives inside the standard tab strip and is cleanly replaced in place when a file or template is opened from it.

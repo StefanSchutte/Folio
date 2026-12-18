@@ -1,8 +1,10 @@
+using System.Collections.ObjectModel;
 using System.Globalization;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Folio.Core.Abstractions;
+using Folio.Docs.Core.Models;
 using Folio.Docs.Core.Parsing;
 using Folio.Docs.Core.Services;
 using Folio.UI.Abstractions;
@@ -38,6 +40,11 @@ public sealed partial class DocViewModel : ObservableObject, ISessionCommandCont
 
     [ObservableProperty]
     private string _telemetryText = string.Empty;
+
+    [ObservableProperty]
+    private bool _isTocVisible;
+
+    public ObservableCollection<TocHeading> TocHeadings { get; } = [];
 
     public DocViewModel(
         DocDocumentSession session,
@@ -96,6 +103,18 @@ public sealed partial class DocViewModel : ObservableObject, ISessionCommandCont
     }
 
     [RelayCommand]
+    public void ToggleToc() => IsTocVisible = !IsTocVisible;
+
+    [RelayCommand]
+    public async Task ExportHtmlAsync()
+    {
+        var baseName = Path.GetFileNameWithoutExtension(_session.Title);
+        var dest = await _fileDialogService.ShowSaveFileAsync($"{baseName}.html", ".html");
+        if (string.IsNullOrWhiteSpace(dest)) return;
+        await _session.ExportHtmlAsync(dest);
+    }
+
+    [RelayCommand]
     public async Task ExportPdfAsync()
     {
         var baseName = Path.GetFileNameWithoutExtension(_session.Title);
@@ -122,14 +141,20 @@ public sealed partial class DocViewModel : ObservableObject, ISessionCommandCont
         var stats = MarkdownParser.ComputeStats(Content ?? string.Empty);
         var minLabel = stats.ReadingMinutes <= 1 ? "1 min read" : string.Create(CultureInfo.InvariantCulture, $"{stats.ReadingMinutes} min read");
         TelemetryText = string.Create(CultureInfo.InvariantCulture, $"{stats.Words} words · {minLabel}");
+
+        TocHeadings.Clear();
+        foreach (var h in MarkdownParser.ExtractToc(Content ?? string.Empty))
+            TocHeadings.Add(h);
     }
 
     public IReadOnlyList<SuiteCommand> GetContextualCommands() =>
     [
-        new("docs.split", "Docs: Split View", "Docs", null, _ => { ViewMode = DocViewMode.Split; return Task.CompletedTask; }),
-        new("docs.editor", "Docs: Editor Only", "Docs", null, _ => { ViewMode = DocViewMode.Editor; return Task.CompletedTask; }),
-        new("docs.preview", "Docs: Preview Only", "Docs", null, _ => { ViewMode = DocViewMode.Preview; return Task.CompletedTask; }),
-        new("docs.exportPdf", "Export Document to PDF...", "Docs", null, _ => ExportPdfAsync())
+        new("docs.split", "Markdown: Split View", "Markdown", null, _ => { ViewMode = DocViewMode.Split; return Task.CompletedTask; }),
+        new("docs.editor", "Markdown: Editor Only", "Markdown", null, _ => { ViewMode = DocViewMode.Editor; return Task.CompletedTask; }),
+        new("docs.preview", "Markdown: Preview Only", "Markdown", null, _ => { ViewMode = DocViewMode.Preview; return Task.CompletedTask; }),
+        new("docs.toc", "Markdown: Toggle Outline", "Markdown", null, _ => { ToggleToc(); return Task.CompletedTask; }),
+        new("docs.exportHtml", "Export Markdown to HTML...", "Markdown", null, _ => ExportHtmlAsync()),
+        new("docs.exportPdf", "Export Markdown to PDF...", "Markdown", null, _ => ExportPdfAsync())
     ];
 
     public void Dispose()

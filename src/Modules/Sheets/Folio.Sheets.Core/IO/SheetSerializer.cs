@@ -1,29 +1,39 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using ClosedXML.Excel;
 using Folio.Sheets.Core.Engine;
 using Folio.Sheets.Core.Models;
 
 namespace Folio.Sheets.Core.IO;
 
 /// <summary>
-/// Reads and atomically writes spreadsheets in RFC-4180 CSV or formula-preserving .fsheet JSON.
+/// Reads and atomically writes spreadsheets in Excel (.xlsx via ClosedXML),
+/// RFC-4180 CSV, or formula-preserving .fsheet JSON.
 /// </summary>
 public static class SheetSerializer
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
-    private sealed record SheetFileDto(string Name, Dictionary<string, string> Cells);
+    private sealed record SheetDto(string Name, Dictionary<string, string> Cells, Dictionary<string, CellStyle>? Styles = null);
+    private sealed record WorkbookDto(List<SheetDto> Sheets);
 
-    public static SheetModel Load(string filePath)
+    public static SheetModel Load(string filePath) => LoadWorkbook(filePath)[0];
+
+    public static List<SheetModel> LoadWorkbook(string filePath)
     {
         var ext = Path.GetExtension(filePath);
+        if (string.Equals(ext, ".xlsx", StringComparison.OrdinalIgnoreCase))
+            return LoadXlsx(filePath);
         if (string.Equals(ext, ".fsheet", StringComparison.OrdinalIgnoreCase))
-            return LoadJson(filePath);
+            return LoadJsonWorkbook(filePath);
 
-        return LoadCsv(filePath);
+        return [LoadCsv(filePath)];
     }
 
-    public static void Save(SheetModel model, string destinationPath)
+    public static void Save(SheetModel model, string destinationPath) => SaveWorkbook([model], destinationPath);
+
+    public static void SaveWorkbook(IReadOnlyList<SheetModel> sheets, string destinationPath)
     {
         var fullDest = Path.GetFullPath(destinationPath);
         var dir = Path.GetDirectoryName(fullDest) ?? ".";
@@ -33,10 +43,12 @@ public static class SheetSerializer
         try
         {
             var ext = Path.GetExtension(fullDest);
-            if (string.Equals(ext, ".fsheet", StringComparison.OrdinalIgnoreCase))
-                WriteJson(model, tempPath);
+            if (string.Equals(ext, ".xlsx", StringComparison.OrdinalIgnoreCase))
+                WriteXlsx(sheets, tempPath);
+            else if (string.Equals(ext, ".fsheet", StringComparison.OrdinalIgnoreCase))
+                WriteJsonWorkbook(sheets, tempPath);
             else
-                WriteCsv(model, tempPath);
+                WriteCsv(sheets[0], tempPath);
 
             File.Move(tempPath, fullDest, overwrite: true);
         }
@@ -48,6 +60,104 @@ public static class SheetSerializer
             }
             throw;
         }
+    }
+
+    private static List<SheetModel> LoadXlsx(string filePath)
+    {
+        var result = new List<SheetModel>();
+        using var wb = new XLWorkbook(filePath);
+        foreach (var ws in wb.Worksheets)
+        {
+            var model = new SheetModel { Name = ws.Name };
+            var cells = new List<KeyValuePair<CellAddress, string>>();
+            var styles = new Dictionary<CellAddress, CellStyle>();
+
+            foreach (var cell in ws.CellsUsed())
+            {
+                var addr = new CellAddress(cell.Address.RowNumber - 1, cell.Address.ColumnNumber - 1);
+                string raw;
+                if (cell.HasFormula)
+                    raw = cell.FormulaA1.StartsWith('=') ? cell.FormulaA1 : "=" + cell.FormulaA1;
+                else if (cell.DataType == XLDataType.Number)
+                    raw = cell.GetDouble().ToString("G15", CultureInfo.InvariantCulture);
+                else if (cell.DataType == XLDataType.Boolean)
+                    raw = cell.GetBoolean() ? "TRUE" : "FALSE";
+                else
+                    raw = cell.GetString();
+
+                if (!string.IsNullOrEmpty(raw))
+                    cells.Add(new(addr, raw));
+
+                var numFmt = cell.Style.NumberFormat.Format switch
+                {
+                    var f when f.Contains('$', StringComparison.Ordinal) => "currency",
+                    var f when f.Contains('%', StringComparison.Ordinal) => "percent",
+                    var f when f.Contains("0.00", StringComparison.Ordinal) => "decimal",
+                    var f when f.Contains("#,##0", StringComparison.Ordinal) => "comma",
+                    _ => null
+                };
+                var align = cell.Style.Alignment.Horizontal switch
+                {
+                    XLAlignmentHorizontalValues.Left => "left",
+                    XLAlignmentHorizontalValues.Center => "center",
+                    XLAlignmentHorizontalValues.Right => "right",
+                    _ => null
+                };
+                var st = new CellStyle(Bold: cell.Style.Font.Bold, Italic: cell.Style.Font.Italic, Alignment: align, NumberFormat: numFmt);
+                if (!st.IsDefault)
+                    styles[addr] = st;
+            }
+
+            model.LoadBulk(cells, styles);
+            result.Add(model);
+        }
+
+        return result.Count > 0 ? result : [new SheetModel { Name = "Sheet1" }];
+    }
+
+    private static void WriteXlsx(IReadOnlyList<SheetModel> sheets, string path)
+    {
+        using var wb = new XLWorkbook();
+        for (var i = 0; i < sheets.Count; i++)
+        {
+            var sheet = sheets[i];
+            var safeName = string.IsNullOrWhiteSpace(sheet.Name) ? $"Sheet{i + 1}" : sheet.Name;
+            if (safeName.Length > 31) safeName = safeName[..31];
+            var ws = wb.Worksheets.Add(safeName);
+
+            foreach (var (addr, raw) in sheet.GetAllRawCells())
+            {
+                var cell = ws.Cell(addr.Row + 1, addr.Column + 1);
+                if (raw.StartsWith('='))
+                    cell.FormulaA1 = raw[1..];
+                else
+                {
+                    var val = sheet.GetValue(addr);
+                    if (val.IsNumber) cell.Value = val.Number;
+                    else if (val.Kind == CellValueKind.Boolean) cell.Value = val.Boolean;
+                    else cell.Value = raw;
+                }
+            }
+
+            foreach (var (addr, st) in sheet.GetAllStyles())
+            {
+                var cell = ws.Cell(addr.Row + 1, addr.Column + 1);
+                cell.Style.Font.Bold = st.Bold;
+                cell.Style.Font.Italic = st.Italic;
+                if (st.Alignment == "left") cell.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Left;
+                else if (st.Alignment == "center") cell.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                else if (st.Alignment == "right") cell.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Right;
+                if (st.NumberFormat == "currency") cell.Style.NumberFormat.Format = "$#,##0.00";
+                else if (st.NumberFormat == "percent") cell.Style.NumberFormat.Format = "0.0%";
+                else if (st.NumberFormat == "decimal") cell.Style.NumberFormat.Format = "0.00";
+                else if (st.NumberFormat == "comma") cell.Style.NumberFormat.Format = "#,##0";
+            }
+
+            ws.Columns().AdjustToContents(1, 200, 10, 40);
+        }
+
+        using var fs = File.Create(path);
+        wb.SaveAs(fs);
     }
 
     public static SheetModel LoadCsv(string filePath)
@@ -83,51 +193,25 @@ public static class SheetSerializer
             {
                 if (ch == '"')
                 {
-                    if (i + 1 < content.Length && content[i + 1] == '"')
-                    {
-                        field.Append('"');
-                        i++;
-                    }
-                    else
-                    {
-                        inQuotes = false;
-                    }
+                    if (i + 1 < content.Length && content[i + 1] == '"') { field.Append('"'); i++; }
+                    else inQuotes = false;
                 }
-                else
-                {
-                    field.Append(ch);
-                }
+                else field.Append(ch);
             }
             else
             {
-                if (ch == '"')
-                {
-                    inQuotes = true;
-                }
-                else if (ch == ',')
-                {
-                    currentRow.Add(field.ToString());
-                    field.Clear();
-                }
+                if (ch == '"') inQuotes = true;
+                else if (ch == ',') { currentRow.Add(field.ToString()); field.Clear(); }
                 else if (ch == '\r')
                 {
                     if (i + 1 < content.Length && content[i + 1] == '\n') i++;
-                    currentRow.Add(field.ToString());
-                    field.Clear();
-                    rows.Add(currentRow);
-                    currentRow = [];
+                    currentRow.Add(field.ToString()); field.Clear(); rows.Add(currentRow); currentRow = [];
                 }
                 else if (ch == '\n')
                 {
-                    currentRow.Add(field.ToString());
-                    field.Clear();
-                    rows.Add(currentRow);
-                    currentRow = [];
+                    currentRow.Add(field.ToString()); field.Clear(); rows.Add(currentRow); currentRow = [];
                 }
-                else
-                {
-                    field.Append(ch);
-                }
+                else field.Append(ch);
             }
         }
 
@@ -163,35 +247,57 @@ public static class SheetSerializer
             value.Contains('"', StringComparison.Ordinal) ||
             value.Contains('\n', StringComparison.Ordinal) ||
             value.Contains('\r', StringComparison.Ordinal))
-        {
             return "\"" + value.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";
-        }
         return value;
     }
 
-    private static SheetModel LoadJson(string filePath)
+    private static List<SheetModel> LoadJsonWorkbook(string filePath)
     {
         var json = File.ReadAllText(filePath, Encoding.UTF8);
-        var dto = JsonSerializer.Deserialize<SheetFileDto>(json, JsonOptions)
-            ?? new SheetFileDto(Path.GetFileNameWithoutExtension(filePath), []);
+        using var doc = JsonDocument.Parse(json);
+        if (doc.RootElement.TryGetProperty("Sheets", out _))
+        {
+            var wb = JsonSerializer.Deserialize<WorkbookDto>(json, JsonOptions);
+            if (wb is { Sheets.Count: > 0 })
+                return wb.Sheets.Select(DtoToModel).ToList();
+        }
+        var single = JsonSerializer.Deserialize<SheetDto>(json, JsonOptions)
+            ?? new SheetDto(Path.GetFileNameWithoutExtension(filePath), []);
+        return [DtoToModel(single)];
+    }
+
+    private static SheetModel DtoToModel(SheetDto dto)
+    {
         var model = new SheetModel { Name = string.IsNullOrWhiteSpace(dto.Name) ? "Sheet1" : dto.Name };
         var cells = new List<KeyValuePair<CellAddress, string>>();
         foreach (var (key, raw) in dto.Cells)
-        {
             if (CellAddress.TryParse(key, out var addr))
                 cells.Add(new(addr, raw));
+        var styles = new Dictionary<CellAddress, CellStyle>();
+        if (dto.Styles is not null)
+        {
+            foreach (var (key, st) in dto.Styles)
+                if (CellAddress.TryParse(key, out var addr))
+                    styles[addr] = st;
         }
-        model.LoadBulk(cells);
+        model.LoadBulk(cells, styles);
         return model;
     }
 
-    private static void WriteJson(SheetModel model, string path)
+    private static void WriteJsonWorkbook(IReadOnlyList<SheetModel> sheets, string path)
     {
-        var dict = new SortedDictionary<string, string>(StringComparer.Ordinal);
-        foreach (var (addr, raw) in model.GetAllRawCells())
-            dict[addr.ToA1()] = raw;
+        var dtos = sheets.Select(s =>
+        {
+            var dict = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var (addr, raw) in s.GetAllRawCells()) dict[addr.ToA1()] = raw;
+            var styles = new Dictionary<string, CellStyle>(StringComparer.Ordinal);
+            foreach (var (addr, st) in s.GetAllStyles()) styles[addr.ToA1()] = st;
+            return new SheetDto(s.Name, dict, styles.Count > 0 ? styles : null);
+        }).ToList();
 
-        var dto = new SheetFileDto(model.Name, new Dictionary<string, string>(dict));
-        File.WriteAllText(path, JsonSerializer.Serialize(dto, JsonOptions), Encoding.UTF8);
+        if (dtos.Count == 1)
+            File.WriteAllText(path, JsonSerializer.Serialize(dtos[0], JsonOptions), Encoding.UTF8);
+        else
+            File.WriteAllText(path, JsonSerializer.Serialize(new WorkbookDto(dtos), JsonOptions), Encoding.UTF8);
     }
 }

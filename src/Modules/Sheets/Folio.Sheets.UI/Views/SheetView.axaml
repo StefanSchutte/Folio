@@ -5,58 +5,75 @@
              xmlns:sheetControls="using:Folio.Sheets.UI.Controls"
              x:Class="Folio.Sheets.UI.Views.SheetView"
              x:DataType="vm:SheetViewModel">
-  <Grid RowDefinitions="40,1,36,1,*">
-    <!-- Row 0: Sheets Toolbar -->
+  <Grid RowDefinitions="40,1,36,1,*,1,30">
+    <!-- Row 0: Sheets Formatting & Export Toolbar -->
     <Border Grid.Row="0" Background="{DynamicResource FolioChromeBg}" Padding="12,0">
       <Grid ColumnDefinitions="Auto,*,Auto">
-        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-          <Button Classes="toolbar"
-                  Classes.dirty="{Binding IsDirty}"
-                  Command="{Binding SaveCommand}"
-                  Padding="10,4"
-                  FontWeight="Medium"
-                  ToolTip.Tip="Save Spreadsheet (Ctrl+S)">
-            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+          <Button Classes="toolbar" Classes.dirty="{Binding IsDirty}" Command="{Binding SaveCommand}" Padding="9,4" FontWeight="Medium" ToolTip.Tip="Save (Ctrl+S)">
+            <StackPanel Orientation="Horizontal" Spacing="5">
               <uiControls:FolioIcon Data="{StaticResource IconSave}" Size="13" />
               <TextBlock Text="Save" VerticalAlignment="Center" />
             </StackPanel>
           </Button>
           <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" Margin="4,0" />
-          <Button Classes="toolbar" Command="{Binding UndoCommand}" IsEnabled="{Binding CanUndo}" Width="28" Padding="0" ToolTip.Tip="Undo (Ctrl+Z)">
+          <Button Classes="toolbar" Command="{Binding UndoCommand}" IsEnabled="{Binding CanUndo}" Width="26" Padding="0" ToolTip.Tip="Undo (Ctrl+Z)">
             <uiControls:FolioIcon Data="{StaticResource IconUndo}" Size="13" />
           </Button>
-          <Button Classes="toolbar" Command="{Binding RedoCommand}" IsEnabled="{Binding CanRedo}" Width="28" Padding="0" ToolTip.Tip="Redo (Ctrl+Y)">
+          <Button Classes="toolbar" Command="{Binding RedoCommand}" IsEnabled="{Binding CanRedo}" Width="26" Padding="0" ToolTip.Tip="Redo (Ctrl+Y)">
             <uiControls:FolioIcon Data="{StaticResource IconRedo}" Size="13" />
           </Button>
-          <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" Margin="6,0" />
-          <Button Classes="toolbar" Command="{Binding LoadSampleBudgetCommand}" Padding="9,4" ToolTip.Tip="Populate a sample Q1 budget with live formulas">
-            <StackPanel Orientation="Horizontal" Spacing="5">
-              <uiControls:FolioIcon Data="{StaticResource IconSheets}" Size="13" />
-              <TextBlock Text="Sample Budget" FontSize="12" />
-            </StackPanel>
+          <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" Margin="5,0" />
+          <!-- Formatting -->
+          <Button Classes="toolbar" Classes.active="{Binding IsBold}" Content="B" FontWeight="Bold" Width="26" Padding="0" Command="{Binding ToggleBoldCommand}" ToolTip.Tip="Bold" />
+          <Button Classes="toolbar" Classes.active="{Binding IsItalic}" Content="I" FontStyle="Italic" Width="26" Padding="0" Command="{Binding ToggleItalicCommand}" ToolTip.Tip="Italic" />
+          <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" Margin="4,0" />
+          <Button Classes="toolbar" Width="26" Padding="0" Command="{Binding SetAlignmentCommand}" CommandParameter="left" ToolTip.Tip="Align Left">
+            <uiControls:FolioIcon Data="{StaticResource IconAlignLeft}" Size="12" />
           </Button>
-          <Button Classes="toolbar" Command="{Binding ExportPdfCommand}" Padding="9,4" ToolTip.Tip="Export spreadsheet to PDF and open in PDF Studio">
-            <StackPanel Orientation="Horizontal" Spacing="5">
-              <uiControls:FolioIcon Data="{StaticResource IconFilePdf}" Size="13" />
-              <TextBlock Text="Export PDF" FontSize="12" />
-            </StackPanel>
+          <Button Classes="toolbar" Width="26" Padding="0" Command="{Binding SetAlignmentCommand}" CommandParameter="center" ToolTip.Tip="Align Center">
+            <uiControls:FolioIcon Data="{StaticResource IconAlignCenter}" Size="12" />
+          </Button>
+          <Button Classes="toolbar" Width="26" Padding="0" Command="{Binding SetAlignmentCommand}" CommandParameter="right" ToolTip.Tip="Align Right">
+            <uiControls:FolioIcon Data="{StaticResource IconAlignRight}" Size="12" />
+          </Button>
+          <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" Margin="4,0" />
+          <Button Classes="toolbar" Content="$" FontSize="12" Width="26" Padding="0" Command="{Binding SetNumberFormatCommand}" CommandParameter="currency" ToolTip.Tip="Currency Format" />
+          <Button Classes="toolbar" Content="%" FontSize="11.5" Width="26" Padding="0" Command="{Binding SetNumberFormatCommand}" CommandParameter="percent" ToolTip.Tip="Percent Format" />
+          <Button Classes="toolbar" Content=".00" FontSize="11" Padding="6,4" Command="{Binding SetNumberFormatCommand}" CommandParameter="decimal" ToolTip.Tip="Decimal Format" />
+          <Button Classes="toolbar" Content="Σ" FontSize="13" FontWeight="SemiBold" Width="26" Padding="0" Command="{Binding AutoSumCommand}" ToolTip.Tip="Auto-Sum Column Above" />
+          <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" Margin="4,0" />
+          <Button Classes="toolbar" Width="26" Padding="0" Command="{Binding SortAscCommand}" ToolTip.Tip="Sort Column A → Z">
+            <uiControls:FolioIcon Data="{StaticResource IconSortAsc}" Size="13" />
+          </Button>
+          <Button Classes="toolbar" Width="26" Padding="0" Command="{Binding SortDescCommand}" ToolTip.Tip="Sort Column Z → A">
+            <uiControls:FolioIcon Data="{StaticResource IconSortDesc}" Size="13" />
           </Button>
         </StackPanel>
 
-        <!-- Right: DAG Recalc Telemetry Pill -->
-        <Border Grid.Column="2"
-                Background="{DynamicResource FolioSurfaceBg}"
-                BorderBrush="{DynamicResource FolioBorderBrush}"
-                BorderThickness="1"
-                CornerRadius="6"
-                Padding="9,4"
-                VerticalAlignment="Center"
-                ToolTip.Tip="Populated cells and last incremental DAG recalculation time">
-          <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-            <Ellipse Width="6" Height="6" Fill="{DynamicResource FolioStatusOkBrush}" VerticalAlignment="Center" />
-            <TextBlock Text="{Binding TelemetryText}" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" />
-          </StackPanel>
-        </Border>
+        <!-- Right: Export .xlsx / PDF + Telemetry -->
+        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+          <Button Classes="toolbar" Command="{Binding LoadSampleBudgetCommand}" Content="Sample" Padding="7,4" FontSize="11.5" ToolTip.Tip="Load Q1 Budget sample" />
+          <Button Classes="toolbar" Command="{Binding ExportXlsxCommand}" Padding="8,4" ToolTip.Tip="Save as Excel (.xlsx)">
+            <StackPanel Orientation="Horizontal" Spacing="4">
+              <uiControls:FolioIcon Data="{StaticResource IconSheets}" Size="12" Stroke="{DynamicResource FolioBadgeSheetsFg}" />
+              <TextBlock Text=".xlsx" FontSize="11.5" />
+            </StackPanel>
+          </Button>
+          <Button Classes="toolbar" Command="{Binding ExportPdfCommand}" Padding="8,4" ToolTip.Tip="Export to PDF">
+            <StackPanel Orientation="Horizontal" Spacing="4">
+              <uiControls:FolioIcon Data="{StaticResource IconFilePdf}" Size="12" />
+              <TextBlock Text="PDF" FontSize="11.5" />
+            </StackPanel>
+          </Button>
+          <Border Background="{DynamicResource FolioSurfaceBg}" BorderBrush="{DynamicResource FolioBorderBrush}"
+                  BorderThickness="1" CornerRadius="6" Padding="8,4" VerticalAlignment="Center">
+            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+              <Ellipse Width="6" Height="6" Fill="{DynamicResource FolioStatusOkBrush}" VerticalAlignment="Center" />
+              <TextBlock Text="{Binding TelemetryText}" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" />
+            </StackPanel>
+          </Border>
+        </StackPanel>
       </Grid>
     </Border>
 
@@ -64,38 +81,17 @@
 
     <!-- Row 2: Formula Bar -->
     <Border Grid.Row="2" Background="{DynamicResource FolioSurfaceBg}" Padding="10,0">
-      <Grid ColumnDefinitions="64,Auto,*" ColumnSpacing="8">
-        <Border Grid.Column="0"
-                Background="{DynamicResource FolioChromeBg}"
-                BorderBrush="{DynamicResource FolioBorderBrush}"
-                BorderThickness="1"
-                CornerRadius="5"
-                Height="26"
-                VerticalAlignment="Center">
-          <TextBlock Text="{Binding SelectedAddressLabel}"
-                     FontSize="12"
-                     FontWeight="SemiBold"
-                     HorizontalAlignment="Center"
-                     VerticalAlignment="Center"
-                     Foreground="{DynamicResource FolioTextPrimary}" />
+      <Grid ColumnDefinitions="78,Auto,*" ColumnSpacing="8">
+        <Border Grid.Column="0" Background="{DynamicResource FolioChromeBg}" BorderBrush="{DynamicResource FolioBorderBrush}"
+                BorderThickness="1" CornerRadius="5" Height="26" VerticalAlignment="Center">
+          <TextBlock Text="{Binding SelectedAddressLabel}" FontSize="11.5" FontWeight="SemiBold"
+                     HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextPrimary}" />
         </Border>
-
-        <TextBlock Grid.Column="1"
-                   Text="fx"
-                   FontStyle="Italic"
-                   FontWeight="SemiBold"
-                   FontSize="13"
-                   VerticalAlignment="Center"
-                   Foreground="{DynamicResource FolioTextMuted}" />
-
-        <TextBox x:Name="FormulaBox"
-                 Grid.Column="2"
-                 Classes="compact"
-                 Height="26"
-                 MinHeight="26"
-                 HorizontalContentAlignment="Left"
+        <TextBlock Grid.Column="1" Text="fx" FontStyle="Italic" FontWeight="SemiBold" FontSize="13"
+                   VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
+        <TextBox x:Name="FormulaBox" Grid.Column="2" Classes="compact" Height="26" MinHeight="26" HorizontalContentAlignment="Left"
                  Text="{Binding FormulaText}"
-                 Watermark="Enter value or formula (e.g. =SUM(B2:B6), =IF(D2&gt;=0,&quot;Under&quot;,&quot;Over&quot;))"
+                 Watermark="Enter value or formula (=SUM, =SUMIF, =IFERROR, =MEDIAN, =LEFT, =PROPER...)"
                  KeyDown="OnFormulaBoxKeyDown" />
       </Grid>
     </Border>
@@ -108,6 +104,7 @@
         x:Name="GridControl"
         Model="{Binding Model}"
         SelectedCell="{Binding SelectedCell}"
+        SelectionEnd="{Binding SelectionEnd}"
         GridVersion="{Binding GridVersion}"
         CanvasBackground="{DynamicResource FolioWindowBg}"
         HeaderBackground="{DynamicResource FolioChromeBg}"
@@ -118,24 +115,48 @@
         AccentBrush="{DynamicResource FolioAccentBrush}"
         ErrorBrush="{DynamicResource FolioBadgePdfFg}"
         CellSelected="OnGridCellSelected"
+        SelectionChanged="OnGridSelectionChanged"
         EditRequested="OnGridEditRequested"
-        ClearCellRequested="OnGridClearCellRequested" />
+        ClearCellRequested="OnGridClearCellRequested"
+        KeyDown="OnGridKeyDown" />
 
       <Canvas IsHitTestVisible="{Binding #InlineEditor.IsVisible}">
-        <TextBox x:Name="InlineEditor"
-                 IsVisible="False"
-                 Background="{DynamicResource FolioChromeBg}"
-                 Foreground="{DynamicResource FolioTextPrimary}"
-                 BorderBrush="{DynamicResource FolioAccentBrush}"
-                 BorderThickness="2"
-                 CornerRadius="0"
-                 Padding="6,2"
-                 FontSize="12.5"
-                 MinHeight="24"
-                 VerticalContentAlignment="Center"
-                 KeyDown="OnInlineEditorKeyDown"
-                 LostFocus="OnInlineEditorLostFocus" />
+        <TextBox x:Name="InlineEditor" IsVisible="False"
+                 Background="{DynamicResource FolioChromeBg}" Foreground="{DynamicResource FolioTextPrimary}"
+                 BorderBrush="{DynamicResource FolioAccentBrush}" BorderThickness="2" CornerRadius="0"
+                 Padding="6,2" FontSize="12.5" MinHeight="24" VerticalContentAlignment="Center"
+                 KeyDown="OnInlineEditorKeyDown" LostFocus="OnInlineEditorLostFocus" />
       </Canvas>
     </Grid>
+
+    <Border Grid.Row="5" Background="{DynamicResource FolioBorderBrush}" />
+
+    <!-- Row 6: Bottom Sheet Tabs + Live Selection Aggregates -->
+    <Border Grid.Row="6" Background="{DynamicResource FolioChromeBg}" Padding="8,0,12,0">
+      <Grid ColumnDefinitions="*,Auto">
+        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+          <Button Classes="toolbar" Command="{Binding AddSheetCommand}" Width="24" MinHeight="22" Padding="0" ToolTip.Tip="Add New Sheet">
+            <uiControls:FolioIcon Data="{StaticResource IconPlus}" Size="12" />
+          </Button>
+          <ItemsControl ItemsSource="{Binding SheetTabs}">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="2" /></ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:SheetTabItem">
+                <Button Classes="toolbar" Classes.active="{Binding IsActive}" Content="{Binding Name}"
+                        FontSize="11" MinHeight="22" Padding="10,2" Click="OnSheetTabClicked" Tag="{Binding Index}" />
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <Button Classes="toolbar danger" IsVisible="{Binding CanDeleteSheet}" Command="{Binding DeleteActiveSheetCommand}"
+                  Width="22" MinHeight="22" Padding="0" Margin="4,0,0,0" ToolTip.Tip="Delete Active Sheet">
+            <uiControls:FolioIcon Data="{StaticResource IconTrash}" Size="11" />
+          </Button>
+        </StackPanel>
+        <TextBlock Grid.Column="1" IsVisible="{Binding HasSelectionStats}" Text="{Binding SelectionStatsText}"
+                   FontSize="11" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextSecondary}" />
+      </Grid>
+    </Border>
   </Grid>
 </UserControl>

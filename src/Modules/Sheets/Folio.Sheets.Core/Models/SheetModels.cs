@@ -140,13 +140,33 @@ public readonly record struct CellValue
         }
     }
 
-    public string FormatDisplay() => Kind switch
+    public string FormatDisplay(string? numberFormat = null) => Kind switch
     {
         CellValueKind.Empty => string.Empty,
-        CellValueKind.Number => Number.ToString("G12", CultureInfo.InvariantCulture),
+        CellValueKind.Number => FormatNumber(Number, numberFormat),
         CellValueKind.Text => Text ?? string.Empty,
         CellValueKind.Boolean => Boolean ? "TRUE" : "FALSE",
         CellValueKind.Error => Text ?? "#ERROR!",
         _ => string.Empty
     };
+
+    private static string FormatNumber(double n, string? fmt) => fmt switch
+    {
+        "currency" => "$" + n.ToString("#,##0.00", CultureInfo.InvariantCulture),
+        "percent" => (n * 100.0).ToString("0.0", CultureInfo.InvariantCulture) + "%",
+        "decimal" => n.ToString("0.00", CultureInfo.InvariantCulture),
+        "comma" => n.ToString("#,##0", CultureInfo.InvariantCulture),
+        _ => n.ToString("G12", CultureInfo.InvariantCulture)
+    };
+}
+
+public sealed record CellStyle(
+    bool Bold = false,
+    bool Italic = false,
+    string? TextColorHex = null,
+    string? FillColorHex = null,
+    string? Alignment = null, // "left", "center", "right"
+    string? NumberFormat = null) // "currency", "percent", "decimal", "comma"
+{
+    public bool IsDefault => !Bold && !Italic && TextColorHex is null && FillColorHex is null && Alignment is null && NumberFormat is null;
 }

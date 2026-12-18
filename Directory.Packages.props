@@ -26,6 +26,10 @@
     <!-- Pinned to 6.2.4: final MIT-licensed release before PDFsharp 6.5.0 switched to AGPL-3.0/Commercial -->
     <PackageVersion Include="PDFsharp" Version="6.2.4" />
 
+    <!-- Office OpenXML Stack (MIT) -->
+    <PackageVersion Include="ClosedXML" Version="0.105.1" />
+    <PackageVersion Include="DocumentFormat.OpenXml" Version="3.5.1" />
+
     <!-- Testing -->
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.13.0" />
     <PackageVersion Include="xunit" Version="2.9.3" />

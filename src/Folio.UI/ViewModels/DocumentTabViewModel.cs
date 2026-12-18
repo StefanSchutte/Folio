@@ -18,9 +18,11 @@ public sealed partial class DocumentTabViewModel : ObservableObject, IAsyncDispo
     public string Title => Session.Title;
     public string? FilePath => Session.FilePath;
     public bool IsDirty => Session.IsDirty;
+    public bool IsHome => string.Equals(Session.ModuleId, HomeDocumentSession.Id, StringComparison.OrdinalIgnoreCase);
     public bool IsPdf => string.Equals(Session.ModuleId, "folio.pdf", StringComparison.OrdinalIgnoreCase);
     public bool IsSheets => string.Equals(Session.ModuleId, "folio.sheets", StringComparison.OrdinalIgnoreCase);
     public bool IsDocs => string.Equals(Session.ModuleId, "folio.docs", StringComparison.OrdinalIgnoreCase);
+    public bool IsWriter => string.Equals(Session.ModuleId, "folio.writer", StringComparison.OrdinalIgnoreCase);
     public string DisplayTitle => IsDirty ? $"{Title} •" : Title;
 
     private void OnSessionStateChanged(object? sender, EventArgs e)

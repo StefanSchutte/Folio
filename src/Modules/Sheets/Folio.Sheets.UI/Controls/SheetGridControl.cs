@@ -29,6 +29,9 @@ public sealed class SheetGridControl : Control, ICustomHitTest
     public static readonly StyledProperty<CellAddress> SelectedCellProperty =
         AvaloniaProperty.Register<SheetGridControl, CellAddress>(nameof(SelectedCell), new CellAddress(0, 0));
 
+    public static readonly StyledProperty<CellAddress> SelectionEndProperty =
+        AvaloniaProperty.Register<SheetGridControl, CellAddress>(nameof(SelectionEnd), new CellAddress(0, 0));
+
     public static readonly StyledProperty<int> GridVersionProperty =
         AvaloniaProperty.Register<SheetGridControl, int>(nameof(GridVersion));
 
@@ -58,6 +61,7 @@ public sealed class SheetGridControl : Control, ICustomHitTest
 
     private double _scrollX;
     private double _scrollY;
+    private bool _isSelectingRange;
     private DateTime _lastClickUtc;
     private CellAddress _lastClickCell = new(-1, -1);
 
@@ -66,6 +70,7 @@ public sealed class SheetGridControl : Control, ICustomHitTest
         AffectsRender<SheetGridControl>(
             ModelProperty,
             SelectedCellProperty,
+            SelectionEndProperty,
             GridVersionProperty,
             CanvasBackgroundProperty,
             HeaderBackgroundProperty,
@@ -84,11 +89,13 @@ public sealed class SheetGridControl : Control, ICustomHitTest
     }
 
     public event EventHandler<CellAddress>? CellSelected;
+    public event EventHandler<CellRange>? SelectionChanged;
     public event EventHandler<(CellAddress Cell, Rect Bounds, string? InitialChar)>? EditRequested;
     public event EventHandler<CellAddress>? ClearCellRequested;
 
     public SheetModel? Model { get => GetValue(ModelProperty); set => SetValue(ModelProperty, value); }
     public CellAddress SelectedCell { get => GetValue(SelectedCellProperty); set => SetValue(SelectedCellProperty, value); }
+    public CellAddress SelectionEnd { get => GetValue(SelectionEndProperty); set => SetValue(SelectionEndProperty, value); }
     public int GridVersion { get => GetValue(GridVersionProperty); set => SetValue(GridVersionProperty, value); }
     public IBrush? CanvasBackground { get => GetValue(CanvasBackgroundProperty); set => SetValue(CanvasBackgroundProperty, value); }
     public IBrush? HeaderBackground { get => GetValue(HeaderBackgroundProperty); set => SetValue(HeaderBackgroundProperty, value); }
@@ -164,11 +171,42 @@ public sealed class SheetGridControl : Control, ICustomHitTest
         _lastClickUtc = now;
 
         SelectedCell = hit;
+        SelectionEnd = hit;
+        _isSelectingRange = !isDouble;
+        if (_isSelectingRange) e.Pointer.Capture(this);
         CellSelected?.Invoke(this, hit);
+        SelectionChanged?.Invoke(this, new CellRange(hit, hit));
         e.Handled = true;
 
         if (isDouble)
             EditRequested?.Invoke(this, (hit, GetCellScreenRect(hit), null));
+    }
+
+    protected override void OnPointerMoved(PointerEventArgs e)
+    {
+        base.OnPointerMoved(e);
+        if (!_isSelectingRange) return;
+        var pos = e.GetPosition(this);
+        var contentX = Math.Max(0, pos.X - RowHeaderWidth + _scrollX);
+        var contentY = Math.Max(0, pos.Y - ColHeaderHeight + _scrollY);
+        var col = Math.Clamp(contentX < FirstColWidth ? 0 : 1 + (int)((contentX - FirstColWidth) / DefaultColWidth), 0, TotalColumns - 1);
+        var row = Math.Clamp((int)(contentY / RowHeight), 0, TotalRows - 1);
+        var end = new CellAddress(row, col);
+        if (end != SelectionEnd)
+        {
+            SelectionEnd = end;
+            SelectionChanged?.Invoke(this, new CellRange(SelectedCell, end));
+        }
+    }
+
+    protected override void OnPointerReleased(PointerReleasedEventArgs e)
+    {
+        base.OnPointerReleased(e);
+        if (_isSelectingRange)
+        {
+            _isSelectingRange = false;
+            e.Pointer.Capture(null);
+        }
     }
 
     protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
@@ -208,8 +246,10 @@ public sealed class SheetGridControl : Control, ICustomHitTest
         if (next is { } target)
         {
             SelectedCell = target;
+            SelectionEnd = target;
             EnsureCellVisible(target);
             CellSelected?.Invoke(this, target);
+            SelectionChanged?.Invoke(this, new CellRange(target, target));
             e.Handled = true;
             return;
         }
@@ -306,18 +346,28 @@ public sealed class SheetGridControl : Control, ICustomHitTest
                     var y = ColHeaderHeight + r * RowHeight - _scrollY;
                     for (var c = firstCol; c <= lastCol; c++)
                     {
-                        var val = model.GetValue(new CellAddress(r, c));
-                        if (val.Kind == CellValueKind.Empty) continue;
+                        var addr = new CellAddress(r, c);
+                        var val = model.GetValue(addr);
+                        var style = model.GetStyle(addr);
+                        if (val.Kind == CellValueKind.Empty && style.FillColorHex is null) continue;
 
                         var x = RowHeaderWidth + GetColumnLeft(c) - _scrollX;
                         var cw = GetColumnWidth(c);
+                        if (style.FillColorHex is not null && Color.TryParse(style.FillColorHex, out var fillCol))
+                            context.DrawRectangle(new SolidColorBrush(Color.FromArgb(70, fillCol.R, fillCol.G, fillCol.B)), null, new Rect(x, y, cw, RowHeight));
+                        if (val.Kind == CellValueKind.Empty) continue;
+
                         var isHeaderRow = r == 0;
-                        var isTotalRow = r == 7 && model.GetValue(new CellAddress(r, 0)).Text == "Total";
-                        var brush = val.IsError ? errorBrush : textPrimary;
-                        var tf = (isHeaderRow || isTotalRow || val.IsError) ? boldTypeface : typeface;
+                        var isTotalRow = model.GetValue(new CellAddress(r, 0)).Text == "Total";
+                        var brush = val.IsError
+                            ? errorBrush
+                            : (style.TextColorHex is not null && Color.TryParse(style.TextColorHex, out var tc) ? new SolidColorBrush(tc) : textPrimary);
+                        var weight = (isHeaderRow || isTotalRow || val.IsError || style.Bold) ? FontWeight.SemiBold : FontWeight.Normal;
+                        var fStyle = style.Italic ? FontStyle.Italic : FontStyle.Normal;
+                        var tf = new Typeface(FontFamily.Default, fStyle, weight);
 
                         var ft = new FormattedText(
-                            val.FormatDisplay(),
+                            val.FormatDisplay(style.NumberFormat),
                             CultureInfo.InvariantCulture,
                             FlowDirection.LeftToRight,
                             tf,
@@ -325,9 +375,10 @@ public sealed class SheetGridControl : Control, ICustomHitTest
                             brush);
 
                         var textY = y + (RowHeight - ft.Height) / 2.0;
-                        var textX = val.IsNumber
+                        var align = style.Alignment ?? (val.IsNumber ? "right" : val.Kind == CellValueKind.Boolean ? "center" : "left");
+                        var textX = align == "right"
                             ? x + cw - ft.Width - 10
-                            : val.Kind == CellValueKind.Boolean
+                            : align == "center"
                                 ? x + (cw - ft.Width) / 2.0
                                 : x + 10;
 
@@ -342,6 +393,19 @@ public sealed class SheetGridControl : Control, ICustomHitTest
                         }
                     }
                 }
+            }
+
+            // Multi-cell selection shading
+            if (SelectedCell != SelectionEnd)
+            {
+                var r0 = Math.Min(SelectedCell.Row, SelectionEnd.Row);
+                var r1 = Math.Max(SelectedCell.Row, SelectionEnd.Row);
+                var c0 = Math.Min(SelectedCell.Column, SelectionEnd.Column);
+                var c1 = Math.Max(SelectedCell.Column, SelectionEnd.Column);
+                var topLeft = GetCellScreenRect(new CellAddress(r0, c0));
+                var botRight = GetCellScreenRect(new CellAddress(r1, c1));
+                var rangeRect = new Rect(topLeft.X, topLeft.Y, botRight.Right - topLeft.X, botRight.Bottom - topLeft.Y);
+                context.DrawRectangle(new SolidColorBrush(Color.FromArgb(34, 79, 140, 255)), new Pen(accent, 1.2), rangeRect);
             }
 
             // Active cell selection highlight

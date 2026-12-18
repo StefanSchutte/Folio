@@ -4,13 +4,20 @@ public abstract record MarkdownInline;
 public sealed record TextInline(string Text) : MarkdownInline;
 public sealed record BoldInline(string Text) : MarkdownInline;
 public sealed record ItalicInline(string Text) : MarkdownInline;
+public sealed record StrikethroughInline(string Text) : MarkdownInline;
 public sealed record CodeInline(string Text) : MarkdownInline;
+public sealed record LinkInline(string Text, string Url) : MarkdownInline;
+
+public sealed record TaskListItem(bool IsChecked, IReadOnlyList<MarkdownInline> Inlines);
+public sealed record TocHeading(string Title, int Level, int LineIndex);
 
 public abstract record MarkdownBlock;
 public sealed record HeadingBlock(int Level, IReadOnlyList<MarkdownInline> Inlines) : MarkdownBlock;
 public sealed record ParagraphBlock(IReadOnlyList<MarkdownInline> Inlines) : MarkdownBlock;
 public sealed record BulletListBlock(IReadOnlyList<IReadOnlyList<MarkdownInline>> Items) : MarkdownBlock;
 public sealed record OrderedListBlock(IReadOnlyList<IReadOnlyList<MarkdownInline>> Items) : MarkdownBlock;
+public sealed record TaskListBlock(IReadOnlyList<TaskListItem> Items) : MarkdownBlock;
+public sealed record TableBlock(IReadOnlyList<string> Headers, IReadOnlyList<IReadOnlyList<string>> Rows) : MarkdownBlock;
 public sealed record CodeBlock(string Language, string Code) : MarkdownBlock;
 public sealed record QuoteBlock(IReadOnlyList<MarkdownInline> Inlines) : MarkdownBlock;
 public sealed record HorizontalRuleBlock : MarkdownBlock;

@@ -230,6 +230,15 @@ public partial class PdfViewerView : UserControl
     private void OnOverlayAnnotationSelected(object? sender, AnnotationSelectedEventArgs e)
         => ViewModel?.OnAnnotationSelected(e.PageId, e.Annotation);
 
+    private void OnOverlayAnnotationMoved(object? sender, AnnotationMovedEventArgs e)
+        => ViewModel?.OnAnnotationMoved(e.PageId, e.AnnotationId, e.DeltaX, e.DeltaY);
+
     private void OnOverlayTextPlacementRequested(object? sender, TextPlacementEventArgs e)
         => ViewModel?.BeginTextInput(e.PageId, e.NormX, e.NormY);
+
+    private void OnBookmarkClicked(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not null && sender is Button { Tag: int pageNumber })
+            ViewModel.GoToPage(pageNumber);
+    }
 }

@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Folio.Docs.UI.ViewModels;
 
@@ -11,6 +12,24 @@ public partial class DocView : UserControl
     {
         InitializeComponent();
         DataContextChanged += OnDataContextChanged;
+        EditorBox.AddHandler(KeyDownEvent, OnEditorKeyDown, RoutingStrategies.Tunnel);
+    }
+
+    private void OnEditorKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.KeyModifiers is not (KeyModifiers.Control or KeyModifiers.Meta))
+            return;
+
+        if (e.Key == Key.B)
+        {
+            WrapSelection("**", "**", "bold text");
+            e.Handled = true;
+        }
+        else if (e.Key == Key.I)
+        {
+            WrapSelection("*", "*", "italic text");
+            e.Handled = true;
+        }
     }
 
     private DocViewModel? ViewModel => DataContext as DocViewModel;
@@ -77,5 +96,31 @@ public partial class DocView : UserControl
     private void OnFormatItalic(object? sender, RoutedEventArgs e) => WrapSelection("*", "*", "italic text");
     private void OnFormatCode(object? sender, RoutedEventArgs e) => WrapSelection("`", "`", "code");
     private void OnFormatList(object? sender, RoutedEventArgs e) => PrefixLine("- ");
+    private void OnFormatTask(object? sender, RoutedEventArgs e) => PrefixLine("- [ ] ");
     private void OnFormatQuote(object? sender, RoutedEventArgs e) => PrefixLine("> ");
+
+    private void OnFormatTable(object? sender, RoutedEventArgs e)
+    {
+        var text = EditorBox.Text ?? string.Empty;
+        var caret = Math.Clamp(EditorBox.CaretIndex, 0, text.Length);
+        const string snippet = "\n| Column A | Column B | Column C |\n| --- | --- | --- |\n| Value 1 | Value 2 | Value 3 |\n";
+        EditorBox.Text = text.Insert(caret, snippet);
+        EditorBox.CaretIndex = caret + snippet.Length;
+        EditorBox.Focus();
+    }
+
+    private void OnTocClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: int lineIndex }) return;
+        var text = EditorBox.Text ?? string.Empty;
+        var pos = 0;
+        var curLine = 0;
+        while (pos < text.Length && curLine < lineIndex)
+        {
+            if (text[pos] == '\n') curLine++;
+            pos++;
+        }
+        EditorBox.CaretIndex = pos;
+        EditorBox.Focus();
+    }
 }

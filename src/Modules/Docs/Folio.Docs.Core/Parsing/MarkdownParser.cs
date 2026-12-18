@@ -86,6 +86,38 @@ public static class MarkdownParser
                 continue;
             }
 
+            // GFM Table (header | row followed by |---| separator)
+            if (trimmed.Contains('|', StringComparison.Ordinal) && i + 1 < lines.Length && IsTableSeparator(lines[i + 1].Trim()))
+            {
+                var headers = SplitTableRow(trimmed);
+                i += 2;
+                var rows = new List<IReadOnlyList<string>>();
+                while (i < lines.Length)
+                {
+                    var rt = lines[i].Trim();
+                    if (string.IsNullOrEmpty(rt) || !rt.Contains('|', StringComparison.Ordinal)) break;
+                    rows.Add(SplitTableRow(rt));
+                    i++;
+                }
+                blocks.Add(new TableBlock(headers, rows));
+                continue;
+            }
+
+            // Task list (- [ ] or - [x])
+            if (IsTaskLine(trimmed))
+            {
+                var items = new List<TaskListItem>();
+                while (i < lines.Length && IsTaskLine(lines[i].Trim()))
+                {
+                    var t = lines[i].Trim();
+                    var isChecked = t[3] is 'x' or 'X';
+                    items.Add(new TaskListItem(isChecked, ParseInlines(t[6..].Trim())));
+                    i++;
+                }
+                blocks.Add(new TaskListBlock(items));
+                continue;
+            }
+
             // Bullet list
             if (IsBulletLine(trimmed))
             {
@@ -122,7 +154,9 @@ public static class MarkdownParser
                     cur.StartsWith('>') ||
                     IsHorizontalRule(cur) ||
                     IsHeadingLine(cur) ||
+                    IsTaskLine(cur) ||
                     IsBulletLine(cur) ||
+                    (cur.Contains('|', StringComparison.Ordinal) && i + 1 < lines.Length && IsTableSeparator(lines[i + 1].Trim())) ||
                     TryStripOrderedPrefix(cur, out _))
                 {
                     break;
@@ -166,6 +200,36 @@ public static class MarkdownParser
                     FlushPlain();
                     result.Add(new CodeInline(text[(i + 1)..end]));
                     i = end + 1;
+                    continue;
+                }
+            }
+
+            // Link [label](url)
+            if (text[i] == '[')
+            {
+                var closeBracket = text.IndexOf(']', i + 1);
+                if (closeBracket > i + 1 && closeBracket + 1 < text.Length && text[closeBracket + 1] == '(')
+                {
+                    var closeParen = text.IndexOf(')', closeBracket + 2);
+                    if (closeParen > closeBracket + 2)
+                    {
+                        FlushPlain();
+                        result.Add(new LinkInline(text[(i + 1)..closeBracket], text[(closeBracket + 2)..closeParen]));
+                        i = closeParen + 1;
+                        continue;
+                    }
+                }
+            }
+
+            // Strikethrough ~~...~~
+            if (i + 1 < text.Length && text[i] == '~' && text[i + 1] == '~')
+            {
+                var end = text.IndexOf("~~", i + 2, StringComparison.Ordinal);
+                if (end > i + 2)
+                {
+                    FlushPlain();
+                    result.Add(new StrikethroughInline(text[(i + 2)..end]));
+                    i = end + 2;
                     continue;
                 }
             }
@@ -215,7 +279,9 @@ public static class MarkdownParser
                 TextInline t => t.Text,
                 BoldInline b => b.Text,
                 ItalicInline it => it.Text,
+                StrikethroughInline st => st.Text,
                 CodeInline c => c.Text,
+                LinkInline lk => lk.Text,
                 _ => string.Empty
             });
         }
@@ -257,6 +323,44 @@ public static class MarkdownParser
         var level = 0;
         while (level < trimmed.Length && level < 6 && trimmed[level] == '#') level++;
         return level > 0 && level < trimmed.Length && trimmed[level] == ' ';
+    }
+
+    public static IReadOnlyList<TocHeading> ExtractToc(string markdown)
+    {
+        if (string.IsNullOrEmpty(markdown)) return Array.Empty<TocHeading>();
+        var lines = markdown.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Split('\n');
+        var toc = new List<TocHeading>();
+        var inCode = false;
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var trimmed = lines[i].Trim();
+            if (trimmed.StartsWith("```", StringComparison.Ordinal)) { inCode = !inCode; continue; }
+            if (inCode || !IsHeadingLine(trimmed)) continue;
+            var level = 0;
+            while (level < 6 && level < trimmed.Length && trimmed[level] == '#') level++;
+            toc.Add(new TocHeading(ToPlainText(ParseInlines(trimmed[(level + 1)..].Trim())), level, i));
+        }
+        return toc;
+    }
+
+    private static bool IsTaskLine(string trimmed)
+        => trimmed.Length >= 6 &&
+           (trimmed.StartsWith("- [ ] ", StringComparison.Ordinal) ||
+            trimmed.StartsWith("- [x] ", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.StartsWith("* [ ] ", StringComparison.Ordinal) ||
+            trimmed.StartsWith("* [x] ", StringComparison.OrdinalIgnoreCase));
+
+    private static bool IsTableSeparator(string trimmed)
+        => trimmed.Contains('|', StringComparison.Ordinal) &&
+           trimmed.Contains('-', StringComparison.Ordinal) &&
+           trimmed.All(c => c is '|' or '-' or ':' or ' ');
+
+    private static List<string> SplitTableRow(string row)
+    {
+        var inner = row.Trim();
+        if (inner.StartsWith('|')) inner = inner[1..];
+        if (inner.EndsWith('|')) inner = inner[..^1];
+        return inner.Split('|').Select(c => c.Trim()).ToList();
     }
 
     private static bool IsBulletLine(string trimmed)

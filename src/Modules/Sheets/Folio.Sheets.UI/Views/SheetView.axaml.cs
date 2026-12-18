@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Folio.Sheets.Core.Models;
@@ -26,6 +27,40 @@ public partial class SheetView : UserControl
         if (_isInlineEditing)
             CommitInlineEdit();
         ViewModel?.SelectCell(cell);
+    }
+
+    private void OnGridSelectionChanged(object? sender, CellRange range)
+    {
+        ViewModel?.UpdateSelection(range);
+    }
+
+    private async void OnGridKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (ViewModel is null || _isInlineEditing) return;
+        var ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Meta);
+        if (!ctrl) return;
+
+        var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+        if (clipboard is null) return;
+
+        if (e.Key == Key.C)
+        {
+            await clipboard.SetTextAsync(ViewModel.BuildCopyTsv());
+            e.Handled = true;
+        }
+        else if (e.Key == Key.V)
+        {
+            var text = await clipboard.TryGetTextAsync();
+            if (!string.IsNullOrEmpty(text))
+                ViewModel.PasteTsv(text);
+            e.Handled = true;
+        }
+    }
+
+    private void OnSheetTabClicked(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not null && sender is Button { Tag: int idx })
+            ViewModel.SelectSheetTab(idx);
     }
 
     private void OnGridEditRequested(object? sender, (CellAddress Cell, Rect Bounds, string? InitialChar) args)

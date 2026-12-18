@@ -1,9 +1,12 @@
+using System.Text;
 using Folio.Core.Abstractions;
 using Folio.Core.Services;
 using Folio.Pdf.Core.Commands;
 using Folio.Pdf.Core.IO;
 using Folio.Pdf.Core.Models;
 using Folio.Pdf.Core.Rendering;
+using SkiaSharp;
+using UglyToad.PdfPig;
 
 namespace Folio.Pdf.Core.Services;
 
@@ -39,6 +42,7 @@ public sealed class PdfDocumentSession : IDocumentSession
     public string Title => Path.GetFileName(Model.FilePath);
     public bool IsDirty => _mutationVersion != _cleanMutationVersion;
     public bool CanSave => true;
+    public bool CanPrint => true;
     public ICommandHistory CommandHistory { get; }
     public int PageCount => Model.Pages.Count;
     public bool HasPendingRedactions => Model.HasPendingRedactions;
@@ -122,6 +126,82 @@ public sealed class PdfDocumentSession : IDocumentSession
         ExecuteEdit(new RemoveAnnotationCommand(page, annotation), notifyPages: false, annotationPageId: pageId);
     }
 
+    public void MoveAnnotation(string pageId, string annotationId, double deltaX, double deltaY)
+    {
+        if (Math.Abs(deltaX) < 1e-4 && Math.Abs(deltaY) < 1e-4) return;
+        var page = Model.Pages.FirstOrDefault(p => p.Id == pageId);
+        if (page is null) return;
+        ExecuteEdit(new MoveAnnotationCommand(page, annotationId, deltaX, deltaY), notifyPages: false, annotationPageId: pageId);
+    }
+
+    public void UpdateMetadata(string? title, string? author, string? subject)
+    {
+        ExecuteEdit(new UpdateMetadataCommand(Model, title, author, subject), notifyPages: false);
+    }
+
+    public void SetAddPageNumbers(bool enabled)
+    {
+        if (Model.AddPageNumbers == enabled) return;
+        Model.AddPageNumbers = enabled;
+        _mutationVersion++;
+        PagesChanged?.Invoke(this, EventArgs.Empty);
+        StateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public async Task ExportPageAsPngAsync(int logicalPageIndex, string destinationPath, int dpi = 150, CancellationToken cancellationToken = default)
+    {
+        var rendered = await RenderPageAsync(logicalPageIndex, dpi, RenderPriority.VisibleViewport, cancellationToken);
+        await Task.Run(() =>
+        {
+            var info = new SKImageInfo(rendered.Width, rendered.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
+            using var bmp = new SKBitmap(info);
+            var dst = bmp.GetPixelSpan();
+            var rowBytes = Math.Min(bmp.RowBytes, rendered.Stride);
+            for (var y = 0; y < rendered.Height; y++)
+                rendered.BgraPixels.AsSpan(y * rendered.Stride, rowBytes).CopyTo(dst.Slice(y * bmp.RowBytes, rowBytes));
+            using var img = SKImage.FromBitmap(bmp);
+            using var data = img.Encode(SKEncodedImageFormat.Png, 100);
+            var fullDest = Path.GetFullPath(destinationPath);
+            Directory.CreateDirectory(Path.GetDirectoryName(fullDest) ?? ".");
+            using var fs = File.Create(fullDest);
+            data.SaveTo(fs);
+        }, cancellationToken);
+    }
+
+    public Task ExtractAllTextAsync(string destinationPath, CancellationToken cancellationToken = default)
+    {
+        return Task.Run(() =>
+        {
+            var sb = new StringBuilder();
+            var openDocs = new Dictionary<string, PdfDocument>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                for (var i = 0; i < Model.Pages.Count; i++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var p = Model.Pages[i];
+                    var src = p.SourceFilePath ?? Model.FilePath;
+                    if (!openDocs.TryGetValue(src, out var doc))
+                    {
+                        doc = PdfDocument.Open(src);
+                        openDocs[src] = doc;
+                    }
+                    sb.AppendLine(System.Globalization.CultureInfo.InvariantCulture, $"--- Page {i + 1} ---");
+                    sb.AppendLine(doc.GetPage(p.SourcePageIndex + 1).Text);
+                    sb.AppendLine();
+                }
+            }
+            finally
+            {
+                foreach (var d in openDocs.Values) d.Dispose();
+            }
+
+            var fullDest = Path.GetFullPath(destinationPath);
+            Directory.CreateDirectory(Path.GetDirectoryName(fullDest) ?? ".");
+            File.WriteAllText(fullDest, sb.ToString(), Encoding.UTF8);
+        }, cancellationToken);
+    }
+
     public bool Undo()
     {
         if (!CommandHistory.Undo()) return false;
@@ -149,6 +229,16 @@ public sealed class PdfDocumentSession : IDocumentSession
     public Task SaveAsync(CancellationToken cancellationToken = default)
         => SaveAsAsync(Model.FilePath, cancellationToken);
 
+    public async Task<PrintableDocument?> PrepareForPrintAsync(CancellationToken cancellationToken = default)
+    {
+        if (!IsDirty && File.Exists(Model.FilePath))
+            return new PrintableDocument(Model.FilePath, DeleteAfterPrint: false);
+
+        var tempPdf = Path.Combine(Path.GetTempPath(), $"folio_print_{Guid.NewGuid():N}.pdf");
+        await _writer.SaveAsync(Model, tempPdf, cancellationToken: cancellationToken);
+        return new PrintableDocument(tempPdf, DeleteAfterPrint: true);
+    }
+
     public async Task SaveAsAsync(string destinationPath, CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -169,6 +259,9 @@ public sealed class PdfDocumentSession : IDocumentSession
         Model.FilePath = reloaded.FilePath;
         Model.Metadata = reloaded.Metadata;
         Model.Watermark = null;
+        Model.AddPageNumbers = false;
+        Model.Bookmarks.Clear();
+        Model.Bookmarks.AddRange(reloaded.Bookmarks);
         Model.Pages.Clear();
         Model.Pages.AddRange(reloaded.Pages);
 

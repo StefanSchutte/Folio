@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using Folio.Core;
+using Folio.Core.Abstractions;
 using Folio.Desktop.Services;
 using Folio.Desktop.Views;
 using Folio.Docs.Core;
@@ -14,6 +15,9 @@ using Folio.Sheets.Core.Services;
 using Folio.Sheets.UI;
 using Folio.UI.Abstractions;
 using Folio.UI.ViewModels;
+using Folio.Writer.Core;
+using Folio.Writer.Core.Services;
+using Folio.Writer.UI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -43,6 +47,7 @@ public partial class App : Application
             var viewModel = _serviceProvider.GetRequiredService<MainWindowViewModel>();
             viewModel.NewSpreadsheetFactory = sample => SheetDocumentModule.CreateNew(sample);
             viewModel.NewDocumentFactory = sample => DocDocumentModule.CreateNew(sample);
+            viewModel.NewWriterFactory = sample => WriterDocumentModule.CreateNew(sample);
             mainWindow.DataContext = viewModel;
             desktop.MainWindow = mainWindow;
 
@@ -58,6 +63,7 @@ public partial class App : Application
                 var filesToOpen = new List<string>();
                 var openSampleSheet = false;
                 var openSampleDoc = false;
+                var openSampleWriter = false;
                 for (var i = 0; i < desktop.Args.Length; i++)
                 {
                     var arg = desktop.Args[i];
@@ -74,13 +80,17 @@ public partial class App : Application
                     {
                         openSampleDoc = true;
                     }
+                    else if (string.Equals(arg, "--sample-writer", StringComparison.OrdinalIgnoreCase))
+                    {
+                        openSampleWriter = true;
+                    }
                     else if (File.Exists(arg))
                     {
                         filesToOpen.Add(arg);
                     }
                 }
 
-                if (filesToOpen.Count > 0 || openSampleSheet || openSampleDoc)
+                if (filesToOpen.Count > 0 || openSampleSheet || openSampleDoc || openSampleWriter)
                 {
                     mainWindow.Opened += async (_, _) =>
                     {
@@ -88,6 +98,8 @@ public partial class App : Application
                             viewModel.OpenSampleSpreadsheet();
                         if (openSampleDoc)
                             viewModel.OpenSampleDocument();
+                        if (openSampleWriter)
+                            viewModel.OpenSampleWriterDocument();
                         foreach (var file in filesToOpen)
                             await viewModel.OpenFileAsync(file);
                     };
@@ -106,14 +118,17 @@ public partial class App : Application
         services.AddFolioCore();
         services.AddSingleton<AvaloniaFileDialogService>();
         services.AddSingleton<IFileDialogService>(sp => sp.GetRequiredService<AvaloniaFileDialogService>());
+        services.AddSingleton<IPrintService, SystemPrintService>();
         services.AddSingleton<MainWindowViewModel>();
 
-        // Pluggable modules (all three decoupled via Folio.Core contracts)
+        // Pluggable modules (decoupled via Folio.Core contracts)
         services.AddFolioPdfCore();
-        services.AddFolioPdfUI();
+        services.AddFolioPdfUI(sp => path => sp.GetRequiredService<MainWindowViewModel>().OpenFileAsync(path));
         services.AddFolioSheetsCore();
         services.AddFolioSheetsUI(sp => path => sp.GetRequiredService<MainWindowViewModel>().OpenFileAsync(path));
         services.AddFolioDocsCore();
         services.AddFolioDocsUI(sp => path => sp.GetRequiredService<MainWindowViewModel>().OpenFileAsync(path));
+        services.AddFolioWriterCore();
+        services.AddFolioWriterUI(sp => path => sp.GetRequiredService<MainWindowViewModel>().OpenFileAsync(path));
     }
 }

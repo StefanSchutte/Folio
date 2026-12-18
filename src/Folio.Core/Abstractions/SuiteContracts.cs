@@ -43,7 +43,14 @@ public interface ISessionCommandContributor
 public sealed record RecentFileEntry(
     string FilePath,
     string FileName,
-    DateTimeOffset LastOpenedUtc);
+    DateTimeOffset LastOpenedUtc)
+{
+    public string Extension => Path.GetExtension(FilePath).ToLowerInvariant();
+    public bool IsPdf => Extension == ".pdf";
+    public bool IsSheets => Extension is ".csv" or ".fsheet" or ".xlsx";
+    public bool IsMarkdown => Extension is ".md" or ".txt";
+    public bool IsWriter => Extension == ".docx";
+}
 
 public interface IRecentFilesService
 {

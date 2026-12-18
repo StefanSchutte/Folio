@@ -20,6 +20,7 @@ public sealed partial class PdfPageViewModel : ObservableObject, IDisposable
     private CancellationTokenSource? _thumbCts;
     private int _renderedDpi;
     private int _renderedRotation;
+    private bool _renderedInverted;
     private bool _disposed;
 
     [ObservableProperty]
@@ -58,6 +59,9 @@ public sealed partial class PdfPageViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     private PdfWatermarkOptions? _watermark;
+
+    [ObservableProperty]
+    private string? _pageNumberFooter;
 
     [ObservableProperty]
     private int _overlayVersion;
@@ -114,12 +118,12 @@ public sealed partial class PdfPageViewModel : ObservableObject, IDisposable
         DisplayHeight = Math.Max(40, HeightPoints * PointsToDip * zoomFactor);
     }
 
-    public void EnsureRendered(int targetDpi, RenderPriority priority, Action? onRenderCompleted = null)
+    public void EnsureRendered(int targetDpi, RenderPriority priority, bool invertColors = false, Action? onRenderCompleted = null)
     {
         if (_disposed)
             return;
 
-        if (PageImage is not null && _renderedDpi == targetDpi && _renderedRotation == RotationDegrees)
+        if (PageImage is not null && _renderedDpi == targetDpi && _renderedRotation == RotationDegrees && _renderedInverted == invertColors)
             return;
 
         CancelPendingRender();
@@ -137,7 +141,7 @@ public sealed partial class PdfPageViewModel : ObservableObject, IDisposable
                 if (cts.IsCancellationRequested || _disposed)
                     return;
 
-                var bitmap = BitmapConverter.ToAvaloniaBitmap(rendered);
+                var bitmap = BitmapConverter.ToAvaloniaBitmap(rendered, invertColors);
                 await Dispatcher.UIThread.InvokeAsync(() =>
                 {
                     if (cts.IsCancellationRequested || _disposed)
@@ -150,6 +154,7 @@ public sealed partial class PdfPageViewModel : ObservableObject, IDisposable
                     PageImage = bitmap;
                     _renderedDpi = targetDpi;
                     _renderedRotation = rotSnapshot;
+                    _renderedInverted = invertColors;
                     IsLoading = false;
                     old?.Dispose();
                     onRenderCompleted?.Invoke();

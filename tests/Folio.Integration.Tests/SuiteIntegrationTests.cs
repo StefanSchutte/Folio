@@ -7,6 +7,8 @@ using Folio.Pdf.Core;
 using Folio.Pdf.Core.Services;
 using Folio.Sheets.Core;
 using Folio.Sheets.Core.Services;
+using Folio.Writer.Core;
+using Folio.Writer.Core.Services;
 using Microsoft.Extensions.DependencyInjection;
 using UglyToad.PdfPig;
 using Xunit;
@@ -27,22 +29,27 @@ public sealed class SuiteIntegrationTests : IDisposable
         services.AddFolioPdfCore();
         services.AddFolioSheetsCore();
         services.AddFolioDocsCore();
+        services.AddFolioWriterCore();
         await using var sp = services.BuildServiceProvider();
 
-        // 1. Module registry has all 3 decoupled modules and all 5 extensions
+        // 1. Module registry has all 4 decoupled modules and all 7 extensions
         var modules = sp.GetRequiredService<IModuleRegistry>();
-        Assert.Equal(3, modules.Modules.Count);
-        Assert.Equal([".csv", ".fsheet", ".md", ".pdf", ".txt"], modules.GetAllSupportedExtensions());
+        Assert.Equal(4, modules.Modules.Count);
+        Assert.Equal([".csv", ".docx", ".fsheet", ".md", ".pdf", ".txt", ".xlsx"], modules.GetAllSupportedExtensions());
         Assert.NotNull(modules.FindById("folio.pdf"));
         Assert.NotNull(modules.FindById("folio.sheets"));
         Assert.NotNull(modules.FindById("folio.docs"));
+        Assert.Equal("Folio Markdown", modules.FindById("folio.docs")!.DisplayName);
+        Assert.NotNull(modules.FindById("folio.writer"));
 
-        // 2. Conversion registry has all 4 cross-suite PDF converters
+        // 2. Conversion registry has all 6 cross-suite PDF converters
         var converters = sp.GetRequiredService<IConversionRegistry>();
         Assert.NotNull(converters.Find(".csv", ".pdf"));
         Assert.NotNull(converters.Find(".fsheet", ".pdf"));
+        Assert.NotNull(converters.Find(".xlsx", ".pdf"));
         Assert.NotNull(converters.Find(".md", ".pdf"));
         Assert.NotNull(converters.Find(".txt", ".pdf"));
+        Assert.NotNull(converters.Find(".docx", ".pdf"));
 
         // 3. Cross-suite pipeline: Sheets -> .fsheet -> PDF -> open in PDF Studio -> verify text
         var sheetPath = Path.Combine(_tempDir, "budget.fsheet");
@@ -78,6 +85,37 @@ public sealed class SuiteIntegrationTests : IDisposable
             Assert.True(pdfSession.PageCount >= 1);
             using var pig = PdfDocument.Open(docPdfPath);
             Assert.Contains("Folio Architecture Brief", pig.GetPage(1).Text, StringComparison.Ordinal);
+        }
+
+        // 5. Cross-suite pipeline: Sheets -> .xlsx -> PDF -> open in PDF Studio
+        var xlsxPath = Path.Combine(_tempDir, "budget.xlsx");
+        var xlsxPdfPath = Path.Combine(_tempDir, "budget_xlsx.pdf");
+        await using (var sheetSession = SheetDocumentModule.CreateNew(withSampleBudget: true))
+        {
+            await sheetSession.SaveAsAsync(xlsxPath);
+        }
+        await converters.Find(".xlsx", ".pdf")!.ConvertAsync(
+            new ConversionRequest(xlsxPath, xlsxPdfPath, ".xlsx", ".pdf"));
+        await using (var pdfSession = (PdfDocumentSession)await modules.FindForFile(xlsxPdfPath)!.OpenAsync(xlsxPdfPath))
+        {
+            Assert.True(pdfSession.PageCount >= 1);
+            Assert.NotEmpty(await pdfSession.SearchAsync("2320"));
+        }
+
+        // 6. Cross-suite pipeline: Writer -> .docx -> PDF -> open in PDF Studio
+        var docxPath = Path.Combine(_tempDir, "proposal.docx");
+        var docxPdfPath = Path.Combine(_tempDir, "proposal.pdf");
+        await using (var writerSession = WriterDocumentModule.CreateNew(withSample: true))
+        {
+            await writerSession.SaveAsAsync(docxPath);
+        }
+        await converters.Find(".docx", ".pdf")!.ConvertAsync(
+            new ConversionRequest(docxPath, docxPdfPath, ".docx", ".pdf"));
+        await using (var pdfSession = (PdfDocumentSession)await modules.FindForFile(docxPdfPath)!.OpenAsync(docxPdfPath))
+        {
+            Assert.True(pdfSession.PageCount >= 1);
+            using var pig = PdfDocument.Open(docxPdfPath);
+            Assert.Contains("Modernization Proposal", pig.GetPage(1).Text, StringComparison.Ordinal);
         }
     }
 
