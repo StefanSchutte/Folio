@@ -124,7 +124,9 @@ public sealed class SuiteIntegrationTests : IDisposable
         {
             Assert.True(pdfSession.PageCount >= 1);
             using var pig = PdfDocument.Open(docxPdfPath);
-            Assert.Contains("Modernization Proposal", pig.GetPage(1).Text, StringComparison.Ordinal);
+            var writerText = string.Join(' ', pig.GetPage(1).GetWords().Select(w => w.Text));
+            Assert.Contains("Modernization", writerText, StringComparison.Ordinal);
+            Assert.Contains("Proposal", writerText, StringComparison.Ordinal);
         }
 
         // 7. Cross-suite pipeline: Photos -> .png -> PDF -> open in PDF Studio

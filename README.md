@@ -61,7 +61,7 @@ Folio/
 │       ├── Writer/             # Folio.Writer.Core + Folio.Writer.UI
 │       ├── Docs/               # Folio.Docs.Core + Folio.Docs.UI
 │       └── Photos/             # Folio.Photos.Core + Folio.Photos.UI
-└── tests/                      # 75 automated xUnit tests (Core, Pdf, Sheets, Writer, Docs, Photos, Integration)
+└── tests/                      # 77 automated xUnit tests (Core, Pdf, Sheets, Writer, Docs, Photos, Integration)
 ```
 
 ## Roadmap

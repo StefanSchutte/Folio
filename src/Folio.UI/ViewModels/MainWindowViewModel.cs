@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using Avalonia;
 using Avalonia.Styling;
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Folio.Core.Abstractions;
@@ -327,6 +328,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             new("file.newSheet", "New Spreadsheet", "File", null, _ => { NewSpreadsheet(); return Task.CompletedTask; }, () => NewSpreadsheetFactory is not null),
             new("file.newDoc", "New Markdown Document", "File", null, _ => { NewDocument(); return Task.CompletedTask; }, () => NewDocumentFactory is not null),
             new("file.sampleSheet", "Open Sample Budget Spreadsheet", "File", null, _ => { OpenSampleSpreadsheet(); return Task.CompletedTask; }, () => NewSpreadsheetFactory is not null),
+            new("file.sampleWriter", "Open Sample Project Proposal", "File", null, _ => { OpenSampleWriterDocument(); return Task.CompletedTask; }, () => NewWriterFactory is not null),
             new("file.sampleDoc", "Open Sample Markdown Brief", "File", null, _ => { OpenSampleDocument(); return Task.CompletedTask; }, () => NewDocumentFactory is not null),
             new("file.samplePhoto", "Open Sample Photo", "File", null, _ => { OpenSamplePhoto(); return Task.CompletedTask; }, () => NewPhotoFactory is not null),
             new("file.save", "Save", "File", "Ctrl+S", _ => SaveActiveAsync(), () => ActiveTab?.Session.CanSave == true),
@@ -470,15 +472,21 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     private void OnJobProgressChanged(object? sender, JobProgress progress)
     {
-        if (!progress.IsCompleted)
+        void Apply()
         {
-            StatusMessage = progress.Fraction is { } f
-                ? $"{progress.Title} ({f:P0})"
-                : progress.Title;
+            if (!progress.IsCompleted)
+            {
+                StatusMessage = progress.Fraction is { } f
+                    ? $"{progress.Title} ({f:P0})"
+                    : progress.Title;
+            }
+            else if (progress.ErrorMessage is not null)
+            {
+                StatusMessage = $"Error: {progress.ErrorMessage}";
+            }
         }
-        else if (progress.ErrorMessage is not null)
-        {
-            StatusMessage = $"Error: {progress.ErrorMessage}";
-        }
+
+        if (Dispatcher.UIThread.CheckAccess()) Apply();
+        else Dispatcher.UIThread.Post(Apply);
     }
 }

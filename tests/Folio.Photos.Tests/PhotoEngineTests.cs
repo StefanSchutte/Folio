@@ -183,6 +183,26 @@ public sealed class PhotoEngineTests : IDisposable
         Assert.Equal("FolioCam", exif["Camera Make"]);
     }
 
+    [Fact]
+    public async Task PhotoSession_SliderPreviewThenCommitUndoesCleanlyToNotDirty()
+    {
+        await using var session = PhotoDocumentModule.CreateNew(withSample: false);
+        var start = session.Adjustments;
+        Assert.False(session.IsDirty);
+
+        session.SetAdjustments(new PhotoAdjustments(Brightness: 0.2f), recordUndo: false);
+        session.SetAdjustments(new PhotoAdjustments(Brightness: 0.5f), recordUndo: false);
+        Assert.True(session.IsDirty);
+
+        session.CommitAdjustmentsChange(start, session.Adjustments);
+        Assert.True(session.IsDirty);
+        Assert.True(session.CommandHistory.CanUndo);
+
+        Assert.True(session.Undo());
+        Assert.Equal(0f, session.Adjustments.Brightness);
+        Assert.False(session.IsDirty);
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_tempDir))

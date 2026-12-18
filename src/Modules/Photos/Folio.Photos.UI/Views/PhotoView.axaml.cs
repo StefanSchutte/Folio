@@ -1,5 +1,8 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.VisualTree;
 using Folio.Photos.UI.ViewModels;
 
 namespace Folio.Photos.UI.Views;
@@ -11,6 +14,19 @@ public partial class PhotoView : UserControl
         InitializeComponent();
         DataContextChanged += OnDataContextChanged;
         Canvas.ZoomChangedByUser += (_, z) => ViewModel?.UpdateZoomFromCanvas(z);
+        AddHandler(PointerPressedEvent, OnAnyPointerPressed, RoutingStrategies.Tunnel);
+        AddHandler(PointerReleasedEvent, OnAnyPointerReleased, RoutingStrategies.Tunnel);
+    }
+
+    private void OnAnyPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (e.Source is Visual v && (v is Slider || v.FindAncestorOfType<Slider>() is not null))
+            ViewModel?.BeginSliderDrag();
+    }
+
+    private void OnAnyPointerReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        ViewModel?.EndSliderDrag();
     }
 
     private PhotoViewModel? ViewModel => DataContext as PhotoViewModel;

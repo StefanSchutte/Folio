@@ -22,6 +22,7 @@ public sealed class PhotoDocumentSession : IDocumentSession
     private PhotoAdjustments _adjustments = PhotoAdjustments.Identity;
     private int _mutationVersion;
     private int _cleanMutationVersion;
+    private bool _hasUncommittedPreview;
     private bool _disposed;
 
     public PhotoDocumentSession(
@@ -127,6 +128,27 @@ public sealed class PhotoDocumentSession : IDocumentSession
             () => { _flipV = !_flipV; RebuildRendered(); }));
     }
 
+    public void CommitAdjustmentsChange(PhotoAdjustments previous, PhotoAdjustments next)
+    {
+        lock (_gate)
+        {
+            if (_hasUncommittedPreview)
+            {
+                _mutationVersion--;
+                _hasUncommittedPreview = false;
+            }
+        }
+        if (previous == next)
+        {
+            StateChanged?.Invoke(this, EventArgs.Empty);
+            return;
+        }
+        ExecuteEdit(new DelegatePhotoCommand(
+            "Adjust Image",
+            () => { _adjustments = next; RebuildRendered(); },
+            () => { _adjustments = previous; RebuildRendered(); }));
+    }
+
     public void SetAdjustments(PhotoAdjustments next, bool recordUndo = true)
     {
         if (next == _adjustments) return;
@@ -136,8 +158,12 @@ public sealed class PhotoDocumentSession : IDocumentSession
             {
                 _adjustments = next;
                 RebuildRendered();
+                if (!_hasUncommittedPreview)
+                {
+                    _hasUncommittedPreview = true;
+                    _mutationVersion++;
+                }
             }
-            if (_mutationVersion == _cleanMutationVersion) _mutationVersion++;
             ImageChanged?.Invoke(this, EventArgs.Empty);
             StateChanged?.Invoke(this, EventArgs.Empty);
             return;
@@ -398,6 +424,7 @@ public sealed class PhotoDocumentSession : IDocumentSession
                 _adjustments = PhotoAdjustments.Identity;
                 _mutationVersion = 0;
                 _cleanMutationVersion = 0;
+                _hasUncommittedPreview = false;
             }
             ImageChanged?.Invoke(this, EventArgs.Empty);
             StateChanged?.Invoke(this, EventArgs.Empty);

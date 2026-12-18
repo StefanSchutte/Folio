@@ -129,6 +129,28 @@ public sealed class SheetsProFeaturesTests : IDisposable
         Assert.Equal("SecondTab", reopened.Sheets[1].GetRaw(new CellAddress(0, 0)));
     }
 
+    [Fact]
+    public async Task XlsxSave_SanitizesIllegalAndLongSheetNames()
+    {
+        Directory.CreateDirectory(_tempDir);
+        var xlsxPath = Path.Combine(_tempDir, "weird_names.xlsx");
+
+        await using (var session = SheetDocumentModule.CreateNew(withSampleBudget: false))
+        {
+            session.Sheets[0].Name = "Q1: Plan/Actual? [2026]*\\";
+            session.AddSheet();
+            session.Sheets[1].Name = "A_Very_Long_Worksheet_Name_Exceeding_Thirty_One_Characters_One";
+            session.AddSheet();
+            session.Sheets[2].Name = "A_Very_Long_Worksheet_Name_Exceeding_Thirty_One_Characters_Two";
+            await session.SaveAsAsync(xlsxPath);
+        }
+
+        var module = new SheetDocumentModule();
+        await using var reopened = (SheetDocumentSession)await module.OpenAsync(xlsxPath);
+        Assert.Equal(3, reopened.Sheets.Count);
+        Assert.All(reopened.Sheets, s => Assert.True(s.Name.Length <= 31));
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_tempDir))

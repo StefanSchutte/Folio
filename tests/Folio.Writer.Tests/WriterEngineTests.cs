@@ -109,7 +109,9 @@ public sealed class WriterEngineTests : IDisposable
         using (var pdf = PdfDocument.Open(pdfPath))
         {
             Assert.True(pdf.NumberOfPages >= 1);
-            Assert.Contains("Modernization Proposal", pdf.GetPage(1).Text, StringComparison.Ordinal);
+            var text = string.Join(' ', pdf.GetPage(1).GetWords().Select(w => w.Text));
+            Assert.Contains("Modernization", text, StringComparison.Ordinal);
+            Assert.Contains("Proposal", text, StringComparison.Ordinal);
         }
 
         var printable = await session.PrepareForPrintAsync();

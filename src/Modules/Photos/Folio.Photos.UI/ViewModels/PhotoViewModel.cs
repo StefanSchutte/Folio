@@ -23,6 +23,8 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
     private readonly Func<string, Task>? _openFileInShell;
     private bool _syncingSliders;
     private bool _syncingResize;
+    private PhotoAdjustments? _sliderStartSnapshot;
+    private string? _lastMetaKey;
     private IReadOnlyList<string> _siblings = [];
     private int _siblingIndex = -1;
 
@@ -172,8 +174,26 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
         }
     }
 
-    private void RefreshMetadataAndSiblings()
+    public void BeginSliderDrag()
     {
+        _sliderStartSnapshot ??= _session.Adjustments;
+    }
+
+    public void EndSliderDrag()
+    {
+        if (_sliderStartSnapshot is not { } start) return;
+        _sliderStartSnapshot = null;
+        var current = _session.Adjustments;
+        _session.CommitAdjustmentsChange(start, current);
+    }
+
+    private void RefreshMetadataAndSiblings(bool force = false)
+    {
+        var metaKey = string.Create(CultureInfo.InvariantCulture, $"{_session.FilePath}|{_session.Width}|{_session.Height}|{_session.RotationDegrees}");
+        if (!force && string.Equals(metaKey, _lastMetaKey, StringComparison.Ordinal))
+            return;
+        _lastMetaKey = metaKey;
+
         var meta = _session.GetMetadata();
 
         _syncingResize = true;

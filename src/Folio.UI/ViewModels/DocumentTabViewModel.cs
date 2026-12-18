@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Folio.Core.Abstractions;
 
@@ -28,9 +29,21 @@ public sealed partial class DocumentTabViewModel : ObservableObject, IAsyncDispo
 
     private void OnSessionStateChanged(object? sender, EventArgs e)
     {
-        OnPropertyChanged(nameof(Title));
-        OnPropertyChanged(nameof(IsDirty));
-        OnPropertyChanged(nameof(DisplayTitle));
+        if (Dispatcher.UIThread.CheckAccess())
+        {
+            OnPropertyChanged(nameof(Title));
+            OnPropertyChanged(nameof(IsDirty));
+            OnPropertyChanged(nameof(DisplayTitle));
+        }
+        else
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                OnPropertyChanged(nameof(Title));
+                OnPropertyChanged(nameof(IsDirty));
+                OnPropertyChanged(nameof(DisplayTitle));
+            });
+        }
     }
 
     public async ValueTask DisposeAsync()

@@ -121,8 +121,12 @@ public static class SheetSerializer
         for (var i = 0; i < sheets.Count; i++)
         {
             var sheet = sheets[i];
-            var safeName = string.IsNullOrWhiteSpace(sheet.Name) ? $"Sheet{i + 1}" : sheet.Name;
-            if (safeName.Length > 31) safeName = safeName[..31];
+            var safeName = SanitizeExcelSheetName(sheet.Name, i + 1);
+            if (wb.Worksheets.Contains(safeName))
+            {
+                var suffix = string.Create(CultureInfo.InvariantCulture, $"_{i + 1}");
+                safeName = safeName[..Math.Min(safeName.Length, 31 - suffix.Length)] + suffix;
+            }
             var ws = wb.Worksheets.Add(safeName);
 
             foreach (var (addr, raw) in sheet.GetAllRawCells())
@@ -153,11 +157,23 @@ public static class SheetSerializer
                 else if (st.NumberFormat == "comma") cell.Style.NumberFormat.Format = "#,##0";
             }
 
-            ws.Columns().AdjustToContents(1, 200, 10, 40);
+            try { ws.Columns().AdjustToContents(1, 200, 10, 40); }
+            catch { ws.Columns().Width = 18; }
         }
 
         using var fs = File.Create(path);
         wb.SaveAs(fs);
+    }
+
+    private static string SanitizeExcelSheetName(string? name, int fallbackIndex)
+    {
+        var raw = string.IsNullOrWhiteSpace(name)
+            ? string.Create(CultureInfo.InvariantCulture, $"Sheet{fallbackIndex}")
+            : name.Trim();
+        var cleaned = new string(raw.Where(c => c is not ('\\' or '/' or '?' or '*' or '[' or ']' or ':')).ToArray()).Trim('\'');
+        if (string.IsNullOrWhiteSpace(cleaned))
+            cleaned = string.Create(CultureInfo.InvariantCulture, $"Sheet{fallbackIndex}");
+        return cleaned.Length > 31 ? cleaned[..31] : cleaned;
     }
 
     public static SheetModel LoadCsv(string filePath)
