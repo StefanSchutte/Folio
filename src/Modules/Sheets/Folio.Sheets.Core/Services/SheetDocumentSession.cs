@@ -111,6 +111,7 @@ public sealed class SheetDocumentSession : IDocumentSession
         if (_sheets.Count <= 1) return false;
         _sheets.RemoveAt(_activeSheetIndex);
         _activeSheetIndex = Math.Min(_activeSheetIndex, _sheets.Count - 1);
+        CommandHistory.Clear();
         _mutationVersion++;
         CellsChanged?.Invoke(this, EventArgs.Empty);
         StateChanged?.Invoke(this, EventArgs.Empty);
@@ -120,7 +121,7 @@ public sealed class SheetDocumentSession : IDocumentSession
     public void UpdateStyle(IEnumerable<CellAddress> addresses, Func<CellStyle, CellStyle> transform)
     {
         var model = Model;
-        var list = addresses.ToList();
+        var list = addresses.Distinct().ToList();
         var before = list.ToDictionary(a => a, model.GetStyle);
         var after = list.ToDictionary(a => a, a => transform(before[a]));
         ExecuteSheetCommand("Format Cells",
@@ -201,18 +202,32 @@ public sealed class SheetDocumentSession : IDocumentSession
 
     public Task SaveAsAsync(string destinationPath, CancellationToken cancellationToken = default)
     {
+        var savedVersion = _mutationVersion;
+        var snapshots = _sheets.Select(s =>
+        {
+            var snap = s.CreateSnapshot();
+            var copy = new SheetModel { Name = s.Name };
+            copy.LoadBulk(snap.Cells, snap.Styles);
+            return copy;
+        }).ToList();
+
         return Task.Run(() =>
         {
             var fullDest = Path.GetFullPath(destinationPath);
-            SheetSerializer.SaveWorkbook(_sheets, fullDest);
+            SheetSerializer.SaveWorkbook(snapshots, fullDest);
             _filePath = fullDest;
-            _cleanMutationVersion = _mutationVersion;
+            _cleanMutationVersion = savedVersion;
             StateChanged?.Invoke(this, EventArgs.Empty);
         }, cancellationToken);
     }
 
     public Task ExportPdfAsync(string destinationPath, CancellationToken cancellationToken = default)
-        => Task.Run(() => SheetToPdfConverter.ExportModelToPdf(Model, destinationPath, cancellationToken), cancellationToken);
+    {
+        var snap = Model.CreateSnapshot();
+        var copy = new SheetModel { Name = Model.Name };
+        copy.LoadBulk(snap.Cells, snap.Styles);
+        return Task.Run(() => SheetToPdfConverter.ExportModelToPdf(copy, destinationPath, cancellationToken), cancellationToken);
+    }
 
     public async Task<PrintableDocument?> PrepareForPrintAsync(CancellationToken cancellationToken = default)
     {

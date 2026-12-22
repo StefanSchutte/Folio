@@ -12,6 +12,10 @@ namespace Folio.UI.ViewModels;
 
 public sealed partial class MainWindowViewModel : ObservableObject
 {
+    private static readonly StringComparison PathComparison =
+        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
+    private readonly List<string> _tempPrintFiles = [];
     private readonly IModuleRegistry _moduleRegistry;
     private readonly IReadOnlyList<IDocumentViewFactory> _viewFactories;
     private readonly IFileDialogService _fileDialogService;
@@ -84,6 +88,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
             oldValue.PropertyChanged -= OnActiveTabPropertyChanged;
         if (newValue is not null)
             newValue.PropertyChanged += OnActiveTabPropertyChanged;
+        else if (Tabs.Count > 0)
+            ActiveTab = Tabs[0];
     }
 
     private void OnActiveTabPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -103,11 +109,18 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [RelayCommand]
     public async Task OpenFileDialogAsync()
     {
-        var extensions = _moduleRegistry.GetAllSupportedExtensions();
-        var path = await _fileDialogService.ShowOpenFileAsync(extensions);
-        if (!string.IsNullOrWhiteSpace(path))
+        try
         {
-            await OpenFileAsync(path);
+            var extensions = _moduleRegistry.GetAllSupportedExtensions();
+            var path = await _fileDialogService.ShowOpenFileAsync(extensions);
+            if (!string.IsNullOrWhiteSpace(path))
+            {
+                await OpenFileAsync(path);
+            }
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"Could not open file dialog: {ex.Message}";
         }
     }
 
@@ -127,7 +140,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
         var fullPath = Path.GetFullPath(filePath);
         var existing = Tabs.FirstOrDefault(t =>
-            string.Equals(t.FilePath, fullPath, StringComparison.OrdinalIgnoreCase));
+            string.Equals(t.FilePath, fullPath, PathComparison));
         if (existing is not null)
         {
             ActiveTab = existing;
@@ -149,11 +162,19 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 $"Opening {Path.GetFileName(fullPath)}...",
                 (_, ct) => module.OpenAsync(fullPath, ct));
 
-            var factory = _viewFactories.FirstOrDefault(f => f.CanCreate(session))
-                ?? throw new InvalidOperationException($"No UI view registered for module '{module.ModuleId}'.");
+            try
+            {
+                var factory = _viewFactories.FirstOrDefault(f => f.CanCreate(session))
+                    ?? throw new InvalidOperationException($"No UI view registered for module '{module.ModuleId}'.");
 
-            var view = factory.CreateView(session);
-            InsertOrReplaceHomeTab(new DocumentTabViewModel(session, view));
+                var view = factory.CreateView(session);
+                InsertOrReplaceHomeTab(new DocumentTabViewModel(session, view));
+            }
+            catch
+            {
+                await session.DisposeAsync();
+                throw;
+            }
 
             _recentFilesService.RecordOpened(fullPath);
             RefreshRecentFiles();
@@ -194,6 +215,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
                     return false; // user cancelled Save As or save failed
             }
         }
+
+        // Re-query index after async prompts in case the tab collection changed.
+        index = Tabs.IndexOf(tab);
+        if (index < 0)
+            return true;
 
         Tabs.RemoveAt(index);
         if (ReferenceEquals(ActiveTab, tab))
@@ -292,9 +318,17 @@ public sealed partial class MainWindowViewModel : ObservableObject
         try
         {
             var session = factoryFn(withSample);
-            var viewFactory = _viewFactories.FirstOrDefault(f => f.CanCreate(session))
-                ?? throw new InvalidOperationException($"No UI view registered for module '{session.ModuleId}'.");
-            InsertOrReplaceHomeTab(new DocumentTabViewModel(session, viewFactory.CreateView(session)));
+            try
+            {
+                var viewFactory = _viewFactories.FirstOrDefault(f => f.CanCreate(session))
+                    ?? throw new InvalidOperationException($"No UI view registered for module '{session.ModuleId}'.");
+                InsertOrReplaceHomeTab(new DocumentTabViewModel(session, viewFactory.CreateView(session)));
+            }
+            catch
+            {
+                _ = session.DisposeAsync().AsTask();
+                throw;
+            }
             NotifyTabCollectionState();
             StatusMessage = status;
         }
@@ -328,11 +362,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
             if (payload.DeleteAfterPrint)
             {
                 var pathToDelete = payload.PdfFilePath;
+                lock (_tempPrintFiles) _tempPrintFiles.Add(pathToDelete);
                 // Delay cleanup so the OS print spooler / viewer finishes reading the temp PDF.
                 _ = Task.Run(async () =>
                 {
                     await Task.Delay(TimeSpan.FromMinutes(2));
                     try { if (File.Exists(pathToDelete)) File.Delete(pathToDelete); } catch { /* ignore */ }
+                    lock (_tempPrintFiles) _tempPrintFiles.Remove(pathToDelete);
                 });
             }
         }
@@ -423,7 +459,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
         if (ActiveTab is not { } tab || !tab.Session.CanSave)
             return;
 
-        var ext = Path.GetExtension(tab.Session.FilePath ?? tab.Title);
+        var ext = !string.IsNullOrWhiteSpace(tab.Session.FilePath)
+            ? Path.GetExtension(tab.Session.FilePath)
+            : string.Empty;
         if (string.IsNullOrEmpty(ext))
         {
             ext = tab.Session.ModuleId switch
@@ -437,7 +475,20 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 _ => ".pdf"
             };
         }
-        var dest = await _fileDialogService.ShowSaveFileAsync(tab.Title, ext);
+
+        string? dest;
+        try
+        {
+            var suggested = Path.HasExtension(tab.Title) && !string.IsNullOrWhiteSpace(tab.Session.FilePath)
+                ? tab.Title
+                : Path.ChangeExtension(tab.Title.Replace(" ↔ ", "_vs_", StringComparison.Ordinal), ext);
+            dest = await _fileDialogService.ShowSaveFileAsync(suggested, ext);
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"Could not open save dialog: {ex.Message}";
+            return;
+        }
         if (string.IsNullOrWhiteSpace(dest))
             return;
 
@@ -487,8 +538,20 @@ public sealed partial class MainWindowViewModel : ObservableObject
         ActiveTab = null;
         foreach (var tab in snapshot)
         {
-            await tab.DisposeAsync();
+            try { await tab.DisposeAsync(); } catch { /* ensure all remaining tabs dispose */ }
         }
+
+        List<string> printFiles;
+        lock (_tempPrintFiles)
+        {
+            printFiles = [.. _tempPrintFiles];
+            _tempPrintFiles.Clear();
+        }
+        foreach (var path in printFiles)
+        {
+            try { if (File.Exists(path)) File.Delete(path); } catch { /* ignore */ }
+        }
+
         NotifyTabCollectionState();
     }
 

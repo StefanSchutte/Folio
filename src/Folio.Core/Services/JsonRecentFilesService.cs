@@ -15,13 +15,16 @@ public sealed class JsonRecentFilesService : IRecentFilesService
     private readonly object _gate = new();
     private List<RecentFileEntry> _entries;
 
+    private static readonly StringComparison PathComparison =
+        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
     public JsonRecentFilesService(string? storagePath = null, int maxEntries = 10)
     {
         _maxEntries = maxEntries;
-        _storagePath = storagePath ?? Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            "Folio",
-            "recent.json");
+        var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        if (string.IsNullOrWhiteSpace(appData))
+            appData = Path.GetTempPath();
+        _storagePath = storagePath ?? Path.Combine(appData, "Folio", "recent.json");
 
         _entries = Load();
     }
@@ -42,7 +45,7 @@ public sealed class JsonRecentFilesService : IRecentFilesService
         var fullPath = Path.GetFullPath(filePath);
         lock (_gate)
         {
-            _entries.RemoveAll(e => string.Equals(e.FilePath, fullPath, StringComparison.OrdinalIgnoreCase));
+            _entries.RemoveAll(e => string.Equals(e.FilePath, fullPath, PathComparison));
             _entries.Insert(0, new RecentFileEntry(fullPath, Path.GetFileName(fullPath), DateTimeOffset.UtcNow));
 
             if (_entries.Count > _maxEntries)
@@ -54,9 +57,13 @@ public sealed class JsonRecentFilesService : IRecentFilesService
 
     public void Remove(string filePath)
     {
+        if (string.IsNullOrWhiteSpace(filePath))
+            return;
+
+        var fullPath = Path.GetFullPath(filePath);
         lock (_gate)
         {
-            if (_entries.RemoveAll(e => string.Equals(e.FilePath, filePath, StringComparison.OrdinalIgnoreCase)) > 0)
+            if (_entries.RemoveAll(e => string.Equals(e.FilePath, fullPath, PathComparison)) > 0)
                 Save();
         }
     }

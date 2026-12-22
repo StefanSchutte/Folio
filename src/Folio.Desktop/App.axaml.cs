@@ -67,11 +67,18 @@ public partial class App : Application
             mainWindow.DataContext = viewModel;
             desktop.MainWindow = mainWindow;
 
-            desktop.ShutdownRequested += async (_, _) =>
+            desktop.ShutdownRequested += (_, _) =>
             {
-                await viewModel.CloseAllTabsAsync();
-                if (_serviceProvider is not null)
-                    await _serviceProvider.DisposeAsync();
+                try
+                {
+                    viewModel.CloseAllTabsAsync().Wait(TimeSpan.FromSeconds(3));
+                }
+                catch { /* ignore shutdown errors */ }
+                try
+                {
+                    _serviceProvider?.Dispose();
+                }
+                catch { /* ignore shutdown errors */ }
             };
 
             if (desktop.Args is { Length: > 0 })

@@ -663,29 +663,46 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
         }
     }
 
+    private bool _disposed;
+
     private void OnSessionPagesChanged(object? sender, EventArgs e)
     {
-        Dispatcher.UIThread.Post(() =>
+        void Apply()
         {
+            if (_disposed) return;
             RebuildOrSyncPages();
             if (IsSearchOpen && !string.IsNullOrWhiteSpace(SearchQuery))
                 _ = RunSearchAsync(SearchQuery);
-        });
+        }
+
+        if (Dispatcher.UIThread.CheckAccess()) Apply();
+        else Dispatcher.UIThread.Post(Apply);
     }
 
     private void OnSessionAnnotationsChanged(object? sender, string pageId)
     {
-        Dispatcher.UIThread.Post(() =>
+        void Apply()
         {
+            if (_disposed) return;
             var page = Pages.FirstOrDefault(p => p.PageId == pageId);
             page?.NotifyOverlayChanged();
             NotifySessionState();
-        });
+        }
+
+        if (Dispatcher.UIThread.CheckAccess()) Apply();
+        else Dispatcher.UIThread.Post(Apply);
     }
 
     private void OnSessionStateChanged(object? sender, EventArgs e)
     {
-        Dispatcher.UIThread.Post(NotifySessionState);
+        void Apply()
+        {
+            if (_disposed) return;
+            NotifySessionState();
+        }
+
+        if (Dispatcher.UIThread.CheckAccess()) Apply();
+        else Dispatcher.UIThread.Post(Apply);
     }
 
     private void NotifySessionState()
@@ -695,6 +712,10 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
         OnPropertyChanged(nameof(IsDirty));
         OnPropertyChanged(nameof(HasPendingRedactions));
         OnPropertyChanged(nameof(HasWatermark));
+        OnPropertyChanged(nameof(AddPageNumbers));
+        OnPropertyChanged(nameof(HasPassword));
+        OnPropertyChanged(nameof(DocumentTitle));
+        OnPropertyChanged(nameof(DocumentAuthor));
         OnPropertyChanged(nameof(PageCount));
         OnPropertyChanged(nameof(CanDeletePage));
         OnPropertyChanged(nameof(CanMovePageUp));
@@ -922,6 +943,7 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
 
     public void Dispose()
     {
+        _disposed = true;
         _session.PagesChanged -= OnSessionPagesChanged;
         _session.AnnotationsChanged -= OnSessionAnnotationsChanged;
         _session.StateChanged -= OnSessionStateChanged;

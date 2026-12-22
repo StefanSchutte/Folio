@@ -18,19 +18,41 @@ public sealed class AvaloniaFileDialogService : IFileDialogService
         if (_window is null)
             return null;
 
-        var patterns = extensions.Select(e => e.StartsWith('.') ? "*" + e : "*." + e).ToList();
+        var isAllOnly = extensions.Count == 0 ||
+                        extensions.Any(e => e is "*" or "*.*" or ".*");
+
+        var filters = new List<FilePickerFileType>();
+        if (!isAllOnly)
+        {
+            var patterns = new List<string>(extensions.Count * 2);
+            foreach (var raw in extensions)
+            {
+                var lower = (raw.StartsWith('.') ? "*" + raw : "*." + raw).ToLowerInvariant();
+                patterns.Add(lower);
+                var upper = lower.ToUpperInvariant();
+                if (!string.Equals(upper, lower, StringComparison.Ordinal))
+                    patterns.Add(upper);
+            }
+            filters.Add(new FilePickerFileType("Supported Documents") { Patterns = patterns });
+        }
+        filters.Add(FilePickerFileTypes.All);
+
         var files = await _window.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
             Title = "Open Document",
             AllowMultiple = false,
-            FileTypeFilter =
-            [
-                new FilePickerFileType("Supported Documents") { Patterns = patterns },
-                FilePickerFileTypes.All
-            ]
+            FileTypeFilter = filters
         });
 
-        return files.Count > 0 ? files[0].TryGetLocalPath() : null;
+        try
+        {
+            return files.Count > 0 ? files[0].TryGetLocalPath() : null;
+        }
+        finally
+        {
+            foreach (var f in files)
+                f.Dispose();
+        }
     }
 
     public async Task<string?> ShowSaveFileAsync(string defaultFileName, string extension)
@@ -39,18 +61,28 @@ public sealed class AvaloniaFileDialogService : IFileDialogService
             return null;
 
         var cleanExt = extension.TrimStart('.');
-        var file = await _window.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        using var file = await _window.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
         {
             Title = "Save Document As",
             SuggestedFileName = defaultFileName,
             DefaultExtension = cleanExt,
             FileTypeChoices =
             [
-                new FilePickerFileType($"{cleanExt.ToUpperInvariant()} Document") { Patterns = [$"*.{cleanExt}"] }
+                new FilePickerFileType($"{cleanExt.ToUpperInvariant()} Document")
+                {
+                    Patterns = [$"*.{cleanExt.ToLowerInvariant()}", $"*.{cleanExt.ToUpperInvariant()}"]
+                }
             ]
         });
 
-        return file?.TryGetLocalPath();
+        var path = file?.TryGetLocalPath();
+        if (!string.IsNullOrWhiteSpace(path) &&
+            !string.IsNullOrWhiteSpace(cleanExt) &&
+            string.IsNullOrEmpty(Path.GetExtension(path)))
+        {
+            path += "." + cleanExt;
+        }
+        return path;
     }
 
     public async Task<string?> ShowOpenFolderAsync(string title = "Select Folder")
@@ -64,7 +96,15 @@ public sealed class AvaloniaFileDialogService : IFileDialogService
             AllowMultiple = false
         });
 
-        return folders.Count > 0 ? folders[0].TryGetLocalPath() : null;
+        try
+        {
+            return folders.Count > 0 ? folders[0].TryGetLocalPath() : null;
+        }
+        finally
+        {
+            foreach (var f in folders)
+                f.Dispose();
+        }
     }
 
     public async Task<UnsavedChangesChoice> ShowConfirmUnsavedAsync(string documentTitle)

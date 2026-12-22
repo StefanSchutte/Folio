@@ -109,8 +109,8 @@ public readonly record struct CellValue
             ? FromError("#NUM!")
             : new(CellValueKind.Number, value == 0 ? 0 : value, null, false);
 
-    public static CellValue FromText(string value)
-        => string.IsNullOrEmpty(value) ? Empty : new(CellValueKind.Text, 0, value, false);
+    public static CellValue FromText(string? value)
+        => value is null ? Empty : new(CellValueKind.Text, 0, value, false);
 
     public static CellValue FromBoolean(bool value)
         => new(CellValueKind.Boolean, 0, null, value);

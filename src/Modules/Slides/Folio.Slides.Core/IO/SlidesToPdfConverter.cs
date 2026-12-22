@@ -1,5 +1,6 @@
 using System.Globalization;
 using Folio.Core.Abstractions;
+using Folio.Core.Services;
 using Folio.Slides.Core.Models;
 using PdfSharp.Drawing;
 using PdfSharp.Fonts;
@@ -88,10 +89,10 @@ public sealed class SlidesToPdfConverter : IDocumentConverter
                     }
                     else if (fill is not null || pen is not null)
                     {
-                        var r = Math.Min(el.CornerRadius, Math.Min(rw, rh) / 2);
-                        if (fill is not null && pen is not null) gfx.DrawRoundedRectangle(pen, fill, rx, ry, rw, rh, r, r);
-                        else if (fill is not null) gfx.DrawRoundedRectangle(fill, rx, ry, rw, rh, r, r);
-                        else if (pen is not null) gfx.DrawRoundedRectangle(pen, rx, ry, rw, rh, r, r);
+                        var d = Math.Min(el.CornerRadius * 2, Math.Min(rw, rh));
+                        if (fill is not null && pen is not null) gfx.DrawRoundedRectangle(pen, fill, rx, ry, rw, rh, d, d);
+                        else if (fill is not null) gfx.DrawRoundedRectangle(fill, rx, ry, rw, rh, d, d);
+                        else if (pen is not null) gfx.DrawRoundedRectangle(pen, rx, ry, rw, rh, d, d);
                     }
 
                     if (!string.IsNullOrWhiteSpace(el.Text))
@@ -146,6 +147,8 @@ public sealed class SlidesToPdfConverter : IDocumentConverter
         var lineH = font.Size * 1.28;
         var totalH = lines.Count * lineH;
         var y = centerVertically ? box.Y + Math.Max(0, (box.Height - totalH) / 2) : box.Y;
+        var clipState = gfx.Save();
+        gfx.IntersectClip(box);
         foreach (var line in lines)
         {
             var sz = gfx.MeasureString(line, font);
@@ -158,6 +161,7 @@ public sealed class SlidesToPdfConverter : IDocumentConverter
             gfx.DrawString(line, font, brush, new XPoint(x, y), XStringFormats.TopLeft);
             y += lineH;
         }
+        gfx.Restore(clipState);
     }
 
     private static XColor ParseColor(string? hex)
@@ -174,31 +178,20 @@ public sealed class SlidesToPdfConverter : IDocumentConverter
 
     private sealed class SlidesFontResolver : IFontResolver
     {
-        private static readonly string[] Candidates =
-        [
-            @"C:\Windows\Fonts\segoeui.ttf",
-            @"C:\Windows\Fonts\arial.ttf",
-            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-            "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-            "/System/Library/Fonts/Supplemental/Arial.ttf"
-        ];
-        private static readonly object Gate = new();
-        private readonly byte[] _sans;
-
-        private SlidesFontResolver()
-        {
-            var p = Candidates.FirstOrDefault(File.Exists) ?? throw new FileNotFoundException("No supported TrueType font found.");
-            _sans = File.ReadAllBytes(p);
-        }
-
         public static void EnsureRegistered()
         {
-            lock (Gate) GlobalFontSettings.FontResolver ??= new SlidesFontResolver();
+            lock (SystemFontLocator.GlobalResolverLock)
+            {
+                GlobalFontSettings.FontResolver ??= new SlidesFontResolver();
+            }
         }
 
         public FontResolverInfo? ResolveTypeface(string familyName, bool isBold, bool isItalic)
-            => new("FolioSans", mustSimulateBold: isBold, mustSimulateItalic: isItalic);
+        {
+            var (faceKey, simBold, simItalic) = SystemFontLocator.ResolveTypeface(familyName, isBold, isItalic);
+            return new FontResolverInfo(faceKey, mustSimulateBold: simBold, mustSimulateItalic: simItalic);
+        }
 
-        public byte[]? GetFont(string faceName) => _sans;
+        public byte[]? GetFont(string faceName) => SystemFontLocator.GetFontBytes(faceName);
     }
 }

@@ -5,7 +5,8 @@
              xmlns:controls="using:Folio.UI.Controls"
              x:Class="Folio.UI.Controls.CommandPaletteOverlay"
              x:DataType="vm:CommandPaletteViewModel"
-             IsVisible="{Binding IsOpen}">
+             IsVisible="{Binding IsOpen}"
+             KeyDown="OnQueryKeyDown">
   <Grid Background="#88000000" PointerPressed="OnBackdropPressed">
     <Border Width="520"
             MaxHeight="420"
@@ -31,8 +32,7 @@
                    BorderThickness="0"
                    Background="Transparent"
                    Padding="10,14"
-                   FontSize="14"
-                   KeyDown="OnQueryKeyDown" />
+                   FontSize="14" />
         </Grid>
 
         <Border Grid.Row="1" Background="{DynamicResource FolioBorderBrush}" />

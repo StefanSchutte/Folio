@@ -76,7 +76,8 @@ public sealed class PdfDocumentWriter(IPdfRenderScheduler renderScheduler) : IPd
         Directory.CreateDirectory(destDir);
         var tempPath = Path.Combine(destDir, $".{Path.GetFileName(fullDest)}.{Guid.NewGuid():N}.folio.tmp");
 
-        var importedDocs = new Dictionary<string, PdfDocument>(StringComparer.OrdinalIgnoreCase);
+        var pathComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        var importedDocs = new Dictionary<string, PdfDocument>(pathComparer);
         var disposables = new List<IDisposable>();
 
         try
@@ -261,16 +262,16 @@ public sealed class PdfDocumentWriter(IPdfRenderScheduler renderScheduler) : IPd
         switch (rot)
         {
             case 90:
-                gfx.TranslateTransform(rawW, 0);
-                gfx.RotateTransform(90);
+                gfx.TranslateTransform(0, rawH);
+                gfx.RotateTransform(270);
                 break;
             case 180:
                 gfx.TranslateTransform(rawW, rawH);
                 gfx.RotateTransform(180);
                 break;
             case 270:
-                gfx.TranslateTransform(0, rawH);
-                gfx.RotateTransform(270);
+                gfx.TranslateTransform(rawW, 0);
+                gfx.RotateTransform(90);
                 break;
         }
 

@@ -84,7 +84,7 @@ public sealed partial class ArchiveViewModel : ObservableObject, ISessionCommand
                 var trimmed = e.FullName.TrimEnd('/');
                 var parentSlash = trimmed.LastIndexOf('/');
                 var parent = parentSlash < 0 ? string.Empty : trimmed[..(parentSlash + 1)];
-                if (string.Equals(parent, prefix, StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(parent, prefix, StringComparison.Ordinal))
                     VisibleEntries.Add(e);
             }
         }
@@ -128,22 +128,23 @@ public sealed partial class ArchiveViewModel : ObservableObject, ISessionCommand
     [RelayCommand]
     public async Task OpenSelectedAsync()
     {
-        if (SelectedEntry is null) return;
-        if (SelectedEntry.IsDirectory)
+        var entry = SelectedEntry;
+        if (entry is null) return;
+        if (entry.IsDirectory)
         {
-            NavigateTo(SelectedEntry.FullName);
+            NavigateTo(entry.FullName);
             return;
         }
         try
         {
-            var extracted = await _session.ExtractEntryForPreviewAsync(SelectedEntry);
+            var extracted = await _session.ExtractEntryForPreviewAsync(entry);
             if (_openFileInShell is not null)
                 await _openFileInShell(extracted);
-            StatusNote = $"Opened {SelectedEntry.Name}";
+            StatusNote = $"Opened {entry.Name}";
         }
         catch (Exception ex)
         {
-            StatusNote = $"Could not open {SelectedEntry.Name}: {ex.Message}";
+            StatusNote = $"Could not open {entry.Name}: {ex.Message}";
         }
     }
 
@@ -184,7 +185,7 @@ public sealed partial class ArchiveViewModel : ObservableObject, ISessionCommand
     public async Task AddFileAsync()
     {
         if (!CanModify) return;
-        var path = await _fileDialogService.ShowOpenFileAsync([".*"]);
+        var path = await _fileDialogService.ShowOpenFileAsync(["*"]);
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
         try
         {
@@ -215,7 +216,11 @@ public sealed partial class ArchiveViewModel : ObservableObject, ISessionCommand
     }
 
     [RelayCommand]
-    public void Refresh() => _session.Reload();
+    public void Refresh()
+    {
+        try { _session.Reload(); }
+        catch (Exception ex) { StatusNote = $"Reload failed: {ex.Message}"; }
+    }
 
     private void OnEntriesChanged(object? sender, EventArgs e) => Dispatcher.UIThread.Post(RefreshView);
 

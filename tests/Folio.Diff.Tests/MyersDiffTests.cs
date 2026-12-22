@@ -131,6 +131,40 @@ public sealed class MyersDiffTests : IDisposable
         Assert.Equal(origAdded, reopened.Result.RemovedCount);
     }
 
+    [Fact]
+    public void UnifiedPatch_PreservesSqlCommentLinesStartingWithDoubleDashAndIdenticalPatches()
+    {
+        var left = "-- old comment\nSELECT 1;\n";
+        var right = "++ new marker\nSELECT 1;\n";
+
+        var result = MyersDiff.Compute(left, right);
+        var patch = MyersDiff.FormatUnifiedPatch("query.sql", "query2.sql", result);
+        var parsed = DiffTextLoader.ParseUnifiedPatch(patch);
+
+        Assert.Equal("query.sql", parsed.LeftTitle);
+        Assert.Equal("query2.sql", parsed.RightTitle);
+        Assert.Contains("-- old comment", parsed.LeftText, StringComparison.Ordinal);
+        Assert.Contains("++ new marker", parsed.RightText, StringComparison.Ordinal);
+
+        // Identical patch should parse as empty content, not file headers
+        var identicalPatch = MyersDiff.FormatUnifiedPatch("a.txt", "b.txt", MyersDiff.Compute("same", "same"));
+        var parsedIdentical = DiffTextLoader.ParseUnifiedPatch(identicalPatch);
+        Assert.Equal("a.txt", parsedIdentical.LeftTitle);
+        Assert.Equal("b.txt", parsedIdentical.RightTitle);
+        Assert.Equal(string.Empty, parsedIdentical.LeftText);
+        Assert.Equal(string.Empty, parsedIdentical.RightText);
+    }
+
+    [Fact]
+    public void IgnoreCaseAndWhitespace_PreservesActualRightPaneText()
+    {
+        var result = MyersDiff.Compute("  Hello   World", "hello world", new DiffOptions(IgnoreWhitespace: true, IgnoreCase: true));
+        Assert.True(result.IsIdentical);
+        Assert.Single(result.SideBySide);
+        Assert.Equal("  Hello   World", result.SideBySide[0].LeftText);
+        Assert.Equal("hello world", result.SideBySide[0].RightText);
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_tempDir))

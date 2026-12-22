@@ -9,10 +9,14 @@ namespace Folio.Photos.UI.Views;
 
 public partial class PhotoView : UserControl
 {
+    private PhotoViewModel? _wiredVm;
+
     public PhotoView()
     {
         InitializeComponent();
         DataContextChanged += OnDataContextChanged;
+        AttachedToVisualTree += (_, _) => WireVm(ViewModel);
+        DetachedFromVisualTree += (_, _) => UnwireVm();
         Canvas.ZoomChangedByUser += (_, z) => ViewModel?.UpdateZoomFromCanvas(z);
         AddHandler(PointerPressedEvent, OnAnyPointerPressed, RoutingStrategies.Tunnel);
         AddHandler(PointerReleasedEvent, OnAnyPointerReleased, RoutingStrategies.Tunnel);
@@ -33,15 +37,26 @@ public partial class PhotoView : UserControl
 
     private void OnDataContextChanged(object? sender, EventArgs e)
     {
-        if (ViewModel is not null)
-        {
-            ViewModel.FitRequested -= OnFitRequested;
-            ViewModel.FitRequested += OnFitRequested;
-            ViewModel.ActualSizeRequested -= OnActualRequested;
-            ViewModel.ActualSizeRequested += OnActualRequested;
-            ViewModel.ZoomByRequested -= OnZoomByRequested;
-            ViewModel.ZoomByRequested += OnZoomByRequested;
-        }
+        UnwireVm();
+        WireVm(ViewModel);
+    }
+
+    private void WireVm(PhotoViewModel? vm)
+    {
+        if (vm is null || ReferenceEquals(_wiredVm, vm)) return;
+        _wiredVm = vm;
+        _wiredVm.FitRequested += OnFitRequested;
+        _wiredVm.ActualSizeRequested += OnActualRequested;
+        _wiredVm.ZoomByRequested += OnZoomByRequested;
+    }
+
+    private void UnwireVm()
+    {
+        if (_wiredVm is null) return;
+        _wiredVm.FitRequested -= OnFitRequested;
+        _wiredVm.ActualSizeRequested -= OnActualRequested;
+        _wiredVm.ZoomByRequested -= OnZoomByRequested;
+        _wiredVm = null;
     }
 
     private void OnFitRequested(object? sender, EventArgs e) => Canvas.FitToViewport();

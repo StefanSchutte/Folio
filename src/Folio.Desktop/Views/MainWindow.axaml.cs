@@ -9,6 +9,7 @@ namespace Folio.Desktop.Views;
 public partial class MainWindow : Window
 {
     private bool _allowClose;
+    private bool _isClosing;
 
     public MainWindow()
     {
@@ -24,22 +25,40 @@ public partial class MainWindow : Window
         if (_allowClose || ViewModel is null)
             return;
 
+        if (_isClosing)
+        {
+            e.Cancel = true;
+            return;
+        }
+
         if (!ViewModel.Tabs.Any(t => !t.IsHome && t.IsDirty && t.Session.CanSave))
             return;
 
         e.Cancel = true;
-        foreach (var tab in ViewModel.Tabs.ToList())
+        _isClosing = true;
+        try
         {
-            if (!tab.IsHome && tab.IsDirty && tab.Session.CanSave)
+            foreach (var tab in ViewModel.Tabs.ToList())
             {
-                var ok = await ViewModel.CloseTabAsync(tab);
-                if (!ok)
-                    return;
+                if (!tab.IsHome && tab.IsDirty && tab.Session.CanSave)
+                {
+                    var ok = await ViewModel.CloseTabAsync(tab);
+                    if (!ok)
+                        return;
+                }
             }
-        }
 
-        _allowClose = true;
-        Close();
+            _allowClose = true;
+            Close();
+        }
+        catch (Exception ex)
+        {
+            ViewModel.StatusMessage = $"Close failed: {ex.Message}";
+        }
+        finally
+        {
+            _isClosing = false;
+        }
     }
 
     private MainWindowViewModel? ViewModel => DataContext as MainWindowViewModel;
@@ -49,53 +68,67 @@ public partial class MainWindow : Window
         if (ViewModel is null)
             return;
 
+        // Exclude AltGr (Control+Alt on European layouts) from triggering suite shortcuts.
+        if (e.KeyModifiers.HasFlag(KeyModifiers.Alt))
+            return;
+
         var ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Meta);
         if (!ctrl)
             return;
 
-        switch (e.Key)
+        try
         {
-            case Key.K:
-                e.Handled = true;
-                ViewModel.OpenCommandPalette();
-                break;
-            case Key.O:
-                e.Handled = true;
-                await ViewModel.OpenFileDialogAsync();
-                break;
-            case Key.S:
-                e.Handled = true;
-                if (e.KeyModifiers.HasFlag(KeyModifiers.Shift))
-                    await ViewModel.SaveActiveAsAsync();
-                else
-                    await ViewModel.SaveActiveAsync();
-                break;
-            case Key.T:
-                e.Handled = true;
-                ViewModel.OpenHomeTab();
-                break;
-            case Key.P:
-                e.Handled = true;
-                await ViewModel.PrintActiveAsync();
-                break;
-            case Key.W:
-                e.Handled = true;
-                await ViewModel.CloseTabAsync(ViewModel.ActiveTab);
-                break;
-            case Key.Z:
-                if (FocusManager?.GetFocusedElement() is not TextBox)
-                {
+            switch (e.Key)
+            {
+                case Key.K:
                     e.Handled = true;
-                    ViewModel.Undo();
-                }
-                break;
-            case Key.Y:
-                if (FocusManager?.GetFocusedElement() is not TextBox)
-                {
+                    ViewModel.OpenCommandPalette();
+                    break;
+                case Key.O:
                     e.Handled = true;
-                    ViewModel.Redo();
-                }
-                break;
+                    await ViewModel.OpenFileDialogAsync();
+                    break;
+                case Key.S:
+                    e.Handled = true;
+                    if (e.KeyModifiers.HasFlag(KeyModifiers.Shift))
+                        await ViewModel.SaveActiveAsAsync();
+                    else
+                        await ViewModel.SaveActiveAsync();
+                    break;
+                case Key.T:
+                    e.Handled = true;
+                    ViewModel.OpenHomeTab();
+                    break;
+                case Key.P:
+                    e.Handled = true;
+                    await ViewModel.PrintActiveAsync();
+                    break;
+                case Key.W:
+                    e.Handled = true;
+                    await ViewModel.CloseTabAsync(ViewModel.ActiveTab);
+                    break;
+                case Key.Z:
+                    if (FocusManager?.GetFocusedElement() is not TextBox)
+                    {
+                        e.Handled = true;
+                        if (e.KeyModifiers.HasFlag(KeyModifiers.Shift))
+                            ViewModel.Redo();
+                        else
+                            ViewModel.Undo();
+                    }
+                    break;
+                case Key.Y:
+                    if (FocusManager?.GetFocusedElement() is not TextBox)
+                    {
+                        e.Handled = true;
+                        ViewModel.Redo();
+                    }
+                    break;
+            }
+        }
+        catch (Exception ex)
+        {
+            ViewModel.StatusMessage = $"Command failed: {ex.Message}";
         }
     }
 
@@ -120,16 +153,28 @@ public partial class MainWindow : Window
 
         ViewModel.IsDragOver = false;
 
-        var files = e.DataTransfer.TryGetFiles();
-        if (files is null)
-            return;
-
-        foreach (var item in files)
+        try
         {
-            if (item is IStorageFile file && file.TryGetLocalPath() is { } path)
+            var files = e.DataTransfer.TryGetFiles();
+            if (files is null)
+                return;
+
+            foreach (var item in files)
             {
-                await ViewModel.OpenFileAsync(path);
+                try
+                {
+                    if (item is IStorageFile file && file.TryGetLocalPath() is { } path)
+                        await ViewModel.OpenFileAsync(path);
+                }
+                finally
+                {
+                    item.Dispose();
+                }
             }
+        }
+        catch (Exception ex)
+        {
+            ViewModel.StatusMessage = $"Drop failed: {ex.Message}";
         }
     }
 
@@ -138,7 +183,8 @@ public partial class MainWindow : Window
         if (ViewModel is not null && sender is Button { Tag: DocumentTabViewModel tab })
         {
             e.Handled = true;
-            await ViewModel.CloseTabAsync(tab);
+            try { await ViewModel.CloseTabAsync(tab); }
+            catch (Exception ex) { ViewModel.StatusMessage = $"Close tab failed: {ex.Message}"; }
         }
     }
 
@@ -146,7 +192,8 @@ public partial class MainWindow : Window
     {
         if (ViewModel is not null && sender is Button { Tag: string path })
         {
-            await ViewModel.OpenFileAsync(path);
+            try { await ViewModel.OpenFileAsync(path); }
+            catch (Exception ex) { ViewModel.StatusMessage = $"Open failed: {ex.Message}"; }
         }
     }
 }

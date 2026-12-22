@@ -52,8 +52,14 @@ public sealed partial class DocumentTabViewModel : ObservableObject, IAsyncDispo
     public async ValueTask DisposeAsync()
     {
         Session.StateChanged -= OnSessionStateChanged;
-        if (Content.DataContext is IDisposable disposableVm)
-            disposableVm.Dispose();
-        await Session.DisposeAsync();
+        try
+        {
+            if (Content.DataContext is IDisposable disposableVm)
+                disposableVm.Dispose();
+        }
+        finally
+        {
+            await Session.DisposeAsync();
+        }
     }
 }

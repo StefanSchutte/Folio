@@ -211,13 +211,17 @@ public sealed class PdfRenderScheduler : IPdfRenderScheduler
         }
 
         _shutdown.Cancel();
+        var exited = true;
         if (_workerThread.IsAlive && Thread.CurrentThread != _workerThread)
         {
-            _workerThread.Join(TimeSpan.FromSeconds(3));
+            exited = _workerThread.Join(TimeSpan.FromSeconds(3));
         }
 
         _cache.Clear();
-        _shutdown.Dispose();
-        _signal.Dispose();
+        if (exited)
+        {
+            _shutdown.Dispose();
+            _signal.Dispose();
+        }
     }
 }

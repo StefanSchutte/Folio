@@ -59,7 +59,7 @@ public partial class CommandPaletteOverlay : UserControl
                 break;
             case Key.Enter:
                 e.Handled = true;
-                await vm.ExecuteSelectedAsync();
+                try { await vm.ExecuteSelectedAsync(); } catch { /* handled by command */ }
                 break;
         }
     }
@@ -67,6 +67,8 @@ public partial class CommandPaletteOverlay : UserControl
     private async void OnListDoubleTapped(object? sender, TappedEventArgs e)
     {
         if (DataContext is CommandPaletteViewModel vm)
-            await vm.ExecuteSelectedAsync();
+        {
+            try { await vm.ExecuteSelectedAsync(); } catch { /* handled by command */ }
+        }
     }
 }

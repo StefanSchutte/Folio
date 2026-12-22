@@ -122,9 +122,12 @@ public static class MarkdownParser
             if (IsBulletLine(trimmed))
             {
                 var items = new List<IReadOnlyList<MarkdownInline>>();
-                while (i < lines.Length && IsBulletLine(lines[i].Trim()))
+                while (i < lines.Length)
                 {
-                    items.Add(ParseInlines(lines[i].Trim()[2..].Trim()));
+                    var cur = lines[i].Trim();
+                    if (!IsBulletLine(cur) || IsHorizontalRule(cur) || IsTaskLine(cur))
+                        break;
+                    items.Add(ParseInlines(cur[2..].Trim()));
                     i++;
                 }
                 blocks.Add(new BulletListBlock(items));
@@ -248,17 +251,24 @@ public static class MarkdownParser
                 }
             }
 
-            // Italic *...* or _..._
+            // Italic *...* or _..._ (enforce word boundaries on '_' so snake_case_identifiers stay intact)
             if (text[i] is '*' or '_')
             {
                 var delim = text[i];
-                var end = text.IndexOf(delim, i + 1);
-                if (end > i + 1)
+                var validOpen = delim == '*' || i == 0 || !char.IsLetterOrDigit(text[i - 1]);
+                if (validOpen)
                 {
-                    FlushPlain();
-                    result.Add(new ItalicInline(text[(i + 1)..end]));
-                    i = end + 1;
-                    continue;
+                    var end = text.IndexOf(delim, i + 1);
+                    while (end > i + 1 && delim == '_' && end + 1 < text.Length && char.IsLetterOrDigit(text[end + 1]))
+                        end = text.IndexOf(delim, end + 1);
+
+                    if (end > i + 1 && (delim == '*' || end + 1 >= text.Length || !char.IsLetterOrDigit(text[end + 1])))
+                    {
+                        FlushPlain();
+                        result.Add(new ItalicInline(text[(i + 1)..end]));
+                        i = end + 1;
+                        continue;
+                    }
                 }
             }
 

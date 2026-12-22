@@ -307,11 +307,29 @@ public sealed class PdfAnnotationOverlay : Control, ICustomHitTest
         {
             foreach (var ann in annotations)
             {
-                DrawAnnotation(context, ann, w, h, fontScale);
-                if (ann.Id == SelectedAnnotationId && GetBounds(ann) is { } sel)
+                var isBeingMoved = _isMovingSelection && ann.Id == SelectedAnnotationId;
+                if (isBeingMoved)
                 {
-                    var pad = 4;
-                    context.DrawRectangle(null, SelectionPen, new Rect(sel.X * w - pad, sel.Y * h - pad, sel.Width * w + pad * 2, sel.Height * h + pad * 2), 3, 3);
+                    var dx = (_dragCurrent.X - _dragStart.X) * w;
+                    var dy = (_dragCurrent.Y - _dragStart.Y) * h;
+                    using (context.PushTransform(Matrix.CreateTranslation(dx, dy)))
+                    {
+                        DrawAnnotation(context, ann, w, h, fontScale);
+                        if (GetBounds(ann) is { } sel)
+                        {
+                            var pad = 4;
+                            context.DrawRectangle(null, SelectionPen, new Rect(sel.X * w - pad, sel.Y * h - pad, sel.Width * w + pad * 2, sel.Height * h + pad * 2), 3, 3);
+                        }
+                    }
+                }
+                else
+                {
+                    DrawAnnotation(context, ann, w, h, fontScale);
+                    if (ann.Id == SelectedAnnotationId && GetBounds(ann) is { } sel)
+                    {
+                        var pad = 4;
+                        context.DrawRectangle(null, SelectionPen, new Rect(sel.X * w - pad, sel.Y * h - pad, sel.Width * w + pad * 2, sel.Height * h + pad * 2), 3, 3);
+                    }
                 }
             }
         }

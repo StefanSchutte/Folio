@@ -33,17 +33,20 @@ public sealed class PdfSearchService : IPdfSearchService
         if (string.IsNullOrEmpty(term))
             return Task.FromResult<IReadOnlyList<PdfSearchMatch>>(Array.Empty<PdfSearchMatch>());
 
+        var pagesSnapshot = model.Pages
+            .Select(p => (p.Id, SourcePath: p.SourceFilePath ?? model.FilePath, p.SourcePageIndex, p.RotationDegrees))
+            .ToList();
+
         return Task.Run<IReadOnlyList<PdfSearchMatch>>(() =>
         {
             var results = new List<PdfSearchMatch>();
             var globalIndex = 0;
 
-            for (var i = 0; i < model.Pages.Count; i++)
+            for (var i = 0; i < pagesSnapshot.Count; i++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var pageInfo = model.Pages[i];
-                var sourcePath = pageInfo.SourceFilePath ?? model.FilePath;
-                var indexed = GetOrBuildPageIndex(sourcePath, pageInfo.SourcePageIndex, cancellationToken);
+                var pageInfo = pagesSnapshot[i];
+                var indexed = GetOrBuildPageIndex(pageInfo.SourcePath, pageInfo.SourcePageIndex, cancellationToken);
 
                 var searchStart = 0;
                 while (searchStart < indexed.FullText.Length)
@@ -94,8 +97,11 @@ public sealed class PdfSearchService : IPdfSearchService
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var page = doc.GetPage(p);
-                var w = Math.Max(1, page.Width);
-                var h = Math.Max(1, page.Height);
+                var crop = page.CropBox.Bounds;
+                var originX = crop.Left;
+                var originY = crop.Bottom;
+                var w = Math.Max(1, crop.Width > 0 ? crop.Width : page.Width);
+                var h = Math.Max(1, crop.Height > 0 ? crop.Height : page.Height);
                 var sb = new StringBuilder();
                 var words = new List<IndexedWord>();
 
@@ -107,9 +113,9 @@ public sealed class PdfSearchService : IPdfSearchService
                     var end = sb.Length;
 
                     var box = word.BoundingBox;
-                    // PdfPig uses bottom-left origin; convert to normalized top-left [0..1].
-                    var nx = Math.Clamp(box.Left / w, 0, 1);
-                    var ny = Math.Clamp((h - box.Top) / h, 0, 1);
+                    // PdfPig uses bottom-left origin; convert relative to CropBox to normalized top-left [0..1].
+                    var nx = Math.Clamp((box.Left - originX) / w, 0, 1);
+                    var ny = Math.Clamp((h - (box.Top - originY)) / h, 0, 1);
                     var nw = Math.Clamp(box.Width / w, 0, 1 - nx);
                     var nh = Math.Clamp(box.Height / h, 0, 1 - ny);
                     words.Add(new IndexedWord(word.Text, start, end, new NormalizedRect(nx, ny, nw, nh)));

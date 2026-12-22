@@ -74,8 +74,9 @@ public partial class DocView : UserControl
         var repl = ReplaceBox.Text ?? string.Empty;
         var text = EditorBox.Text ?? string.Empty;
         if (string.IsNullOrEmpty(query)) return;
-        var s = Math.Min(EditorBox.SelectionStart, EditorBox.SelectionEnd);
-        var len = Math.Abs(EditorBox.SelectionEnd - EditorBox.SelectionStart);
+        var s = Math.Clamp(Math.Min(EditorBox.SelectionStart, EditorBox.SelectionEnd), 0, text.Length);
+        var end = Math.Clamp(Math.Max(EditorBox.SelectionStart, EditorBox.SelectionEnd), 0, text.Length);
+        var len = end - s;
         if (len == query.Length && string.Equals(text.Substring(s, len), query, StringComparison.OrdinalIgnoreCase))
         {
             EditorBox.Text = text[..s] + repl + text[(s + len)..];
@@ -95,14 +96,20 @@ public partial class DocView : UserControl
         FindStatusText.Text = "Done";
     }
 
+    private DocViewModel? _wiredVm;
     private DocViewModel? ViewModel => DataContext as DocViewModel;
 
     private void OnDataContextChanged(object? sender, EventArgs e)
     {
+        if (_wiredVm is not null)
+        {
+            _wiredVm.PropertyChanged -= OnVmPropertyChanged;
+            _wiredVm = null;
+        }
         if (ViewModel is not null)
         {
-            ViewModel.PropertyChanged -= OnVmPropertyChanged;
-            ViewModel.PropertyChanged += OnVmPropertyChanged;
+            _wiredVm = ViewModel;
+            _wiredVm.PropertyChanged += OnVmPropertyChanged;
             UpdatePaneColumns();
         }
     }
@@ -133,8 +140,8 @@ public partial class DocView : UserControl
     private void WrapSelection(string prefix, string suffix, string placeholder)
     {
         var text = EditorBox.Text ?? string.Empty;
-        var start = Math.Min(EditorBox.SelectionStart, EditorBox.SelectionEnd);
-        var end = Math.Max(EditorBox.SelectionStart, EditorBox.SelectionEnd);
+        var start = Math.Clamp(Math.Min(EditorBox.SelectionStart, EditorBox.SelectionEnd), 0, text.Length);
+        var end = Math.Clamp(Math.Max(EditorBox.SelectionStart, EditorBox.SelectionEnd), 0, text.Length);
         var selected = end > start ? text[start..end] : placeholder;
 
         var updated = text[..start] + prefix + selected + suffix + text[end..];
@@ -147,7 +154,7 @@ public partial class DocView : UserControl
     {
         var text = EditorBox.Text ?? string.Empty;
         var caret = Math.Clamp(EditorBox.CaretIndex, 0, text.Length);
-        var lineStart = text.LastIndexOf('\n', Math.Max(0, caret - 1)) + 1;
+        var lineStart = caret == 0 ? 0 : text.LastIndexOf('\n', caret - 1) + 1;
         EditorBox.Text = text[..lineStart] + prefix + text[lineStart..];
         EditorBox.CaretIndex = caret + prefix.Length;
         EditorBox.Focus();

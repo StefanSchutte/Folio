@@ -12,24 +12,31 @@ public sealed class BackgroundJobService : IBackgroundJobService
         CancellationToken cancellationToken = default)
     {
         var jobId = Guid.NewGuid().ToString("N");
+        var completed = 0;
         var progress = new Progress<double?>(fraction =>
-            ProgressChanged?.Invoke(this, new JobProgress(jobId, title, fraction, false, false)));
+        {
+            if (Volatile.Read(ref completed) == 0)
+                ProgressChanged?.Invoke(this, new JobProgress(jobId, title, fraction, false, false));
+        });
 
         ProgressChanged?.Invoke(this, new JobProgress(jobId, title, null, false, false));
 
         try
         {
             var result = await work(progress, cancellationToken);
+            Volatile.Write(ref completed, 1);
             ProgressChanged?.Invoke(this, new JobProgress(jobId, title, 1.0, true, false));
             return result;
         }
         catch (OperationCanceledException)
         {
+            Volatile.Write(ref completed, 1);
             ProgressChanged?.Invoke(this, new JobProgress(jobId, title, null, true, true));
             throw;
         }
         catch (Exception ex)
         {
+            Volatile.Write(ref completed, 1);
             ProgressChanged?.Invoke(this, new JobProgress(jobId, title, null, true, false, ex.Message));
             throw;
         }

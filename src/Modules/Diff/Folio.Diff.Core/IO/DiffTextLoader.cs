@@ -1,12 +1,18 @@
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 using Folio.Diff.Core.Models;
 using UglyToad.PdfPig;
 
 namespace Folio.Diff.Core.IO;
 
-public static class DiffTextLoader
+public static partial class DiffTextLoader
 {
+    private const long MaxTextFileBytes = 10L * 1024 * 1024;
+
+    [GeneratedRegex(@"^@@\s+-\d+(?:,(\d+))?\s+\+\d+(?:,(\d+))?\s+@@", RegexOptions.CultureInvariant)]
+    private static partial Regex HunkHeaderRegex();
+
     public static string LoadFileText(string filePath)
     {
         var full = Path.GetFullPath(filePath);
@@ -15,6 +21,19 @@ public static class DiffTextLoader
 
         if (string.Equals(Path.GetExtension(full), ".pdf", StringComparison.OrdinalIgnoreCase))
             return ExtractPdfText(full);
+
+        var fi = new FileInfo(full);
+        if (fi.Length > MaxTextFileBytes)
+            throw new InvalidDataException($"File is too large to diff as text ({fi.Length / (1024 * 1024)} MB; limit is 10 MB).");
+
+        // Reject binary files containing NUL bytes in the leading sample
+        using (var probe = File.OpenRead(full))
+        {
+            var buf = new byte[(int)Math.Min(8192, fi.Length)];
+            var read = probe.Read(buf, 0, buf.Length);
+            if (Array.IndexOf(buf, (byte)0, 0, read) >= 0)
+                throw new InvalidDataException("Binary file cannot be compared as text.");
+        }
 
         return File.ReadAllText(full, Encoding.UTF8);
     }
@@ -29,30 +48,26 @@ public static class DiffTextLoader
                 sb.AppendLine();
 
             sb.Append(CultureInfo.InvariantCulture, $"--- Page {page.Number} ---").AppendLine();
-            var words = page.GetWords();
-            if (words is null)
+            var words = page.GetWords()?.ToList();
+            if (words is null || words.Count == 0)
                 continue;
 
-            double? currentBaseline = null;
-            var firstOnLine = true;
-            foreach (var word in words)
+            // Group words into visual lines (top-to-bottom Y, left-to-right X)
+            var lines = new List<(double BaselineY, List<UglyToad.PdfPig.Content.Word> Words)>();
+            foreach (var word in words.OrderByDescending(w => w.BoundingBox.Bottom))
             {
                 var y = word.BoundingBox.Bottom;
-                if (currentBaseline is null || Math.Abs(y - currentBaseline.Value) > 3.0)
-                {
-                    if (currentBaseline is not null)
-                        sb.AppendLine();
-                    currentBaseline = y;
-                    firstOnLine = true;
-                }
-
-                if (!firstOnLine)
-                    sb.Append(' ');
-
-                sb.Append(word.Text);
-                firstOnLine = false;
+                var bucket = lines.FirstOrDefault(l => Math.Abs(l.BaselineY - y) <= 3.0);
+                if (bucket.Words is not null)
+                    bucket.Words.Add(word);
+                else
+                    lines.Add((y, [word]));
             }
-            sb.AppendLine();
+
+            foreach (var (_, lineWords) in lines.OrderByDescending(l => l.BaselineY))
+            {
+                sb.AppendLine(string.Join(' ', lineWords.OrderBy(w => w.BoundingBox.Left).Select(w => w.Text)));
+            }
         }
         return sb.ToString();
     }
@@ -65,42 +80,69 @@ public static class DiffTextLoader
         var rightLines = new List<string>();
         var inHunk = false;
         var sawHunk = false;
+        var sawFileHeaders = false;
+        var remLeft = 0;
+        var remRight = 0;
 
         var normalized = (patchText ?? string.Empty)
             .Replace("\r\n", "\n", StringComparison.Ordinal)
             .Replace('\r', '\n');
+        var rawLines = normalized.Split('\n');
+        var lineCount = rawLines.Length;
+        if (lineCount > 0 && rawLines[^1].Length == 0 && normalized.EndsWith('\n'))
+            lineCount--;
 
-        foreach (var line in normalized.Split('\n'))
+        for (var idx = 0; idx < lineCount; idx++)
         {
-            if (line.StartsWith("--- ", StringComparison.Ordinal))
+            var line = rawLines[idx];
+            var insideActiveHunk = inHunk && (remLeft > 0 || remRight > 0);
+
+            if (!insideActiveHunk)
             {
-                leftTitle = CleanPatchHeader(line[4..], "a/", leftTitle);
-                continue;
-            }
-            if (line.StartsWith("+++ ", StringComparison.Ordinal))
-            {
-                rightTitle = CleanPatchHeader(line[4..], "b/", rightTitle);
-                continue;
-            }
-            if (line.StartsWith("@@ ", StringComparison.Ordinal) || line.StartsWith("@@\t", StringComparison.Ordinal))
-            {
-                if (sawHunk)
+                if (line.StartsWith("--- ", StringComparison.Ordinal))
                 {
-                    leftLines.Add(string.Empty);
-                    rightLines.Add(string.Empty);
+                    leftTitle = CleanPatchHeader(line[4..], "a/", leftTitle);
+                    sawFileHeaders = true;
+                    inHunk = false;
+                    continue;
                 }
-                inHunk = true;
-                sawHunk = true;
-                continue;
+                if (line.StartsWith("+++ ", StringComparison.Ordinal))
+                {
+                    rightTitle = CleanPatchHeader(line[4..], "b/", rightTitle);
+                    sawFileHeaders = true;
+                    inHunk = false;
+                    continue;
+                }
+                var hunkMatch = HunkHeaderRegex().Match(line);
+                if (hunkMatch.Success)
+                {
+                    if (sawHunk)
+                    {
+                        leftLines.Add(string.Empty);
+                        rightLines.Add(string.Empty);
+                    }
+                    remLeft = hunkMatch.Groups[1].Success
+                        ? int.Parse(hunkMatch.Groups[1].Value, CultureInfo.InvariantCulture)
+                        : 1;
+                    remRight = hunkMatch.Groups[2].Success
+                        ? int.Parse(hunkMatch.Groups[2].Value, CultureInfo.InvariantCulture)
+                        : 1;
+                    inHunk = true;
+                    sawHunk = true;
+                    continue;
+                }
+                if (line.StartsWith("diff --git ", StringComparison.Ordinal) ||
+                    line.StartsWith("index ", StringComparison.Ordinal) ||
+                    line.StartsWith("new file mode ", StringComparison.Ordinal) ||
+                    line.StartsWith("deleted file mode ", StringComparison.Ordinal))
+                {
+                    inHunk = false;
+                    continue;
+                }
             }
-            if (line.StartsWith("diff --git ", StringComparison.Ordinal) ||
-                line.StartsWith("index ", StringComparison.Ordinal) ||
-                line.StartsWith("new file mode ", StringComparison.Ordinal) ||
-                line.StartsWith("deleted file mode ", StringComparison.Ordinal) ||
-                line.StartsWith("\\ No newline", StringComparison.Ordinal))
-            {
+
+            if (line.StartsWith("\\ No newline", StringComparison.Ordinal))
                 continue;
-            }
 
             if (!inHunk)
                 continue;
@@ -108,31 +150,44 @@ public static class DiffTextLoader
             if (line.StartsWith('+'))
             {
                 rightLines.Add(line[1..]);
+                if (remRight > 0) remRight--;
             }
             else if (line.StartsWith('-'))
             {
                 leftLines.Add(line[1..]);
+                if (remLeft > 0) remLeft--;
             }
             else if (line.StartsWith(' '))
             {
                 var content = line[1..];
                 leftLines.Add(content);
                 rightLines.Add(content);
+                if (remLeft > 0) remLeft--;
+                if (remRight > 0) remRight--;
             }
-            else if (line.Length > 0)
+            else if (line.Length == 0)
+            {
+                leftLines.Add(string.Empty);
+                rightLines.Add(string.Empty);
+                if (remLeft > 0) remLeft--;
+                if (remRight > 0) remRight--;
+            }
+            else
             {
                 leftLines.Add(line);
                 rightLines.Add(line);
+                if (remLeft > 0) remLeft--;
+                if (remRight > 0) remRight--;
             }
         }
 
-        if (!sawHunk && !string.IsNullOrWhiteSpace(normalized))
+        if (!sawHunk)
         {
-            return new ParsedPatch(
-                fallbackTitle ?? leftTitle,
-                rightTitle,
-                normalized,
-                normalized);
+            if (sawFileHeaders)
+                return new ParsedPatch(leftTitle, rightTitle, string.Empty, string.Empty);
+
+            if (!string.IsNullOrWhiteSpace(normalized))
+                return new ParsedPatch(fallbackTitle ?? leftTitle, rightTitle, normalized, normalized);
         }
 
         return new ParsedPatch(

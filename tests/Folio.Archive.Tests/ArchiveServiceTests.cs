@@ -131,6 +131,61 @@ public sealed class ArchiveServiceTests : IDisposable
         Assert.False(File.Exists(previewPath));
     }
 
+    [Fact]
+    public void TarGz_ZeroByteFilesAndDotSlashPrefixes_ExtractCleanly()
+    {
+        var tgzPath = Path.Combine(_tempDir, "edge.tar.gz");
+        using (var fs = File.Create(tgzPath))
+        using (var gz = new GZipStream(fs, CompressionLevel.Optimal))
+        using (var writer = new TarWriter(gz, TarEntryFormat.Pax))
+        {
+            var emptyEntry = new PaxTarEntry(TarEntryType.RegularFile, "./sub/.gitkeep");
+            writer.WriteEntry(emptyEntry);
+            var textEntry = new PaxTarEntry(TarEntryType.RegularFile, "./README.md")
+            {
+                DataStream = new MemoryStream(Encoding.UTF8.GetBytes("hello"))
+            };
+            writer.WriteEntry(textEntry);
+        }
+
+        var entries = ArchiveService.ListEntries(tgzPath);
+        Assert.DoesNotContain(entries, e => e.Name == ".");
+        Assert.Contains(entries, e => e.FullName == "sub/.gitkeep" && !e.IsDirectory);
+        Assert.Contains(entries, e => e.FullName == "README.md" && !e.IsDirectory);
+
+        var outDir = Path.Combine(_tempDir, "zero_out");
+        var count = ArchiveService.ExtractAll(tgzPath, outDir);
+        Assert.Equal(2, count);
+        Assert.True(File.Exists(Path.Combine(outDir, "sub", ".gitkeep")));
+        Assert.Equal(0, new FileInfo(Path.Combine(outDir, "sub", ".gitkeep")).Length);
+
+        var singleZero = Path.Combine(_tempDir, "single_gitkeep");
+        ArchiveService.ExtractEntryToFile(tgzPath, "sub/.gitkeep", singleZero);
+        Assert.True(File.Exists(singleZero));
+        Assert.Equal(0, new FileInfo(singleZero).Length);
+    }
+
+    [Fact]
+    public void Zip_CaseDistinctEntries_PreservedIndependently()
+    {
+        var zipPath = Path.Combine(_tempDir, "case.zip");
+        using (var zip = ZipFile.Open(zipPath, ZipArchiveMode.Create))
+        {
+            using (var sw = new StreamWriter(zip.CreateEntry("Makefile").Open(), Encoding.UTF8)) sw.Write("UPPER");
+            using (var sw = new StreamWriter(zip.CreateEntry("makefile").Open(), Encoding.UTF8)) sw.Write("lower");
+        }
+
+        var entries = ArchiveService.ListEntries(zipPath);
+        Assert.Equal(2, entries.Count);
+
+        var outUpper = Path.Combine(_tempDir, "out_upper");
+        var outLower = Path.Combine(_tempDir, "out_lower");
+        ArchiveService.ExtractEntryToFile(zipPath, "Makefile", outUpper);
+        ArchiveService.ExtractEntryToFile(zipPath, "makefile", outLower);
+        Assert.Equal("UPPER", File.ReadAllText(outUpper));
+        Assert.Equal("lower", File.ReadAllText(outLower));
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_tempDir))

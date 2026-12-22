@@ -129,6 +129,7 @@ public sealed partial class PdfPageViewModel : ObservableObject, IDisposable
         CancelPendingRender();
         var cts = new CancellationTokenSource();
         _renderCts = cts;
+        var token = cts.Token;
         var indexSnapshot = LogicalIndex;
         var rotSnapshot = RotationDegrees;
         IsLoading = true;
@@ -137,14 +138,14 @@ public sealed partial class PdfPageViewModel : ObservableObject, IDisposable
         {
             try
             {
-                var rendered = await _session.RenderPageAsync(indexSnapshot, targetDpi, priority, cts.Token);
-                if (cts.IsCancellationRequested || _disposed)
+                var rendered = await _session.RenderPageAsync(indexSnapshot, targetDpi, priority, token);
+                if (token.IsCancellationRequested || _disposed)
                     return;
 
                 var bitmap = BitmapConverter.ToAvaloniaBitmap(rendered, invertColors);
                 await Dispatcher.UIThread.InvokeAsync(() =>
                 {
-                    if (cts.IsCancellationRequested || _disposed)
+                    if (token.IsCancellationRequested || _disposed || !ReferenceEquals(_renderCts, cts))
                     {
                         bitmap.Dispose();
                         return;
@@ -166,7 +167,11 @@ public sealed partial class PdfPageViewModel : ObservableObject, IDisposable
             }
             catch
             {
-                await Dispatcher.UIThread.InvokeAsync(() => IsLoading = false);
+                await Dispatcher.UIThread.InvokeAsync(() =>
+                {
+                    if (ReferenceEquals(_renderCts, cts))
+                        IsLoading = false;
+                });
             }
         });
     }
@@ -178,20 +183,21 @@ public sealed partial class PdfPageViewModel : ObservableObject, IDisposable
 
         var cts = new CancellationTokenSource();
         _thumbCts = cts;
+        var token = cts.Token;
         var indexSnapshot = LogicalIndex;
 
         _ = Task.Run(async () =>
         {
             try
             {
-                var rendered = await _session.RenderPageAsync(indexSnapshot, ThumbnailDpi, RenderPriority.Thumbnail, cts.Token);
-                if (cts.IsCancellationRequested || _disposed)
+                var rendered = await _session.RenderPageAsync(indexSnapshot, ThumbnailDpi, RenderPriority.Thumbnail, token);
+                if (token.IsCancellationRequested || _disposed)
                     return;
 
                 var bitmap = BitmapConverter.ToAvaloniaBitmap(rendered);
                 await Dispatcher.UIThread.InvokeAsync(() =>
                 {
-                    if (cts.IsCancellationRequested || _disposed)
+                    if (token.IsCancellationRequested || _disposed)
                     {
                         bitmap.Dispose();
                         return;
@@ -207,6 +213,17 @@ public sealed partial class PdfPageViewModel : ObservableObject, IDisposable
             catch
             {
                 // Keep placeholder.
+            }
+            finally
+            {
+                await Dispatcher.UIThread.InvokeAsync(() =>
+                {
+                    if (ReferenceEquals(_thumbCts, cts))
+                    {
+                        _thumbCts.Dispose();
+                        _thumbCts = null;
+                    }
+                });
             }
         });
     }

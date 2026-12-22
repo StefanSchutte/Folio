@@ -12,6 +12,7 @@ namespace Folio.Pdf.UI.Views;
 public partial class PdfViewerView : UserControl
 {
     private TopLevel? _attachedTopLevel;
+    private PdfViewerViewModel? _wiredVm;
 
     public PdfViewerView()
     {
@@ -26,6 +27,7 @@ public partial class PdfViewerView : UserControl
 
     private void OnDataContextChanged(object? sender, EventArgs e)
     {
+        UnwireViewModelEvents();
         WireViewModelEvents();
     }
 
@@ -43,24 +45,26 @@ public partial class PdfViewerView : UserControl
         // disposes the view model when the tab is actually closed.
         _attachedTopLevel?.RemoveHandler(KeyDownEvent, OnTopLevelKeyDown);
         _attachedTopLevel = null;
+        UnwireViewModelEvents();
+    }
 
-        if (ViewModel is not null)
-        {
-            ViewModel.ScrollToOffsetRequested -= OnScrollToOffsetRequested;
-            ViewModel.FocusSearchRequested -= OnFocusSearchRequested;
-            ViewModel.FocusTextInputRequested -= OnFocusTextInputRequested;
-        }
+    private void UnwireViewModelEvents()
+    {
+        if (_wiredVm is null) return;
+        _wiredVm.ScrollToOffsetRequested -= OnScrollToOffsetRequested;
+        _wiredVm.FocusSearchRequested -= OnFocusSearchRequested;
+        _wiredVm.FocusTextInputRequested -= OnFocusTextInputRequested;
+        _wiredVm = null;
     }
 
     private void WireViewModelEvents()
     {
-        if (ViewModel is null) return;
-        ViewModel.ScrollToOffsetRequested -= OnScrollToOffsetRequested;
-        ViewModel.ScrollToOffsetRequested += OnScrollToOffsetRequested;
-        ViewModel.FocusSearchRequested -= OnFocusSearchRequested;
-        ViewModel.FocusSearchRequested += OnFocusSearchRequested;
-        ViewModel.FocusTextInputRequested -= OnFocusTextInputRequested;
-        ViewModel.FocusTextInputRequested += OnFocusTextInputRequested;
+        if (ViewModel is null || ReferenceEquals(_wiredVm, ViewModel)) return;
+        UnwireViewModelEvents();
+        _wiredVm = ViewModel;
+        _wiredVm.ScrollToOffsetRequested += OnScrollToOffsetRequested;
+        _wiredVm.FocusSearchRequested += OnFocusSearchRequested;
+        _wiredVm.FocusTextInputRequested += OnFocusTextInputRequested;
     }
 
     private void OnFocusSearchRequested(object? sender, EventArgs e)

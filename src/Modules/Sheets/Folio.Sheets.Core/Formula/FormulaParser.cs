@@ -18,6 +18,7 @@ internal enum TokenKind
     Star,
     Slash,
     Caret,
+    Amp,
     Eq,
     Neq,
     Lt,
@@ -55,6 +56,18 @@ internal static class FormulaLexer
                 {
                     if (input[i] == '.') hasDot = true;
                     i++;
+                }
+
+                // Optional scientific notation exponent (e.g. 1e5, 1.5E-3)
+                if (i < len && (input[i] is 'e' or 'E'))
+                {
+                    var expPos = i + 1;
+                    if (expPos < len && (input[expPos] is '+' or '-')) expPos++;
+                    if (expPos < len && char.IsAsciiDigit(input[expPos]))
+                    {
+                        i = expPos + 1;
+                        while (i < len && char.IsAsciiDigit(input[i])) i++;
+                    }
                 }
 
                 var slice = input[start..i];
@@ -98,21 +111,24 @@ internal static class FormulaLexer
                 continue;
             }
 
-            if (char.IsAsciiLetter(ch) || ch == '_')
+            if (char.IsAsciiLetter(ch) || ch == '_' || ch == '$')
             {
                 var start = i;
                 i++;
-                while (i < len && (char.IsAsciiLetterOrDigit(input[i]) || input[i] == '_'))
+                while (i < len && (char.IsAsciiLetterOrDigit(input[i]) || input[i] == '_' || input[i] == '$'))
                     i++;
 
                 var word = input[start..i];
+                var cleanRef = word.Replace("$", string.Empty, StringComparison.Ordinal);
                 var nextNonSpace = i;
                 while (nextNonSpace < len && char.IsWhiteSpace(input[nextNonSpace]))
                     nextNonSpace++;
 
                 var isCall = nextNonSpace < len && input[nextNonSpace] == '(';
-                if (!isCall && CellAddress.TryParse(word, out _))
-                    tokens.Add(new Token(TokenKind.CellRef, word.ToUpperInvariant()));
+                if (!isCall && CellAddress.TryParse(cleanRef, out _))
+                    tokens.Add(new Token(TokenKind.CellRef, cleanRef.ToUpperInvariant()));
+                else if (word.Contains('$', StringComparison.Ordinal))
+                    throw new FormatException($"Invalid cell reference '{word}'.");
                 else
                     tokens.Add(new Token(TokenKind.Identifier, word.ToUpperInvariant()));
                 continue;
@@ -125,6 +141,7 @@ internal static class FormulaLexer
                 case '*': tokens.Add(new Token(TokenKind.Star, "*")); i++; break;
                 case '/': tokens.Add(new Token(TokenKind.Slash, "/")); i++; break;
                 case '^': tokens.Add(new Token(TokenKind.Caret, "^")); i++; break;
+                case '&': tokens.Add(new Token(TokenKind.Amp, "&")); i++; break;
                 case ':': tokens.Add(new Token(TokenKind.Colon, ":")); i++; break;
                 case ',': tokens.Add(new Token(TokenKind.Comma, ",")); i++; break;
                 case '(': tokens.Add(new Token(TokenKind.LParen, "(")); i++; break;
@@ -196,8 +213,13 @@ public sealed class FormulaParser
                     acc.Add(c.Address);
                     break;
                 case RangeExpr r:
+                    // Cap dependency expansion so full-column Excel ranges (e.g. A1:A1048576) never OOM.
+                    var count = 0;
                     foreach (var cell in r.Range.Expand())
+                    {
                         acc.Add(cell);
+                        if (++count >= 10000) break;
+                    }
                     break;
                 case UnaryExpr u:
                     Visit(u.Operand, acc);
@@ -216,12 +238,24 @@ public sealed class FormulaParser
 
     private FormulaExpr ParseComparison()
     {
-        var left = ParseAdditive();
+        var left = ParseConcat();
         while (Current.Kind is TokenKind.Eq or TokenKind.Neq or TokenKind.Lt or TokenKind.Lte or TokenKind.Gt or TokenKind.Gte)
         {
             var op = Advance().Text;
-            var right = ParseAdditive();
+            var right = ParseConcat();
             left = new BinaryExpr(op, left, right);
+        }
+        return left;
+    }
+
+    private FormulaExpr ParseConcat()
+    {
+        var left = ParseAdditive();
+        while (Current.Kind == TokenKind.Amp)
+        {
+            Advance();
+            var right = ParseAdditive();
+            left = new BinaryExpr("&", left, right);
         }
         return left;
     }

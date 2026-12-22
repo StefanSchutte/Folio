@@ -177,19 +177,28 @@ public sealed class SlideDocumentSession : IDocumentSession
 
     public Task SaveAsAsync(string destinationPath, CancellationToken cancellationToken = default)
     {
+        var fullDest = Path.GetFullPath(destinationPath);
+        var savedVersion = _mutationVersion;
+        var snapshot = new SlideDeckModel { Title = Path.GetFileNameWithoutExtension(fullDest) };
+        snapshot.Slides.AddRange(Model.Slides.Select(s => s.Clone()));
+
         return Task.Run(() =>
         {
-            var fullDest = Path.GetFullPath(destinationPath);
-            Model.Title = Path.GetFileNameWithoutExtension(fullDest);
-            PptxSerializer.Save(Model, fullDest);
+            PptxSerializer.Save(snapshot, fullDest);
+            Model.Title = snapshot.Title;
             _filePath = fullDest;
-            _cleanMutationVersion = _mutationVersion;
+            _cleanMutationVersion = savedVersion;
             StateChanged?.Invoke(this, EventArgs.Empty);
         }, cancellationToken);
     }
 
     public Task ExportPdfAsync(string destinationPath, CancellationToken cancellationToken = default)
-        => Task.Run(() => SlidesToPdfConverter.ExportToPdf(Model, Path.GetFileNameWithoutExtension(Title), destinationPath, cancellationToken), cancellationToken);
+    {
+        var snapshot = new SlideDeckModel { Title = Model.Title };
+        snapshot.Slides.AddRange(Model.Slides.Select(s => s.Clone()));
+        var docTitle = Path.GetFileNameWithoutExtension(Title);
+        return Task.Run(() => SlidesToPdfConverter.ExportToPdf(snapshot, docTitle, destinationPath, cancellationToken), cancellationToken);
+    }
 
     public async Task<PrintableDocument?> PrepareForPrintAsync(CancellationToken cancellationToken = default)
     {

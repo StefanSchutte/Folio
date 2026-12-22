@@ -100,6 +100,7 @@ public sealed class DocDocumentSession : IDocumentSession
 
     public Task SaveAsAsync(string destinationPath, CancellationToken cancellationToken = default)
     {
+        var snapshot = _content;
         return Task.Run(() =>
         {
             var fullDest = Path.GetFullPath(destinationPath);
@@ -109,10 +110,10 @@ public sealed class DocDocumentSession : IDocumentSession
 
             try
             {
-                File.WriteAllText(tempPath, _content, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+                File.WriteAllText(tempPath, snapshot, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
                 File.Move(tempPath, fullDest, overwrite: true);
                 _filePath = fullDest;
-                _savedContent = _content;
+                _savedContent = snapshot;
                 StateChanged?.Invoke(this, EventArgs.Empty);
             }
             catch

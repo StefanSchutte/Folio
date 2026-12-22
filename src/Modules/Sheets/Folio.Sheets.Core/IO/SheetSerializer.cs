@@ -82,6 +82,8 @@ public static class SheetSerializer
                     raw = cell.GetDouble().ToString("G15", CultureInfo.InvariantCulture);
                 else if (cell.DataType == XLDataType.Boolean)
                     raw = cell.GetBoolean() ? "TRUE" : "FALSE";
+                else if (cell.DataType == XLDataType.DateTime)
+                    raw = cell.GetDateTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
                 else
                     raw = cell.GetString();
 
@@ -135,11 +137,13 @@ public static class SheetSerializer
         for (var i = 0; i < sheets.Count; i++)
         {
             var sheet = sheets[i];
-            var safeName = SanitizeExcelSheetName(sheet.Name, i + 1);
-            if (wb.Worksheets.Contains(safeName))
+            var baseName = SanitizeExcelSheetName(sheet.Name, i + 1);
+            var safeName = baseName;
+            var dupCounter = 2;
+            while (wb.Worksheets.Contains(safeName))
             {
-                var suffix = string.Create(CultureInfo.InvariantCulture, $"_{i + 1}");
-                safeName = safeName[..Math.Min(safeName.Length, 31 - suffix.Length)] + suffix;
+                var suffix = string.Create(CultureInfo.InvariantCulture, $"_{dupCounter++}");
+                safeName = baseName[..Math.Min(baseName.Length, 31 - suffix.Length)] + suffix;
             }
             var ws = wb.Worksheets.Add(safeName);
 
@@ -308,9 +312,12 @@ public static class SheetSerializer
     {
         var model = new SheetModel { Name = string.IsNullOrWhiteSpace(dto.Name) ? "Sheet1" : dto.Name };
         var cells = new List<KeyValuePair<CellAddress, string>>();
-        foreach (var (key, raw) in dto.Cells)
-            if (CellAddress.TryParse(key, out var addr))
-                cells.Add(new(addr, raw));
+        if (dto.Cells is not null)
+        {
+            foreach (var (key, raw) in dto.Cells)
+                if (CellAddress.TryParse(key, out var addr))
+                    cells.Add(new(addr, raw));
+        }
         var styles = new Dictionary<CellAddress, CellStyle>();
         if (dto.Styles is not null)
         {

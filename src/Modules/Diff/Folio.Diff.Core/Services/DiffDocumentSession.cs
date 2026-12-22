@@ -107,16 +107,28 @@ public sealed class DiffDocumentSession : IDocumentSession
     public async Task SaveAsAsync(string destinationPath, CancellationToken cancellationToken = default)
     {
         var full = Path.GetFullPath(destinationPath);
-        var dir = Path.GetDirectoryName(full);
-        if (!string.IsNullOrEmpty(dir))
-            Directory.CreateDirectory(dir);
-
+        var dir = Path.GetDirectoryName(full) ?? ".";
+        Directory.CreateDirectory(dir);
+        var tempPath = Path.Combine(dir, $".{Path.GetFileName(full)}.{Guid.NewGuid():N}.folio.tmp");
         var patch = ToUnifiedPatch();
-        await File.WriteAllTextAsync(full, patch, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), cancellationToken);
-        _filePath = full;
-        _title = Path.GetFileName(full);
-        _isDirty = false;
-        StateChanged?.Invoke(this, EventArgs.Empty);
+
+        try
+        {
+            await File.WriteAllTextAsync(tempPath, patch, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), cancellationToken);
+            File.Move(tempPath, full, overwrite: true);
+            _filePath = full;
+            _title = Path.GetFileName(full);
+            _isDirty = false;
+            StateChanged?.Invoke(this, EventArgs.Empty);
+        }
+        catch
+        {
+            if (File.Exists(tempPath))
+            {
+                try { File.Delete(tempPath); } catch { /* ignore */ }
+            }
+            throw;
+        }
     }
 
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;

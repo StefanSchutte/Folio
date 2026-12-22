@@ -52,6 +52,7 @@
               <ListBox Classes="tabs"
                        ItemsSource="{Binding Tabs}"
                        SelectedItem="{Binding ActiveTab}"
+                       SelectionMode="Single,AlwaysSelected"
                        Background="Transparent"
                        Padding="0"
                        VerticalAlignment="Center">

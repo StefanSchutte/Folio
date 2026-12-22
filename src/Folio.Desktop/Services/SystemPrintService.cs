@@ -22,33 +22,64 @@ public sealed class SystemPrintService : IPrintService
                         UseShellExecute = true,
                         Verb = "print"
                     };
-                    Process.Start(psi);
+                    using var proc = Process.Start(psi);
                     return new PrintResult(true, $"Sent \"{jobTitle}\" to the default printer.");
                 }
                 catch (Win32Exception)
                 {
                     // Fallback when no default PDF print handler verb is registered (e.g. fresh Windows).
-                    Process.Start(new ProcessStartInfo(pdfFilePath) { UseShellExecute = true });
+                    using var fallback = Process.Start(new ProcessStartInfo(pdfFilePath) { UseShellExecute = true });
                     return new PrintResult(true, $"Opened \"{jobTitle}\" in your system viewer for printing (Ctrl+P).");
                 }
             }
 
             if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
             {
-                var psi = new ProcessStartInfo("lp")
+                try
                 {
-                    UseShellExecute = false,
-                    RedirectStandardError = true
-                };
-                psi.ArgumentList.Add("-t");
-                psi.ArgumentList.Add(jobTitle);
-                psi.ArgumentList.Add(pdfFilePath);
-                using var proc = Process.Start(psi);
-                proc?.WaitForExit(15000);
-                if (proc is { ExitCode: 0 })
-                    return new PrintResult(true, $"Queued \"{jobTitle}\" via lp.");
-                var err = proc?.StandardError.ReadToEnd();
-                return new PrintResult(false, string.IsNullOrWhiteSpace(err) ? "Print command failed." : err.Trim());
+                    var psi = new ProcessStartInfo("lp")
+                    {
+                        UseShellExecute = false,
+                        RedirectStandardError = true
+                    };
+                    psi.ArgumentList.Add("-t");
+                    psi.ArgumentList.Add(jobTitle);
+                    psi.ArgumentList.Add("--");
+                    psi.ArgumentList.Add(pdfFilePath);
+
+                    using var proc = Process.Start(psi);
+                    if (proc is null)
+                        return new PrintResult(false, "Could not launch lp print utility.");
+
+                    var stderrTask = proc.StandardError.ReadToEndAsync(cancellationToken);
+                    if (!proc.WaitForExit(15000))
+                    {
+                        try { proc.Kill(entireProcessTree: true); } catch { /* ignore */ }
+                        return new PrintResult(false, "Print command (lp) timed out after 15 seconds.");
+                    }
+
+                    if (proc.ExitCode == 0)
+                        return new PrintResult(true, $"Queued \"{jobTitle}\" via lp.");
+
+                    var err = stderrTask.GetAwaiter().GetResult();
+                    return new PrintResult(false, string.IsNullOrWhiteSpace(err) ? "Print command failed." : err.Trim());
+                }
+                catch (Win32Exception)
+                {
+                    // Fallback when CUPS / lp is not installed: open PDF in system viewer.
+                    var opener = OperatingSystem.IsMacOS() ? "open" : "xdg-open";
+                    try
+                    {
+                        var openPsi = new ProcessStartInfo(opener) { UseShellExecute = false };
+                        openPsi.ArgumentList.Add(pdfFilePath);
+                        using var fallback = Process.Start(openPsi);
+                        return new PrintResult(true, $"CUPS lp not found — opened \"{jobTitle}\" in system viewer for printing.");
+                    }
+                    catch (Exception ex)
+                    {
+                        return new PrintResult(false, $"No print spooler (lp) or system viewer available: {ex.Message}");
+                    }
+                }
             }
 
             return new PrintResult(false, "Printing is not supported on this platform.");

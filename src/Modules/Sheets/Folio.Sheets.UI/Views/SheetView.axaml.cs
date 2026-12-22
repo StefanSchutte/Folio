@@ -13,19 +13,36 @@ public partial class SheetView : UserControl
 {
     private CellAddress _editingCell;
     private bool _isInlineEditing;
+    private SheetViewModel? _wiredVm;
 
     public SheetView()
     {
         InitializeComponent();
-        AttachedToVisualTree += (_, _) => Dispatcher.UIThread.Post(() => GridControl.Focus(), DispatcherPriority.Loaded);
+        AttachedToVisualTree += (_, _) =>
+        {
+            WireVm(ViewModel);
+            Dispatcher.UIThread.Post(() => GridControl.Focus(), DispatcherPriority.Loaded);
+        };
+        DetachedFromVisualTree += (_, _) => UnwireVm();
         DataContextChanged += (_, _) =>
         {
-            if (ViewModel is not null)
-            {
-                ViewModel.FocusFindRequested -= OnFocusFindRequested;
-                ViewModel.FocusFindRequested += OnFocusFindRequested;
-            }
+            UnwireVm();
+            WireVm(ViewModel);
         };
+    }
+
+    private void WireVm(SheetViewModel? vm)
+    {
+        if (vm is null || ReferenceEquals(_wiredVm, vm)) return;
+        _wiredVm = vm;
+        _wiredVm.FocusFindRequested += OnFocusFindRequested;
+    }
+
+    private void UnwireVm()
+    {
+        if (_wiredVm is null) return;
+        _wiredVm.FocusFindRequested -= OnFocusFindRequested;
+        _wiredVm = null;
     }
 
     private void OnFocusFindRequested(object? sender, EventArgs e)
@@ -56,6 +73,7 @@ public partial class SheetView : UserControl
     private async void OnGridKeyDown(object? sender, KeyEventArgs e)
     {
         if (ViewModel is null || _isInlineEditing) return;
+        if (e.KeyModifiers.HasFlag(KeyModifiers.Alt)) return;
         var ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Meta);
         if (!ctrl) return;
 
@@ -71,15 +89,19 @@ public partial class SheetView : UserControl
 
         if (e.Key == Key.C)
         {
-            await clipboard.SetTextAsync(ViewModel.BuildCopyTsv());
             e.Handled = true;
+            try { await clipboard.SetTextAsync(ViewModel.BuildCopyTsv()); } catch { /* ignore clipboard errors */ }
         }
         else if (e.Key == Key.V)
         {
-            var text = await clipboard.TryGetTextAsync();
-            if (!string.IsNullOrEmpty(text))
-                ViewModel.PasteTsv(text);
             e.Handled = true;
+            try
+            {
+                var text = await clipboard.TryGetTextAsync();
+                if (!string.IsNullOrEmpty(text))
+                    ViewModel.PasteTsv(text);
+            }
+            catch { /* ignore clipboard errors */ }
         }
     }
 

@@ -59,8 +59,41 @@ public static class DocToHtmlExporter
 
         sb.AppendLine("</body></html>");
         var fullDest = Path.GetFullPath(destinationPath);
-        Directory.CreateDirectory(Path.GetDirectoryName(fullDest) ?? ".");
-        File.WriteAllText(fullDest, sb.ToString(), new UTF8Encoding(false));
+        var dir = Path.GetDirectoryName(fullDest) ?? ".";
+        Directory.CreateDirectory(dir);
+        var tempPath = Path.Combine(dir, $".{Path.GetFileName(fullDest)}.{Guid.NewGuid():N}.folio.tmp");
+        try
+        {
+            File.WriteAllText(tempPath, sb.ToString(), new UTF8Encoding(false));
+            File.Move(tempPath, fullDest, overwrite: true);
+        }
+        catch
+        {
+            if (File.Exists(tempPath))
+            {
+                try { File.Delete(tempPath); } catch { /* ignore */ }
+            }
+            throw;
+        }
+    }
+
+    private static string SanitizeHref(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return "#";
+        var trimmed = url.Trim();
+        if (trimmed.StartsWith('#') || trimmed.StartsWith('/')) return trimmed;
+        if (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri))
+        {
+            return uri.Scheme.ToLowerInvariant() is "http" or "https" or "mailto"
+                ? trimmed
+                : "#";
+        }
+        // Relative link: reject sneaky control chars or colons before first slash
+        var colon = trimmed.IndexOf(':');
+        var slash = trimmed.IndexOf('/');
+        if (colon >= 0 && (slash < 0 || colon < slash))
+            return "#";
+        return trimmed;
     }
 
     private static string RenderInlines(IReadOnlyList<MarkdownInline> inlines)
@@ -75,7 +108,7 @@ public static class DocToHtmlExporter
                 ItalicInline it => $"<em>{WebUtility.HtmlEncode(it.Text)}</em>",
                 StrikethroughInline st => $"<del>{WebUtility.HtmlEncode(st.Text)}</del>",
                 CodeInline c => $"<code>{WebUtility.HtmlEncode(c.Text)}</code>",
-                LinkInline lk => $"<a href=\"{WebUtility.HtmlEncode(lk.Url)}\">{WebUtility.HtmlEncode(lk.Text)}</a>",
+                LinkInline lk => $"<a href=\"{WebUtility.HtmlEncode(SanitizeHref(lk.Url))}\">{WebUtility.HtmlEncode(lk.Text)}</a>",
                 _ => string.Empty
             });
         }

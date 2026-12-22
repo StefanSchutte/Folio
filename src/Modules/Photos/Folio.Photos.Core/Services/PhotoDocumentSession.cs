@@ -339,6 +339,40 @@ public sealed class PhotoDocumentSession : IDocumentSession
         {
             var fullDest = Path.GetFullPath(destinationPath);
             SKBitmap snapshot;
+            int savedVersion;
+            lock (_gate)
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                snapshot = PhotoProcessor.CloneBitmap(_rendered);
+                savedVersion = _mutationVersion;
+            }
+
+            try
+            {
+                PhotoProcessor.EncodeToFile(snapshot, fullDest);
+                var len = new FileInfo(fullDest).Length;
+                lock (_gate)
+                {
+                    _filePath = fullDest;
+                    _fileSizeBytes = len;
+                    _cleanMutationVersion = savedVersion;
+                    _hasUncommittedPreview = false;
+                }
+                StateChanged?.Invoke(this, EventArgs.Empty);
+            }
+            finally
+            {
+                snapshot.Dispose();
+            }
+        }, cancellationToken);
+    }
+
+    public Task ExportCopyAsync(string destinationPath, CancellationToken cancellationToken = default)
+    {
+        return Task.Run(() =>
+        {
+            var fullDest = Path.GetFullPath(destinationPath);
+            SKBitmap snapshot;
             lock (_gate)
             {
                 ObjectDisposedException.ThrowIf(_disposed, this);
@@ -348,10 +382,6 @@ public sealed class PhotoDocumentSession : IDocumentSession
             try
             {
                 PhotoProcessor.EncodeToFile(snapshot, fullDest);
-                _filePath = fullDest;
-                _fileSizeBytes = new FileInfo(fullDest).Length;
-                _cleanMutationVersion = _mutationVersion;
-                StateChanged?.Invoke(this, EventArgs.Empty);
             }
             finally
             {
@@ -450,7 +480,9 @@ public sealed class PhotoDocumentSession : IDocumentSession
             2 => (0, true),
             3 => (180, false),
             4 => (180, true),
+            5 => (90, true),
             6 => (90, false),
+            7 => (270, true),
             8 => (270, false),
             _ => (0, false)
         };

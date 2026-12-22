@@ -23,10 +23,19 @@ public static class ArchiveService
         return ArchiveKind.Zip;
     }
 
+    private static string NormalizeArchivePath(string raw)
+    {
+        var norm = raw.Replace('\\', '/');
+        while (norm.StartsWith("./", StringComparison.Ordinal))
+            norm = norm[2..];
+        norm = norm.TrimStart('/');
+        return norm;
+    }
+
     public static IReadOnlyList<ArchiveEntryInfo> ListEntries(string archivePath)
     {
         var kind = DetectKind(archivePath);
-        var entries = new Dictionary<string, ArchiveEntryInfo>(StringComparer.OrdinalIgnoreCase);
+        var entries = new Dictionary<string, ArchiveEntryInfo>(StringComparer.Ordinal);
 
         void EnsureParentFolders(string normalizedPath)
         {
@@ -49,7 +58,8 @@ public static class ArchiveService
             using var zip = ZipFile.OpenRead(archivePath);
             foreach (var e in zip.Entries)
             {
-                var norm = e.FullName.Replace('\\', '/');
+                var norm = NormalizeArchivePath(e.FullName);
+                if (string.IsNullOrEmpty(norm) || norm == ".") continue;
                 var isDir = norm.EndsWith('/');
                 if (isDir)
                 {
@@ -74,8 +84,8 @@ public static class ArchiveService
             using var reader = new TarReader(stream);
             while (reader.GetNextEntry() is { } entry)
             {
-                var norm = entry.Name.Replace('\\', '/').TrimStart('/');
-                if (string.IsNullOrEmpty(norm)) continue;
+                var norm = NormalizeArchivePath(entry.Name);
+                if (string.IsNullOrEmpty(norm) || norm == ".") continue;
                 var isDir = entry.EntryType == TarEntryType.Directory || norm.EndsWith('/');
                 if (isDir)
                 {
@@ -125,8 +135,11 @@ public static class ArchiveService
             using var zip = ZipFile.OpenRead(archivePath);
             foreach (var e in zip.Entries)
             {
-                var target = ResolveSafePath(fullRoot, e.FullName);
-                if (e.FullName.EndsWith('/') || e.FullName.EndsWith('\\'))
+                var norm = NormalizeArchivePath(e.FullName);
+                if (string.IsNullOrEmpty(norm) || norm == ".") continue;
+                var isDir = norm.EndsWith('/');
+                var target = ResolveSafePath(fullRoot, norm, isDirectory: isDir);
+                if (isDir)
                 {
                     Directory.CreateDirectory(target);
                 }
@@ -145,18 +158,19 @@ public static class ArchiveService
             using var reader = new TarReader(stream);
             while (reader.GetNextEntry() is { } entry)
             {
-                var norm = entry.Name.TrimStart('/', '\\');
-                if (string.IsNullOrEmpty(norm)) continue;
-                var target = ResolveSafePath(fullRoot, norm);
-                if (entry.EntryType == TarEntryType.Directory || norm.EndsWith('/'))
+                var norm = NormalizeArchivePath(entry.Name);
+                if (string.IsNullOrEmpty(norm) || norm == ".") continue;
+                var isDir = entry.EntryType == TarEntryType.Directory || norm.EndsWith('/');
+                var target = ResolveSafePath(fullRoot, norm, isDirectory: isDir);
+                if (isDir)
                 {
                     Directory.CreateDirectory(target);
                 }
-                else if (entry.EntryType is TarEntryType.RegularFile or TarEntryType.V7RegularFile && entry.DataStream is not null)
+                else if (entry.EntryType is TarEntryType.RegularFile or TarEntryType.V7RegularFile)
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(target)!);
                     using var outFs = File.Create(target);
-                    entry.DataStream.CopyTo(outFs);
+                    entry.DataStream?.CopyTo(outFs);
                     count++;
                 }
             }
@@ -167,7 +181,7 @@ public static class ArchiveService
 
     public static void ExtractEntryToFile(string archivePath, string entryFullName, string destinationFile)
     {
-        var targetNorm = entryFullName.Replace('\\', '/');
+        var targetNorm = NormalizeArchivePath(entryFullName);
         var fullDest = Path.GetFullPath(destinationFile);
         Directory.CreateDirectory(Path.GetDirectoryName(fullDest)!);
         var kind = DetectKind(archivePath);
@@ -175,7 +189,7 @@ public static class ArchiveService
         if (kind == ArchiveKind.Zip)
         {
             using var zip = ZipFile.OpenRead(archivePath);
-            var match = zip.Entries.FirstOrDefault(e => string.Equals(e.FullName.Replace('\\', '/'), targetNorm, StringComparison.OrdinalIgnoreCase))
+            var match = zip.Entries.FirstOrDefault(e => string.Equals(NormalizeArchivePath(e.FullName), targetNorm, StringComparison.Ordinal))
                 ?? throw new FileNotFoundException($"Entry '{entryFullName}' not found in archive.");
             match.ExtractToFile(fullDest, overwrite: true);
         }
@@ -186,11 +200,12 @@ public static class ArchiveService
             using var reader = new TarReader(stream);
             while (reader.GetNextEntry() is { } entry)
             {
-                var norm = entry.Name.Replace('\\', '/').TrimStart('/');
-                if (string.Equals(norm, targetNorm, StringComparison.OrdinalIgnoreCase) && entry.DataStream is not null)
+                var norm = NormalizeArchivePath(entry.Name);
+                if (string.Equals(norm, targetNorm, StringComparison.Ordinal) &&
+                    entry.EntryType is TarEntryType.RegularFile or TarEntryType.V7RegularFile)
                 {
                     using var outFs = File.Create(fullDest);
-                    entry.DataStream.CopyTo(outFs);
+                    entry.DataStream?.CopyTo(outFs);
                     return;
                 }
             }
@@ -210,7 +225,8 @@ public static class ArchiveService
             {
                 var prefix = string.IsNullOrEmpty(targetFolderPrefix) ? string.Empty : targetFolderPrefix.Trim('/') + "/";
                 var entryName = prefix + Path.GetFileName(sourceFilePath);
-                zip.GetEntry(entryName)?.Delete();
+                foreach (var dup in zip.Entries.Where(e => string.Equals(NormalizeArchivePath(e.FullName), entryName, StringComparison.Ordinal)).ToList())
+                    dup.Delete();
                 zip.CreateEntryFromFile(sourceFilePath, entryName, CompressionLevel.Optimal);
             }
             File.Move(tempZip, fullZip, overwrite: true);
@@ -227,7 +243,7 @@ public static class ArchiveService
         var fullZip = Path.GetFullPath(zipPath);
         var dir = Path.GetDirectoryName(fullZip) ?? ".";
         var tempZip = Path.Combine(dir, $".{Path.GetFileName(fullZip)}.{Guid.NewGuid():N}.folio.tmp");
-        var normTarget = entryFullName.Replace('\\', '/');
+        var normTarget = NormalizeArchivePath(entryFullName);
         if (isDirectory && !normTarget.EndsWith('/')) normTarget += "/";
 
         try
@@ -237,14 +253,15 @@ public static class ArchiveService
             {
                 foreach (var e in src.Entries)
                 {
-                    var norm = e.FullName.Replace('\\', '/');
+                    var norm = NormalizeArchivePath(e.FullName);
                     var skip = isDirectory
-                        ? norm.StartsWith(normTarget, StringComparison.OrdinalIgnoreCase)
-                        : string.Equals(norm, normTarget, StringComparison.OrdinalIgnoreCase);
+                        ? norm.StartsWith(normTarget, StringComparison.Ordinal)
+                        : string.Equals(norm, normTarget, StringComparison.Ordinal);
                     if (skip) continue;
 
                     var copy = dst.CreateEntry(e.FullName, CompressionLevel.Optimal);
                     copy.LastWriteTime = e.LastWriteTime;
+                    copy.ExternalAttributes = e.ExternalAttributes;
                     if (!norm.EndsWith('/'))
                     {
                         using var s = e.Open();
@@ -264,9 +281,10 @@ public static class ArchiveService
 
     public static string CreateSampleZip(string destinationPath)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(destinationPath)!);
-        if (File.Exists(destinationPath)) File.Delete(destinationPath);
-        using var zip = ZipFile.Open(destinationPath, ZipArchiveMode.Create);
+        var fullDest = Path.GetFullPath(destinationPath);
+        Directory.CreateDirectory(Path.GetDirectoryName(fullDest) ?? ".");
+        if (File.Exists(fullDest)) File.Delete(fullDest);
+        using var zip = ZipFile.Open(fullDest, ZipArchiveMode.Create);
 
         void WriteText(string name, string content)
         {
@@ -283,15 +301,20 @@ public static class ArchiveService
         return destinationPath;
     }
 
-    private static string ResolveSafePath(string fullRootWithSep, string entryName)
+    private static string ResolveSafePath(string fullRootWithSep, string entryName, bool isDirectory)
     {
-        var relative = entryName.Replace('\\', '/').TrimStart('/');
+        var relative = NormalizeArchivePath(entryName);
         var combined = Path.GetFullPath(Path.Combine(fullRootWithSep, relative));
         var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        if (!combined.StartsWith(fullRootWithSep, comparison) &&
-            !string.Equals(combined + Path.DirectorySeparatorChar, fullRootWithSep, comparison))
+        var isRootSelf = string.Equals(combined + Path.DirectorySeparatorChar, fullRootWithSep, comparison) ||
+                         string.Equals(combined, fullRootWithSep, comparison);
+        if (!combined.StartsWith(fullRootWithSep, comparison) && !(isDirectory && isRootSelf))
         {
             throw new InvalidDataException($"Blocked unsafe archive path (Zip-Slip): {entryName}");
+        }
+        if (!isDirectory && isRootSelf)
+        {
+            throw new InvalidDataException($"Blocked unsafe archive file path resolving to destination root: {entryName}");
         }
         return combined;
     }

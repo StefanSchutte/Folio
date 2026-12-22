@@ -1,5 +1,6 @@
 using System.Globalization;
 using Folio.Core.Abstractions;
+using Folio.Core.Services;
 using Folio.Writer.Core.Models;
 using PdfSharp.Drawing;
 using PdfSharp.Fonts;
@@ -60,6 +61,8 @@ public sealed class WriterToPdfConverter : IDocumentConverter
             page.Width = XUnit.FromPoint(pageW);
             page.Height = XUnit.FromPoint(pageH);
             var gfx = XGraphics.FromPdfPage(page);
+            try
+            {
             var y = marginTop;
 
             void EnsureSpace(double needed)
@@ -184,10 +187,14 @@ public sealed class WriterToPdfConverter : IDocumentConverter
                             gfx.DrawRectangle(headerBrush, marginX, y, contentW, rowH);
                         for (var c = 0; c < cols; c++)
                         {
-                            gfx.DrawRectangle(pen, marginX + c * colW, y, colW, rowH);
+                            var cellRect = new XRect(marginX + c * colW, y, colW, rowH);
+                            gfx.DrawRectangle(pen, cellRect);
                             var cell = c < block.TableRows[r].Count ? block.TableRows[r][c] : string.Empty;
+                            var st = gfx.Save();
+                            gfx.IntersectClip(new XRect(cellRect.X + 4, cellRect.Y, Math.Max(4, colW - 8), rowH));
                             gfx.DrawString(cell, r == 0 ? headerFont : cellFont, textBrush,
-                                new XRect(marginX + c * colW + 6, y, colW - 12, rowH), XStringFormats.CenterLeft);
+                                new XRect(marginX + c * colW + 6, y, Math.Max(4, colW - 12), rowH), XStringFormats.CenterLeft);
+                            gfx.Restore(st);
                         }
                         y += rowH;
                     }
@@ -233,9 +240,12 @@ public sealed class WriterToPdfConverter : IDocumentConverter
                         break;
 
                     case WriterBlockKind.Quote:
+                        EnsureSpace(lineH);
+                        var quotePage = page;
                         var startY = y;
                         DrawWrapped(block.Text, font, brush, marginX + 18, contentW - 18, lineH, block.Alignment, block.Underline, block.Strikethrough);
-                        gfx.DrawRectangle(new XSolidBrush(XColor.FromArgb(99, 102, 241)), marginX + 4, startY, 2.8, Math.Max(lineH, y - startY));
+                        var barTop = ReferenceEquals(page, quotePage) ? startY : marginTop;
+                        gfx.DrawRectangle(new XSolidBrush(XColor.FromArgb(99, 102, 241)), marginX + 4, barTop, 2.8, Math.Max(lineH, y - barTop));
                         y += 8;
                         break;
 
@@ -253,7 +263,11 @@ public sealed class WriterToPdfConverter : IDocumentConverter
                 }
             }
 
-            gfx.Dispose();
+            }
+            finally
+            {
+                gfx.Dispose();
+            }
 
             // Subtle page footer when multi-page
             if (doc.PageCount > 1)
@@ -311,50 +325,9 @@ public sealed class WriterToPdfConverter : IDocumentConverter
 
     private sealed class WriterFontResolver : IFontResolver
     {
-        private static readonly string[] SansCandidates =
-        [
-            @"C:\Windows\Fonts\segoeui.ttf",
-            @"C:\Windows\Fonts\arial.ttf",
-            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-            "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-            "/System/Library/Fonts/Supplemental/Arial.ttf"
-        ];
-
-        private static readonly string[] SerifCandidates =
-        [
-            @"C:\Windows\Fonts\georgia.ttf",
-            @"C:\Windows\Fonts\times.ttf",
-            "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
-            "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf"
-        ];
-
-        private static readonly string[] MonoCandidates =
-        [
-            @"C:\Windows\Fonts\consola.ttf",
-            @"C:\Windows\Fonts\cour.ttf",
-            "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
-            "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf"
-        ];
-
-        private static readonly object Gate = new();
-        private readonly byte[] _sans;
-        private readonly byte[] _serif;
-        private readonly byte[] _mono;
-
-        private WriterFontResolver()
-        {
-            var sansPath = SansCandidates.FirstOrDefault(File.Exists)
-                ?? throw new FileNotFoundException("No supported sans-serif TrueType font found.");
-            _sans = File.ReadAllBytes(sansPath);
-            var serifPath = SerifCandidates.FirstOrDefault(File.Exists);
-            _serif = serifPath is not null ? File.ReadAllBytes(serifPath) : _sans;
-            var monoPath = MonoCandidates.FirstOrDefault(File.Exists);
-            _mono = monoPath is not null ? File.ReadAllBytes(monoPath) : _sans;
-        }
-
         public static void EnsureRegistered()
         {
-            lock (Gate)
+            lock (SystemFontLocator.GlobalResolverLock)
             {
                 GlobalFontSettings.FontResolver ??= new WriterFontResolver();
             }
@@ -362,17 +335,10 @@ public sealed class WriterToPdfConverter : IDocumentConverter
 
         public FontResolverInfo? ResolveTypeface(string familyName, bool isBold, bool isItalic)
         {
-            var face = familyName.Contains("Mono", StringComparison.OrdinalIgnoreCase) ? "FolioMono"
-                : familyName.Contains("Serif", StringComparison.OrdinalIgnoreCase) ? "FolioSerif"
-                : "FolioSans";
-            return new FontResolverInfo(face, mustSimulateBold: isBold, mustSimulateItalic: isItalic);
+            var (faceKey, simBold, simItalic) = SystemFontLocator.ResolveTypeface(familyName, isBold, isItalic);
+            return new FontResolverInfo(faceKey, mustSimulateBold: simBold, mustSimulateItalic: simItalic);
         }
 
-        public byte[]? GetFont(string faceName) => faceName switch
-        {
-            "FolioMono" => _mono,
-            "FolioSerif" => _serif,
-            _ => _sans
-        };
+        public byte[]? GetFont(string faceName) => SystemFontLocator.GetFontBytes(faceName);
     }
 }

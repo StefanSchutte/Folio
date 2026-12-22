@@ -1,5 +1,6 @@
 using System.Globalization;
 using Folio.Core.Abstractions;
+using Folio.Core.Services;
 using Folio.Docs.Core.Models;
 using Folio.Docs.Core.Parsing;
 using PdfSharp.Drawing;
@@ -242,39 +243,9 @@ public sealed class DocToPdfConverter(string sourceExtension) : IDocumentConvert
 
     private sealed class DocFontResolver : IFontResolver
     {
-        private static readonly string[] SansCandidates =
-        [
-            @"C:\Windows\Fonts\segoeui.ttf",
-            @"C:\Windows\Fonts\arial.ttf",
-            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-            "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-            "/System/Library/Fonts/Supplemental/Arial.ttf"
-        ];
-
-        private static readonly string[] MonoCandidates =
-        [
-            @"C:\Windows\Fonts\consola.ttf",
-            @"C:\Windows\Fonts\cour.ttf",
-            "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
-            "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf"
-        ];
-
-        private static readonly object Gate = new();
-        private readonly byte[] _sans;
-        private readonly byte[] _mono;
-
-        private DocFontResolver()
-        {
-            var sansPath = SansCandidates.FirstOrDefault(File.Exists)
-                ?? throw new FileNotFoundException("No supported sans-serif TrueType font found.");
-            _sans = File.ReadAllBytes(sansPath);
-            var monoPath = MonoCandidates.FirstOrDefault(File.Exists);
-            _mono = monoPath is not null ? File.ReadAllBytes(monoPath) : _sans;
-        }
-
         public static void EnsureRegistered()
         {
-            lock (Gate)
+            lock (SystemFontLocator.GlobalResolverLock)
             {
                 GlobalFontSettings.FontResolver ??= new DocFontResolver();
             }
@@ -282,10 +253,10 @@ public sealed class DocToPdfConverter(string sourceExtension) : IDocumentConvert
 
         public FontResolverInfo? ResolveTypeface(string familyName, bool isBold, bool isItalic)
         {
-            var face = familyName.Contains("Mono", StringComparison.OrdinalIgnoreCase) ? "FolioMono" : "FolioSans";
-            return new FontResolverInfo(face, mustSimulateBold: isBold, mustSimulateItalic: isItalic);
+            var (faceKey, simBold, simItalic) = SystemFontLocator.ResolveTypeface(familyName, isBold, isItalic);
+            return new FontResolverInfo(faceKey, mustSimulateBold: simBold, mustSimulateItalic: simItalic);
         }
 
-        public byte[]? GetFont(string faceName) => faceName == "FolioMono" ? _mono : _sans;
+        public byte[]? GetFont(string faceName) => SystemFontLocator.GetFontBytes(faceName);
     }
 }

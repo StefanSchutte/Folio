@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Avalonia.Threading;
 using Folio.Diff.UI.ViewModels;
 
 namespace Folio.Diff.UI.Views;
@@ -40,9 +41,13 @@ public partial class DiffView : UserControl
     private void OnScrollToRowRequested(object? sender, int index)
     {
         if (index < 0 || _vm is null) return;
-        if (_vm.IsSideBySide && index < SideBySideList.ItemCount)
-            SideBySideList.ScrollIntoView(index);
-        else if (_vm.IsUnified && index < UnifiedList.ItemCount)
-            UnifiedList.ScrollIntoView(index);
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (_vm is null) return;
+            if (_vm.IsSideBySide && index < SideBySideList.ItemCount)
+                SideBySideList.ScrollIntoView(index);
+            else if (_vm.IsUnified && index < UnifiedList.ItemCount)
+                UnifiedList.ScrollIntoView(index);
+        }, DispatcherPriority.Loaded);
     }
 }

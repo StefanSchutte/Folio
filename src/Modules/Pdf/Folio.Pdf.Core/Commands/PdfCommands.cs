@@ -141,43 +141,67 @@ public sealed class RemoveAnnotationCommand(PdfPageInfo page, PdfAnnotation anno
 
 public sealed class MoveAnnotationCommand(PdfPageInfo page, string annotationId, double deltaX, double deltaY) : IUndoableCommand
 {
+    private PdfAnnotation? _before;
+
     public string Description => "Move annotation";
 
-    public void Execute() => Shift(deltaX, deltaY);
-    public void Undo() => Shift(-deltaX, -deltaY);
-
-    private void Shift(double dx, double dy)
+    public void Execute()
     {
         var idx = page.Annotations.FindIndex(a => a.Id == annotationId);
         if (idx < 0) return;
-
-        page.Annotations[idx] = page.Annotations[idx] switch
-        {
-            HighlightAnnotation h => h with { Rect = OffsetRect(h.Rect, dx, dy) },
-            RectAnnotation r => r with { Rect = OffsetRect(r.Rect, dx, dy) },
-            EllipseAnnotation e => e with { Rect = OffsetRect(e.Rect, dx, dy) },
-            RedactionAnnotation d => d with { Rect = OffsetRect(d.Rect, dx, dy) },
-            TextAnnotation t => t with { X = Math.Clamp(t.X + dx, 0, 0.98), Y = Math.Clamp(t.Y + dy, 0, 0.98) },
-            StampAnnotation s => s with { X = Math.Clamp(s.X + dx, 0, 0.95), Y = Math.Clamp(s.Y + dy, 0, 0.95) },
-            ImageStampAnnotation img => img with { Rect = OffsetRect(img.Rect, dx, dy) },
-            ArrowAnnotation a => a with
-            {
-                Start = new NormalizedPoint(Math.Clamp(a.Start.X + dx, 0, 1), Math.Clamp(a.Start.Y + dy, 0, 1)),
-                End = new NormalizedPoint(Math.Clamp(a.End.X + dx, 0, 1), Math.Clamp(a.End.Y + dy, 0, 1))
-            },
-            InkAnnotation ink => ink with
-            {
-                Points = ink.Points.Select(p => new NormalizedPoint(Math.Clamp(p.X + dx, 0, 1), Math.Clamp(p.Y + dy, 0, 1))).ToArray()
-            },
-            var other => other
-        };
+        _before = page.Annotations[idx];
+        page.Annotations[idx] = Shift(_before, deltaX, deltaY);
     }
+
+    public void Undo()
+    {
+        if (_before is null) return;
+        var idx = page.Annotations.FindIndex(a => a.Id == annotationId);
+        if (idx >= 0)
+            page.Annotations[idx] = _before;
+    }
+
+    private static PdfAnnotation Shift(PdfAnnotation annotation, double dx, double dy) => annotation switch
+    {
+        HighlightAnnotation h => h with { Rect = OffsetRect(h.Rect, dx, dy) },
+        RectAnnotation r => r with { Rect = OffsetRect(r.Rect, dx, dy) },
+        EllipseAnnotation e => e with { Rect = OffsetRect(e.Rect, dx, dy) },
+        RedactionAnnotation d => d with { Rect = OffsetRect(d.Rect, dx, dy) },
+        TextAnnotation t => t with { X = Math.Clamp(t.X + dx, 0, 0.98), Y = Math.Clamp(t.Y + dy, 0, 0.98) },
+        StampAnnotation s => s with { X = Math.Clamp(s.X + dx, 0, 0.95), Y = Math.Clamp(s.Y + dy, 0, 0.95) },
+        ImageStampAnnotation img => img with { Rect = OffsetRect(img.Rect, dx, dy) },
+        ArrowAnnotation a => a with
+        {
+            Start = new NormalizedPoint(Math.Clamp(a.Start.X + dx, 0, 1), Math.Clamp(a.Start.Y + dy, 0, 1)),
+            End = new NormalizedPoint(Math.Clamp(a.End.X + dx, 0, 1), Math.Clamp(a.End.Y + dy, 0, 1))
+        },
+        InkAnnotation ink => ink with
+        {
+            Points = ink.Points.Select(p => new NormalizedPoint(Math.Clamp(p.X + dx, 0, 1), Math.Clamp(p.Y + dy, 0, 1))).ToArray()
+        },
+        var other => other
+    };
 
     private static NormalizedRect OffsetRect(NormalizedRect r, double dx, double dy) => new(
         Math.Clamp(r.X + dx, 0, Math.Max(0, 1 - r.Width)),
         Math.Clamp(r.Y + dy, 0, Math.Max(0, 1 - r.Height)),
         r.Width,
         r.Height);
+}
+
+public sealed class SetAddPageNumbersCommand(PdfDocumentModel model, bool enabled) : IUndoableCommand
+{
+    private bool _previous;
+
+    public string Description => enabled ? "Enable page numbers" : "Disable page numbers";
+
+    public void Execute()
+    {
+        _previous = model.AddPageNumbers;
+        model.AddPageNumbers = enabled;
+    }
+
+    public void Undo() => model.AddPageNumbers = _previous;
 }
 
 public sealed class UpdateMetadataCommand(PdfDocumentModel model, string? title, string? author, string? subject) : IUndoableCommand

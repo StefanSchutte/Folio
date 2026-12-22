@@ -49,7 +49,8 @@ public static class SampleWriterFactory
 public sealed class WriterDocumentSession : IDocumentSession
 {
     private string? _filePath;
-    private bool _isDirty;
+    private int _mutationVersion;
+    private int _cleanMutationVersion;
 
     public WriterDocumentSession(WriterDocumentModel model, string? filePath = null, string defaultTitle = "Untitled.docx")
     {
@@ -66,7 +67,7 @@ public sealed class WriterDocumentSession : IDocumentSession
     public string ModuleId => WriterDocumentModule.Id;
     public string? FilePath => _filePath;
     public string Title => _filePath is not null ? Path.GetFileName(_filePath) : DefaultTitle;
-    public bool IsDirty => _isDirty;
+    public bool IsDirty => _mutationVersion != _cleanMutationVersion;
     public bool CanSave => true;
     public bool CanPrint => true;
     public ICommandHistory CommandHistory { get; }
@@ -76,7 +77,7 @@ public sealed class WriterDocumentSession : IDocumentSession
 
     public void MarkDirty()
     {
-        _isDirty = true;
+        _mutationVersion++;
         StateChanged?.Invoke(this, EventArgs.Empty);
     }
 
@@ -95,17 +96,17 @@ public sealed class WriterDocumentSession : IDocumentSession
                 Model.Blocks.Clear();
                 Model.Blocks.AddRange(after.Select(b => b.Clone()));
                 Model.LineSpacing = afterSpacing;
-                _isDirty = true;
+                _mutationVersion++;
             },
             () =>
             {
                 Model.Blocks.Clear();
                 Model.Blocks.AddRange(before.Select(b => b.Clone()));
                 Model.LineSpacing = beforeSpacing;
-                _isDirty = true;
+                _mutationVersion--;
             },
             skipFirstExecute: true));
-        _isDirty = true;
+        _mutationVersion++;
         StateChanged?.Invoke(this, EventArgs.Empty);
     }
 
@@ -142,19 +143,36 @@ public sealed class WriterDocumentSession : IDocumentSession
 
     public Task SaveAsAsync(string destinationPath, CancellationToken cancellationToken = default)
     {
+        var fullDest = Path.GetFullPath(destinationPath);
+        var savedVersion = _mutationVersion;
+        var snapshot = new WriterDocumentModel
+        {
+            Title = Path.GetFileNameWithoutExtension(fullDest),
+            LineSpacing = Model.LineSpacing
+        };
+        snapshot.Blocks.AddRange(Model.Blocks.Select(b => b.Clone()));
+
         return Task.Run(() =>
         {
-            var fullDest = Path.GetFullPath(destinationPath);
-            Model.Title = Path.GetFileNameWithoutExtension(fullDest);
-            DocxSerializer.Save(Model, fullDest);
+            DocxSerializer.Save(snapshot, fullDest);
+            Model.Title = snapshot.Title;
             _filePath = fullDest;
-            _isDirty = false;
+            _cleanMutationVersion = savedVersion;
             StateChanged?.Invoke(this, EventArgs.Empty);
         }, cancellationToken);
     }
 
     public Task ExportPdfAsync(string destinationPath, CancellationToken cancellationToken = default)
-        => Task.Run(() => WriterToPdfConverter.ExportToPdf(Model, Path.GetFileNameWithoutExtension(Title), destinationPath, cancellationToken), cancellationToken);
+    {
+        var snapshot = new WriterDocumentModel
+        {
+            Title = Model.Title,
+            LineSpacing = Model.LineSpacing
+        };
+        snapshot.Blocks.AddRange(Model.Blocks.Select(b => b.Clone()));
+        var docTitle = Path.GetFileNameWithoutExtension(Title);
+        return Task.Run(() => WriterToPdfConverter.ExportToPdf(snapshot, docTitle, destinationPath, cancellationToken), cancellationToken);
+    }
 
     public async Task<PrintableDocument?> PrepareForPrintAsync(CancellationToken cancellationToken = default)
     {

@@ -31,10 +31,12 @@ public sealed class CommandHistory : ICommandHistory
         ArgumentNullException.ThrowIfNull(command);
 
         command.Execute();
-        _redoStack.Clear();
+        ClearRedoStack();
 
         if (_undoStack.Last is { } last && last.Value.TryMergeWith(command))
         {
+            if (command is IDisposable mergedDisposable)
+                mergedDisposable.Dispose();
             Changed?.Invoke(this, EventArgs.Empty);
             return;
         }
@@ -42,7 +44,10 @@ public sealed class CommandHistory : ICommandHistory
         _undoStack.AddLast(command);
         while (_undoStack.Count > _maxDepth)
         {
+            var evicted = _undoStack.First!.Value;
             _undoStack.RemoveFirst();
+            if (evicted is IDisposable d)
+                d.Dispose();
         }
 
         Changed?.Invoke(this, EventArgs.Empty);
@@ -54,8 +59,8 @@ public sealed class CommandHistory : ICommandHistory
             return false;
 
         var command = last.Value;
-        _undoStack.RemoveLast();
         command.Undo();
+        _undoStack.RemoveLast();
         _redoStack.Push(command);
 
         Changed?.Invoke(this, EventArgs.Empty);
@@ -67,8 +72,9 @@ public sealed class CommandHistory : ICommandHistory
         if (_redoStack.Count == 0)
             return false;
 
-        var command = _redoStack.Pop();
+        var command = _redoStack.Peek();
         command.Execute();
+        _redoStack.Pop();
         _undoStack.AddLast(command);
 
         Changed?.Invoke(this, EventArgs.Empty);
@@ -80,8 +86,22 @@ public sealed class CommandHistory : ICommandHistory
         if (_undoStack.Count == 0 && _redoStack.Count == 0)
             return;
 
+        foreach (var cmd in _undoStack)
+        {
+            if (cmd is IDisposable d)
+                d.Dispose();
+        }
         _undoStack.Clear();
-        _redoStack.Clear();
+        ClearRedoStack();
         Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void ClearRedoStack()
+    {
+        while (_redoStack.Count > 0)
+        {
+            if (_redoStack.Pop() is IDisposable d)
+                d.Dispose();
+        }
     }
 }

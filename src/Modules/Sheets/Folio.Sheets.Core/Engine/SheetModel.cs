@@ -68,9 +68,8 @@ public sealed class SheetModel
 
         rows.Sort((a, b) =>
         {
-            var cmp = a.Key.TryAsNumber(out var an) && b.Key.TryAsNumber(out var bn) && a.Key.IsNumber && b.Key.IsNumber
-                ? an.CompareTo(bn)
-                : string.Compare(a.Key.FormatDisplay(), b.Key.FormatDisplay(), StringComparison.OrdinalIgnoreCase);
+            var cmp = CompareSortKeys(a.Key, b.Key);
+            if (cmp == 0) cmp = a.OrigRow.CompareTo(b.OrigRow);
             return ascending ? cmp : -cmp;
         });
 
@@ -101,13 +100,38 @@ public sealed class SheetModel
         LoadBulk(rebuilt, rebuiltStyles);
     }
 
+    private static int CompareSortKeys(CellValue a, CellValue b)
+    {
+        static int Rank(CellValue v) => v.Kind switch
+        {
+            CellValueKind.Number => 0,
+            CellValueKind.Text => 1,
+            CellValueKind.Boolean => 2,
+            CellValueKind.Error => 3,
+            _ => 4
+        };
+
+        var ra = Rank(a);
+        var rb = Rank(b);
+        if (ra != rb) return ra.CompareTo(rb);
+
+        return a.Kind switch
+        {
+            CellValueKind.Number => a.Number.CompareTo(b.Number),
+            CellValueKind.Boolean => a.Boolean.CompareTo(b.Boolean),
+            CellValueKind.Empty => 0,
+            _ => string.Compare(a.FormatDisplay(), b.FormatDisplay(), StringComparison.OrdinalIgnoreCase)
+        };
+    }
+
     public (Dictionary<CellAddress, string> Cells, Dictionary<CellAddress, CellStyle> Styles) CreateSnapshot()
         => (new Dictionary<CellAddress, string>(_raw), new Dictionary<CellAddress, CellStyle>(_styles));
 
     public void InsertRow(int atRow)
     {
         var cells = _raw.Select(kv => new KeyValuePair<CellAddress, string>(
-            kv.Key.Row >= atRow ? new CellAddress(kv.Key.Row + 1, kv.Key.Column) : kv.Key, kv.Value)).ToList();
+            kv.Key.Row >= atRow ? new CellAddress(kv.Key.Row + 1, kv.Key.Column) : kv.Key,
+            ShiftFormulaReferences(kv.Value, rowDelta: 1, atRow: atRow, colDelta: 0, atCol: -1))).ToList();
         var styles = _styles.ToDictionary(
             kv => kv.Key.Row >= atRow ? new CellAddress(kv.Key.Row + 1, kv.Key.Column) : kv.Key,
             kv => kv.Value);
@@ -117,7 +141,8 @@ public sealed class SheetModel
     public void DeleteRow(int atRow)
     {
         var cells = _raw.Where(kv => kv.Key.Row != atRow).Select(kv => new KeyValuePair<CellAddress, string>(
-            kv.Key.Row > atRow ? new CellAddress(kv.Key.Row - 1, kv.Key.Column) : kv.Key, kv.Value)).ToList();
+            kv.Key.Row > atRow ? new CellAddress(kv.Key.Row - 1, kv.Key.Column) : kv.Key,
+            ShiftFormulaReferences(kv.Value, rowDelta: -1, atRow: atRow, colDelta: 0, atCol: -1))).ToList();
         var styles = _styles.Where(kv => kv.Key.Row != atRow).ToDictionary(
             kv => kv.Key.Row > atRow ? new CellAddress(kv.Key.Row - 1, kv.Key.Column) : kv.Key,
             kv => kv.Value);
@@ -127,7 +152,8 @@ public sealed class SheetModel
     public void InsertColumn(int atCol)
     {
         var cells = _raw.Select(kv => new KeyValuePair<CellAddress, string>(
-            kv.Key.Column >= atCol ? new CellAddress(kv.Key.Row, kv.Key.Column + 1) : kv.Key, kv.Value)).ToList();
+            kv.Key.Column >= atCol ? new CellAddress(kv.Key.Row, kv.Key.Column + 1) : kv.Key,
+            ShiftFormulaReferences(kv.Value, rowDelta: 0, atRow: -1, colDelta: 1, atCol: atCol))).ToList();
         var styles = _styles.ToDictionary(
             kv => kv.Key.Column >= atCol ? new CellAddress(kv.Key.Row, kv.Key.Column + 1) : kv.Key,
             kv => kv.Value);
@@ -137,11 +163,47 @@ public sealed class SheetModel
     public void DeleteColumn(int atCol)
     {
         var cells = _raw.Where(kv => kv.Key.Column != atCol).Select(kv => new KeyValuePair<CellAddress, string>(
-            kv.Key.Column > atCol ? new CellAddress(kv.Key.Row, kv.Key.Column - 1) : kv.Key, kv.Value)).ToList();
+            kv.Key.Column > atCol ? new CellAddress(kv.Key.Row, kv.Key.Column - 1) : kv.Key,
+            ShiftFormulaReferences(kv.Value, rowDelta: 0, atRow: -1, colDelta: -1, atCol: atCol))).ToList();
         var styles = _styles.Where(kv => kv.Key.Column != atCol).ToDictionary(
             kv => kv.Key.Column > atCol ? new CellAddress(kv.Key.Row, kv.Key.Column - 1) : kv.Key,
             kv => kv.Value);
         LoadBulk(cells, styles);
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex FormulaRefRegex = new(
+        "\"(?:[^\"]|\"\")*\"|(?<![A-Za-z0-9_])(\\$?)([A-Za-z]{1,3})(\\$?)([1-9][0-9]*)(?!\\s*\\()(?![A-Za-z0-9_])",
+        System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    private static string ShiftFormulaReferences(string raw, int rowDelta, int atRow, int colDelta, int atCol)
+    {
+        if (string.IsNullOrEmpty(raw) || !raw.StartsWith('='))
+            return raw;
+
+        return FormulaRefRegex.Replace(raw, match =>
+        {
+            if (!match.Groups[2].Success)
+                return match.Value; // Quoted string literal
+
+            var colAbs = match.Groups[1].Value;
+            var colLetters = match.Groups[2].Value.ToUpperInvariant();
+            var rowAbs = match.Groups[3].Value;
+            var rowDigits = match.Groups[4].Value;
+            if (!CellAddress.TryParse(colLetters + rowDigits, out var addr))
+                return match.Value;
+
+            var newRow = addr.Row;
+            var newCol = addr.Column;
+
+            if (rowDelta > 0 && addr.Row >= atRow) newRow += rowDelta;
+            else if (rowDelta < 0 && addr.Row > atRow) newRow = Math.Max(0, addr.Row + rowDelta);
+
+            if (colDelta > 0 && addr.Column >= atCol) newCol += colDelta;
+            else if (colDelta < 0 && addr.Column > atCol) newCol = Math.Max(0, addr.Column + colDelta);
+
+            return string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                $"{colAbs}{CellAddress.ColumnToLetters(newCol)}{rowAbs}{newRow + 1}");
+        });
     }
 
     public IReadOnlySet<CellAddress> SetCell(CellAddress address, string? rawInput)

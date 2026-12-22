@@ -41,7 +41,8 @@ public static class DocxSerializer
                 case Paragraph p:
                     var blip = p.Descendants<A.Blip>().FirstOrDefault();
                     if (blip?.Embed?.Value is { } relId &&
-                        doc.MainDocumentPart?.GetPartById(relId) is ImagePart imgPart)
+                        doc.MainDocumentPart?.TryGetPartById(relId, out var part) == true &&
+                        part is ImagePart imgPart)
                     {
                         using var s = imgPart.GetStream();
                         using var ms = new MemoryStream();
@@ -192,7 +193,7 @@ public static class DocxSerializer
     private static string ExtractParagraphText(Paragraph p)
     {
         var sb = new StringBuilder();
-        foreach (var run in p.Elements<Run>())
+        foreach (var run in p.Descendants<Run>())
         {
             foreach (var el in run.ChildElements)
             {

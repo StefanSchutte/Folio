@@ -10,7 +10,7 @@ namespace Folio.Diff.Core.Engine;
 /// </summary>
 public static class MyersDiff
 {
-    private const int MaxMyersEditDistance = 4000;
+    private const int MaxMyersEditDistance = 2000;
 
     public static string[] SplitLines(string? text)
     {
@@ -55,7 +55,7 @@ public static class MyersDiff
         var unified = new List<UnifiedDiffLine>(n + m);
 
         for (var i = 0; i < prefix; i++)
-            unified.Add(new(DiffLineKind.Unchanged, i + 1, i + 1, left[i]));
+            unified.Add(new(DiffLineKind.Unchanged, i + 1, i + 1, left[i], right[i]));
 
         var sn = n - prefix - suffix;
         var sm = m - prefix - suffix;
@@ -80,7 +80,7 @@ public static class MyersDiff
         {
             var li = n - suffix + i;
             var ri = m - suffix + i;
-            unified.Add(new(DiffLineKind.Unchanged, li + 1, ri + 1, left[li]));
+            unified.Add(new(DiffLineKind.Unchanged, li + 1, ri + 1, left[li], right[ri]));
         }
 
         return BuildResult(unified);
@@ -156,7 +156,7 @@ public static class MyersDiff
                 {
                     cx--;
                     cy--;
-                    reversed.Add(new(DiffLineKind.Unchanged, prefix + cx + 1, prefix + cy + 1, left[prefix + cx]));
+                    reversed.Add(new(DiffLineKind.Unchanged, prefix + cx + 1, prefix + cy + 1, left[prefix + cx], right[prefix + cy]));
                 }
                 break;
             }
@@ -178,7 +178,7 @@ public static class MyersDiff
             {
                 cx--;
                 cy--;
-                reversed.Add(new(DiffLineKind.Unchanged, prefix + cx + 1, prefix + cy + 1, left[prefix + cx]));
+                reversed.Add(new(DiffLineKind.Unchanged, prefix + cx + 1, prefix + cy + 1, left[prefix + cx], right[prefix + cy]));
             }
 
             if (cx == prevX)
@@ -230,7 +230,7 @@ public static class MyersDiff
                 unchanged++;
                 sideBySide.Add(new(
                     item.LeftLine, item.Text, DiffLineKind.Unchanged,
-                    item.RightLine, item.Text, DiffLineKind.Unchanged));
+                    item.RightLine, item.EffectiveRightText, DiffLineKind.Unchanged));
                 i++;
                 continue;
             }

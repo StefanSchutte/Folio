@@ -11,10 +11,14 @@ namespace Folio.Writer.UI.Views;
 
 public partial class WriterView : UserControl
 {
+    private WriterViewModel? _wiredVm;
+
     public WriterView()
     {
         InitializeComponent();
         DataContextChanged += OnDataContextChanged;
+        AttachedToVisualTree += (_, _) => WireVm(ViewModel);
+        DetachedFromVisualTree += (_, _) => UnwireVm();
         AddHandler(KeyDownEvent, OnViewKeyDown, RoutingStrategies.Tunnel);
     }
 
@@ -22,13 +26,24 @@ public partial class WriterView : UserControl
 
     private void OnDataContextChanged(object? sender, EventArgs e)
     {
-        if (ViewModel is not null)
-        {
-            ViewModel.FocusBlockRequested -= OnFocusBlockRequested;
-            ViewModel.FocusBlockRequested += OnFocusBlockRequested;
-            ViewModel.FocusFindRequested -= OnFocusFindRequested;
-            ViewModel.FocusFindRequested += OnFocusFindRequested;
-        }
+        UnwireVm();
+        WireVm(ViewModel);
+    }
+
+    private void WireVm(WriterViewModel? vm)
+    {
+        if (vm is null || ReferenceEquals(_wiredVm, vm)) return;
+        _wiredVm = vm;
+        _wiredVm.FocusBlockRequested += OnFocusBlockRequested;
+        _wiredVm.FocusFindRequested += OnFocusFindRequested;
+    }
+
+    private void UnwireVm()
+    {
+        if (_wiredVm is null) return;
+        _wiredVm.FocusBlockRequested -= OnFocusBlockRequested;
+        _wiredVm.FocusFindRequested -= OnFocusFindRequested;
+        _wiredVm = null;
     }
 
     private void OnFocusFindRequested(object? sender, EventArgs e)
@@ -47,8 +62,20 @@ public partial class WriterView : UserControl
         if (ViewModel is null)
             return;
 
-        if (e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta)
+        if (!e.KeyModifiers.HasFlag(KeyModifiers.Alt) &&
+            (e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Meta)))
         {
+            if (e.Key == Key.F)
+            {
+                ViewModel.OpenFind();
+                e.Handled = true;
+                return;
+            }
+
+            // Don't hijack B/I/U shortcuts while typing in Find/Replace boxes.
+            if (e.Source is Visual src && (src == WriterFindBox || src.FindAncestorOfType<TextBox>() == WriterFindBox))
+                return;
+
             switch (e.Key)
             {
                 case Key.B:
@@ -61,10 +88,6 @@ public partial class WriterView : UserControl
                     break;
                 case Key.U:
                     ViewModel.ToggleUnderline();
-                    e.Handled = true;
-                    break;
-                case Key.F:
-                    ViewModel.OpenFind();
                     e.Handled = true;
                     break;
             }

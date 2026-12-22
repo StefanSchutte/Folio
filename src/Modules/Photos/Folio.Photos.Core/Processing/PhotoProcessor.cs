@@ -48,32 +48,51 @@ public static class PhotoProcessor
 
         var info = new SKImageInfo(Math.Max(1, outW), Math.Max(1, outH), SKColorType.Bgra8888, SKAlphaType.Premul);
         var result = new SKBitmap(info);
-        using var canvas = new SKCanvas(result);
-        canvas.Clear(SKColors.Transparent);
-
-        canvas.Translate(outW / 2f, outH / 2f);
-        if (normRot != 0) canvas.RotateDegrees(normRot);
-        canvas.Scale(flipHorizontal ? -1f : 1f, flipVertical ? -1f : 1f);
-        canvas.Translate(-source.Width / 2f, -source.Height / 2f);
-
-        using var paint = new SKPaint { IsAntialias = true };
-        if (!adjustments.IsIdentity)
+        try
         {
-            var matrix = BuildColorMatrix(adjustments);
-            paint.ColorFilter = SKColorFilter.CreateColorMatrix(matrix);
-            if (adjustments.BlurSigma >= 0.05f)
+            using var canvas = new SKCanvas(result);
+            canvas.Clear(SKColors.Transparent);
+
+            canvas.Translate(outW / 2f, outH / 2f);
+            // Apply flip in output/screen space (before rotation in pre-multiplied matrix order)
+            // so Flip Horizontal/Vertical always matches screen axes even after 90/270 rotation.
+            canvas.Scale(flipHorizontal ? -1f : 1f, flipVertical ? -1f : 1f);
+            if (normRot != 0) canvas.RotateDegrees(normRot);
+            canvas.Translate(-source.Width / 2f, -source.Height / 2f);
+
+            using var paint = new SKPaint { IsAntialias = true };
+            SKColorFilter? colorFilter = null;
+            SKImageFilter? imageFilter = null;
+            try
             {
-                paint.ImageFilter = SKImageFilter.CreateBlur(adjustments.BlurSigma, adjustments.BlurSigma, SKShaderTileMode.Clamp);
+                if (!adjustments.IsIdentity)
+                {
+                    var matrix = BuildColorMatrix(adjustments);
+                    colorFilter = SKColorFilter.CreateColorMatrix(matrix);
+                    paint.ColorFilter = colorFilter;
+                    if (adjustments.BlurSigma >= 0.05f)
+                    {
+                        imageFilter = SKImageFilter.CreateBlur(adjustments.BlurSigma, adjustments.BlurSigma, SKShaderTileMode.Clamp);
+                        paint.ImageFilter = imageFilter;
+                    }
+                }
+
+                using var img = SKImage.FromBitmap(source);
+                canvas.DrawImage(img, 0, 0, new SKSamplingOptions(SKFilterMode.Linear), paint);
+                canvas.Flush();
             }
+            finally
+            {
+                colorFilter?.Dispose();
+                imageFilter?.Dispose();
+            }
+            return result;
         }
-
-        using var img = SKImage.FromBitmap(source);
-        canvas.DrawImage(img, 0, 0, new SKSamplingOptions(SKFilterMode.Linear), paint);
-        canvas.Flush();
-
-        paint.ColorFilter?.Dispose();
-        paint.ImageFilter?.Dispose();
-        return result;
+        catch
+        {
+            result.Dispose();
+            throw;
+        }
     }
 
     public static SKBitmap Crop(SKBitmap source, PhotoCropRect rect)
@@ -153,6 +172,12 @@ public static class PhotoProcessor
                 var r = rowBuf[off + 2];
                 var a = rowBuf[off + 3];
                 if (a < 16) continue;
+                if (bitmap.AlphaType == SKAlphaType.Premul && a < 255)
+                {
+                    b = (byte)Math.Min(255, b * 255 / a);
+                    g = (byte)Math.Min(255, g * 255 / a);
+                    r = (byte)Math.Min(255, r * 255 / a);
+                }
 
                 var l = (int)(0.2126 * r + 0.7152 * g + 0.0722 * b);
                 rBins[(int)(r * scale)]++;
@@ -177,6 +202,10 @@ public static class PhotoProcessor
 
         try
         {
+            if (ext == ".gif")
+            {
+                throw new NotSupportedException("Direct .gif encoding is not supported; export as PNG, JPEG, WebP, or BMP instead.");
+            }
             if (ext == ".bmp")
             {
                 WriteBmp32(bitmap, tempPath);
@@ -246,10 +275,27 @@ public static class PhotoProcessor
         BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(34), pixelBytes);
 
         var frame = ToFrame(bitmap);
+        var rowOut = new byte[w * 4];
         using var fs = File.Create(path);
         fs.Write(header);
         for (var y = 0; y < h; y++)
-            fs.Write(frame.BgraPixels, y * frame.Stride, w * 4);
+        {
+            Buffer.BlockCopy(frame.BgraPixels, y * frame.Stride, rowOut, 0, w * 4);
+            if (bitmap.AlphaType == SKAlphaType.Premul)
+            {
+                for (var x = 0; x < w * 4; x += 4)
+                {
+                    var a = rowOut[x + 3];
+                    if (a > 0 && a < 255)
+                    {
+                        rowOut[x] = (byte)Math.Min(255, rowOut[x] * 255 / a);
+                        rowOut[x + 1] = (byte)Math.Min(255, rowOut[x + 1] * 255 / a);
+                        rowOut[x + 2] = (byte)Math.Min(255, rowOut[x + 2] * 255 / a);
+                    }
+                }
+            }
+            fs.Write(rowOut, 0, rowOut.Length);
+        }
     }
 
     public static string ComputeAspectRatioLabel(int width, int height)

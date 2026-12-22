@@ -32,3 +32,28 @@ jobs:
 
       - name: Test (Release)
         run: dotnet test --no-build -c Release --verbosity normal
+
+      - name: Publish & Smoke-Test Linux Desktop (linux-x64)
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          dotnet publish src/Folio.Desktop/Folio.Desktop.csproj -c Release -r linux-x64 --self-contained true -p:PublishSingleFile=false -o publish/folio-linux-x64
+          # Verify native SkiaSharp library matches managed SkiaSharp version (prevent ABI mismatch crash)
+          grep -q '"SkiaSharp/4.159.0"' publish/folio-linux-x64/Folio.Desktop.deps.json
+          if grep -q 'SkiaSharp\.NativeAssets\.Linux/2\.' publish/folio-linux-x64/Folio.Desktop.deps.json; then
+            echo "ERROR: Incompatible SkiaSharp.NativeAssets.Linux 2.x detected in Linux publish!"
+            exit 1
+          fi
+          test -f publish/folio-linux-x64/libSkiaSharp.so
+          test -f publish/folio-linux-x64/libpdfium.so
+          test -f publish/folio-linux-x64/libHarfBuzzSharp.so
+          chmod +x publish/folio-linux-x64/Folio.Desktop
+          # Boot the real Linux binary under Xvfb with sample tabs and assert it stays alive without crashing
+          set +e
+          timeout 6s xvfb-run -a ./publish/folio-linux-x64/Folio.Desktop --sample-sheet --sample-diff --sample-archive --sample-photo --sample-slides 2>desktop_stderr.log
+          rc=$?
+          set -e
+          cat desktop_stderr.log
+          if [ "$rc" -ne 124 ] && [ "$rc" -ne 0 ]; then
+            echo "ERROR: Folio.Desktop crashed on Linux startup with exit code $rc"
+            exit 1
+          fi

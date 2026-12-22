@@ -246,9 +246,11 @@ public sealed partial class DiffViewModel : ObservableObject, ISessionCommandCon
         }
         else
         {
-            if (_currentHunkIndex < 0 || _currentHunkIndex >= hunkCount)
-                _currentHunkIndex = 0;
-            HunkCounterText = string.Create(CultureInfo.InvariantCulture, $"{_currentHunkIndex + 1} / {hunkCount}");
+            if (_currentHunkIndex >= hunkCount)
+                _currentHunkIndex = -1;
+            HunkCounterText = _currentHunkIndex < 0
+                ? string.Create(CultureInfo.InvariantCulture, $"1 / {hunkCount}")
+                : string.Create(CultureInfo.InvariantCulture, $"{_currentHunkIndex + 1} / {hunkCount}");
         }
 
         OnPropertyChanged(nameof(HasHunks));
@@ -272,7 +274,7 @@ public sealed partial class DiffViewModel : ObservableObject, ISessionCommandCon
     [RelayCommand]
     private async Task OpenLeftFileAsync()
     {
-        var path = await _fileDialogService.ShowOpenFileAsync([".*"]);
+        var path = await _fileDialogService.ShowOpenFileAsync(["*"]);
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
         try
         {
@@ -290,7 +292,7 @@ public sealed partial class DiffViewModel : ObservableObject, ISessionCommandCon
     [RelayCommand]
     private async Task OpenRightFileAsync()
     {
-        var path = await _fileDialogService.ShowOpenFileAsync([".*"]);
+        var path = await _fileDialogService.ShowOpenFileAsync(["*"]);
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
         try
         {

@@ -201,14 +201,18 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
         _session.CommitAdjustmentsChange(start, current);
     }
 
+    private bool _disposed;
+    private static readonly StringComparison PathComparison =
+        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
     private void RefreshMetadataAndSiblings(bool force = false)
     {
-        var metaKey = string.Create(CultureInfo.InvariantCulture, $"{_session.FilePath}|{_session.Width}|{_session.Height}|{_session.RotationDegrees}");
+        if (_disposed) return;
+        var meta = _session.GetMetadata();
+        var metaKey = string.Create(CultureInfo.InvariantCulture, $"{_session.FilePath}|{_session.Width}|{_session.Height}|{_session.RotationDegrees}|{meta.FileSizeBytes}");
         if (!force && string.Equals(metaKey, _lastMetaKey, StringComparison.Ordinal))
             return;
         _lastMetaKey = metaKey;
-
-        var meta = _session.GetMetadata();
 
         _syncingResize = true;
         ResizeWidthText = meta.Width.ToString(CultureInfo.InvariantCulture);
@@ -235,7 +239,7 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
             _siblingIndex = -1;
             for (var i = 0; i < _siblings.Count; i++)
             {
-                if (string.Equals(Path.GetFullPath(_siblings[i]), full, StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(Path.GetFullPath(_siblings[i]), full, PathComparison))
                 {
                     _siblingIndex = i;
                     break;
@@ -447,8 +451,12 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
     {
         if (!CanNavigateSiblings || _siblings.Count < 2) return;
         var next = (_siblingIndex - 1 + _siblings.Count) % _siblings.Count;
-        await _session.LoadFileAsync(_siblings[next]);
-        FitRequested?.Invoke(this, EventArgs.Empty);
+        try
+        {
+            await _session.LoadFileAsync(_siblings[next]);
+            FitRequested?.Invoke(this, EventArgs.Empty);
+        }
+        catch { /* corrupt or deleted sibling */ }
     }
 
     [RelayCommand]
@@ -456,56 +464,80 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
     {
         if (!CanNavigateSiblings || _siblings.Count < 2) return;
         var next = (_siblingIndex + 1) % _siblings.Count;
-        await _session.LoadFileAsync(_siblings[next]);
-        FitRequested?.Invoke(this, EventArgs.Empty);
+        try
+        {
+            await _session.LoadFileAsync(_siblings[next]);
+            FitRequested?.Invoke(this, EventArgs.Empty);
+        }
+        catch { /* corrupt or deleted sibling */ }
     }
 
     [RelayCommand]
     public async Task SaveAsync()
     {
-        if (string.IsNullOrWhiteSpace(_session.FilePath))
+        try
         {
-            await ExportFormatAsync("png");
-            return;
+            if (string.IsNullOrWhiteSpace(_session.FilePath) ||
+                string.Equals(Path.GetExtension(_session.FilePath), ".gif", StringComparison.OrdinalIgnoreCase))
+            {
+                var baseName = Path.GetFileNameWithoutExtension(_session.Title);
+                var dest = await _fileDialogService.ShowSaveFileAsync($"{baseName}.png", ".png");
+                if (string.IsNullOrWhiteSpace(dest)) return;
+                await _session.SaveAsAsync(dest);
+                return;
+            }
+            await _session.SaveAsync();
         }
-        await _session.SaveAsync();
+        catch { /* surfaced via shell or ignored if cancelled */ }
     }
 
     [RelayCommand]
     public async Task ExportFormatAsync(string format)
     {
-        var ext = "." + format.TrimStart('.').ToLowerInvariant();
-        if (ext == ".pdf")
+        try
         {
-            await ExportPdfAsync();
-            return;
+            var ext = "." + format.TrimStart('.').ToLowerInvariant();
+            if (ext == ".pdf")
+            {
+                await ExportPdfAsync();
+                return;
+            }
+            var baseName = Path.GetFileNameWithoutExtension(_session.Title);
+            var dest = await _fileDialogService.ShowSaveFileAsync($"{baseName}{ext}", ext);
+            if (string.IsNullOrWhiteSpace(dest)) return;
+            await _session.ExportCopyAsync(dest);
         }
-        var baseName = Path.GetFileNameWithoutExtension(_session.Title);
-        var dest = await _fileDialogService.ShowSaveFileAsync($"{baseName}{ext}", ext);
-        if (string.IsNullOrWhiteSpace(dest)) return;
-        await _session.SaveAsAsync(dest);
+        catch { /* ignore failed export */ }
     }
 
     [RelayCommand]
     public async Task ExportPdfAsync()
     {
-        var baseName = Path.GetFileNameWithoutExtension(_session.Title);
-        var dest = await _fileDialogService.ShowSaveFileAsync($"{baseName}.pdf", ".pdf");
-        if (string.IsNullOrWhiteSpace(dest)) return;
-        await _session.ExportPdfAsync(dest);
-        if (_openFileInShell is not null)
-            await _openFileInShell(dest);
+        try
+        {
+            var baseName = Path.GetFileNameWithoutExtension(_session.Title);
+            var dest = await _fileDialogService.ShowSaveFileAsync($"{baseName}.pdf", ".pdf");
+            if (string.IsNullOrWhiteSpace(dest)) return;
+            await _session.ExportPdfAsync(dest);
+            if (_openFileInShell is not null)
+                await _openFileInShell(dest);
+        }
+        catch { /* ignore failed export */ }
     }
 
     private void OnSessionImageChanged(object? sender, EventArgs e)
     {
-        Dispatcher.UIThread.Post(RefreshAll);
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!_disposed) RefreshAll();
+        });
     }
 
     private void OnSessionStateChanged(object? sender, EventArgs e)
     {
         Dispatcher.UIThread.Post(() =>
         {
+            if (_disposed) return;
             OnPropertyChanged(nameof(IsDirty));
             OnPropertyChanged(nameof(CanUndo));
             OnPropertyChanged(nameof(CanRedo));
@@ -536,9 +568,14 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
 
     public void Dispose()
     {
+        _disposed = true;
         _session.ImageChanged -= OnSessionImageChanged;
         _session.StateChanged -= OnSessionStateChanged;
-        DisplayBitmap?.Dispose();
-        OriginalBitmap?.Dispose();
+        var d = DisplayBitmap;
+        var o = OriginalBitmap;
+        DisplayBitmap = null;
+        OriginalBitmap = null;
+        d?.Dispose();
+        o?.Dispose();
     }
 }

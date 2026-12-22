@@ -162,23 +162,43 @@ public sealed class PdfDocumentSession : IDocumentSession
     public void SetAddPageNumbers(bool enabled)
     {
         if (Model.AddPageNumbers == enabled) return;
-        Model.AddPageNumbers = enabled;
-        _mutationVersion++;
-        PagesChanged?.Invoke(this, EventArgs.Empty);
-        StateChanged?.Invoke(this, EventArgs.Empty);
+        ExecuteEdit(new SetAddPageNumbersCommand(Model, enabled), notifyPages: true);
     }
 
     public async Task ExportPageAsPngAsync(int logicalPageIndex, string destinationPath, int dpi = 150, CancellationToken cancellationToken = default)
     {
+        var pageInfo = Model.Pages[logicalPageIndex];
+        var redactions = pageInfo.Annotations.OfType<RedactionAnnotation>().ToList();
         var rendered = await RenderPageAsync(logicalPageIndex, dpi, RenderPriority.VisibleViewport, cancellationToken);
         await Task.Run(() =>
         {
+            var pixels = redactions.Count > 0 ? (byte[])rendered.BgraPixels.Clone() : rendered.BgraPixels;
+            foreach (var redaction in redactions)
+            {
+                var x0 = Math.Clamp((int)Math.Floor(redaction.Rect.X * rendered.Width), 0, rendered.Width);
+                var y0 = Math.Clamp((int)Math.Floor(redaction.Rect.Y * rendered.Height), 0, rendered.Height);
+                var x1 = Math.Clamp((int)Math.Ceiling(redaction.Rect.Right * rendered.Width), 0, rendered.Width);
+                var y1 = Math.Clamp((int)Math.Ceiling(redaction.Rect.Bottom * rendered.Height), 0, rendered.Height);
+                for (var y = y0; y < y1; y++)
+                {
+                    var rowStart = y * rendered.Stride;
+                    for (var x = x0; x < x1; x++)
+                    {
+                        var idx = rowStart + x * 4;
+                        pixels[idx] = 0;
+                        pixels[idx + 1] = 0;
+                        pixels[idx + 2] = 0;
+                        pixels[idx + 3] = 255;
+                    }
+                }
+            }
+
             var info = new SKImageInfo(rendered.Width, rendered.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
             using var bmp = new SKBitmap(info);
             var dst = bmp.GetPixelSpan();
             var rowBytes = Math.Min(bmp.RowBytes, rendered.Stride);
             for (var y = 0; y < rendered.Height; y++)
-                rendered.BgraPixels.AsSpan(y * rendered.Stride, rowBytes).CopyTo(dst.Slice(y * bmp.RowBytes, rowBytes));
+                pixels.AsSpan(y * rendered.Stride, rowBytes).CopyTo(dst.Slice(y * bmp.RowBytes, rowBytes));
             using var img = SKImage.FromBitmap(bmp);
             using var data = img.Encode(SKEncodedImageFormat.Png, 100);
             var fullDest = Path.GetFullPath(destinationPath);
@@ -275,14 +295,19 @@ public sealed class PdfDocumentSession : IDocumentSession
             concreteSearch.InvalidateFile(fullDest);
         }
 
-        if (!string.IsNullOrEmpty(Model.UserPassword) || !string.IsNullOrEmpty(Model.OwnerPassword))
+        if (!string.IsNullOrEmpty(Model.UserPassword))
         {
             Model.FilePath = fullDest;
+            Model.Watermark = null;
+            Model.AddPageNumbers = false;
             Model.UserPassword = null;
             Model.OwnerPassword = null;
+            foreach (var p in Model.Pages)
+                p.Annotations.Clear();
             CommandHistory.Clear();
             _mutationVersion = 0;
             _cleanMutationVersion = 0;
+            PagesChanged?.Invoke(this, EventArgs.Empty);
             StateChanged?.Invoke(this, EventArgs.Empty);
             return;
         }
@@ -332,6 +357,8 @@ public sealed class PdfDocumentSession : IDocumentSession
 
         _disposed = true;
         _renderScheduler.EvictDocument(Model.DocumentId);
+        if (_searchService is PdfSearchService concreteSearch)
+            concreteSearch.InvalidateFile(Model.FilePath);
         return ValueTask.CompletedTask;
     }
 }

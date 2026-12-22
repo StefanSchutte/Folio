@@ -39,7 +39,7 @@ public static class PptxSerializer
         foreach (var sid in slideIds)
         {
             if (sid.RelationshipId?.Value is not { } rId) continue;
-            if (presPart.GetPartById(rId) is not SlidePart slidePart) continue;
+            if (!presPart.TryGetPartById(rId, out var part) || part is not SlidePart slidePart) continue;
 
             var page = new SlidePage();
             var bgHex = slidePart.Slide?.CommonSlideData?.Background?.BackgroundProperties?
@@ -165,10 +165,15 @@ public static class PptxSerializer
                     uint shapeId = 2U;
                     foreach (var el in page.Elements)
                     {
-                        if (el.Kind == SlideElementKind.Image && el.ImageBytes is { Length: > 0 })
-                            spTree.AppendChild(BuildPicture(sldPart, el, shapeId++));
+                        if (el.Kind == SlideElementKind.Image)
+                        {
+                            if (el.ImageBytes is { Length: > 0 })
+                                spTree.AppendChild(BuildPicture(sldPart, el, shapeId++));
+                        }
                         else
+                        {
                             spTree.AppendChild(BuildShape(el, shapeId++));
+                        }
                     }
 
                     var cSld = new P.CommonSlideData(
@@ -182,6 +187,13 @@ public static class PptxSerializer
                     if (!string.IsNullOrWhiteSpace(page.Notes))
                     {
                         var notesPart = sldPart.AddNewPart<NotesSlidePart>("rIdNotes");
+                        notesPart.AddPart(sldPart, "rIdSlide");
+                        var notesBody = new P.TextBody(new A.BodyProperties(), new A.ListStyle());
+                        foreach (var noteLine in page.Notes.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
+                        {
+                            notesBody.AppendChild(new A.Paragraph(
+                                new A.Run(new A.Text(noteLine))));
+                        }
                         notesPart.NotesSlide = new P.NotesSlide(
                             new P.CommonSlideData(new P.ShapeTree(
                                 new P.NonVisualGroupShapeProperties(
@@ -195,10 +207,7 @@ public static class PptxSerializer
                                         new P.NonVisualShapeDrawingProperties(),
                                         new P.ApplicationNonVisualDrawingProperties(new P.PlaceholderShape { Type = P.PlaceholderValues.Body, Index = 1U })),
                                     new P.ShapeProperties(),
-                                    new P.TextBody(
-                                        new A.BodyProperties(),
-                                        new A.ListStyle(),
-                                        new A.Paragraph(new A.Run(new A.Text(page.Notes))))))));
+                                    notesBody))));
                         notesPart.NotesSlide.Save();
                     }
 
@@ -285,8 +294,10 @@ public static class PptxSerializer
 
     private static P.Picture BuildPicture(SlidePart slidePart, SlideElement el, uint id)
     {
-        var partType = el.ImageBytes is { Length: >= 2 } && el.ImageBytes[0] == 0xFF && el.ImageBytes[1] == 0xD8
-            ? ImagePartType.Jpeg
+        var bytes = el.ImageBytes!;
+        var partType = bytes is [0xFF, 0xD8, ..] ? ImagePartType.Jpeg
+            : bytes is [0x47, 0x49, 0x46, ..] ? ImagePartType.Gif
+            : bytes is [0x42, 0x4D, ..] ? ImagePartType.Bmp
             : ImagePartType.Png;
         var imgPart = slidePart.AddImagePart(partType);
         using (var ms = new MemoryStream(el.ImageBytes!))
@@ -312,7 +323,32 @@ public static class PptxSerializer
     private static SlideElement? ReadShape(P.Shape sp, long sldW, long sldH)
     {
         var xfrm = sp.ShapeProperties?.Transform2D;
-        if (xfrm?.Offset is null || xfrm.Extents is null) return null;
+        var phType = sp.NonVisualShapeProperties?.ApplicationNonVisualDrawingProperties?.PlaceholderShape?.Type?.Value;
+
+        double normX, normY, normW, normH;
+        if (xfrm?.Offset is not null && xfrm.Extents is not null)
+        {
+            normX = (xfrm.Offset.X?.Value ?? 0) / (double)sldW;
+            normY = (xfrm.Offset.Y?.Value ?? 0) / (double)sldH;
+            normW = (xfrm.Extents.Cx?.Value ?? sldW / 4) / (double)sldW;
+            normH = (xfrm.Extents.Cy?.Value ?? sldH / 6) / (double)sldH;
+        }
+        else if (phType is not null && sp.TextBody is not null)
+        {
+            // Real PowerPoint/Google Slides decks inherit placeholder bounds from SlideLayout.
+            if (phType == P.PlaceholderValues.CenteredTitle)
+                (normX, normY, normW, normH) = (0.08, 0.28, 0.84, 0.22);
+            else if (phType == P.PlaceholderValues.Title)
+                (normX, normY, normW, normH) = (0.06, 0.06, 0.88, 0.14);
+            else if (phType == P.PlaceholderValues.SubTitle)
+                (normX, normY, normW, normH) = (0.10, 0.54, 0.80, 0.16);
+            else
+                (normX, normY, normW, normH) = (0.06, 0.24, 0.88, 0.64);
+        }
+        else
+        {
+            return null;
+        }
 
         var isTextBox = sp.NonVisualShapeProperties?.NonVisualShapeDrawingProperties?.TextBox?.Value == true;
         var preset = sp.ShapeProperties?.GetFirstChild<A.PresetGeometry>()?.Preset?.Value;
@@ -320,7 +356,7 @@ public static class PptxSerializer
         var strokeHex = sp.ShapeProperties?.GetFirstChild<A.Outline>()?.GetFirstChild<A.SolidFill>()?.RgbColorModelHex?.Val?.Value;
 
         var kind = preset == A.ShapeTypeValues.Ellipse ? SlideElementKind.Ellipse
-            : (!isTextBox && !string.IsNullOrWhiteSpace(fillHex)) ? SlideElementKind.Rectangle
+            : (!isTextBox && (!string.IsNullOrWhiteSpace(fillHex) || !string.IsNullOrWhiteSpace(strokeHex))) ? SlideElementKind.Rectangle
             : SlideElementKind.Text;
 
         var sb = new StringBuilder();
@@ -357,10 +393,10 @@ public static class PptxSerializer
         return new SlideElement
         {
             Kind = kind,
-            X = (xfrm.Offset.X?.Value ?? 0) / (double)sldW,
-            Y = (xfrm.Offset.Y?.Value ?? 0) / (double)sldH,
-            Width = (xfrm.Extents.Cx?.Value ?? sldW / 4) / (double)sldW,
-            Height = (xfrm.Extents.Cy?.Value ?? sldH / 6) / (double)sldH,
+            X = normX,
+            Y = normY,
+            Width = normW,
+            Height = normH,
             Text = sb.ToString(),
             FontSize = fontSize,
             Bold = bold,
@@ -378,7 +414,7 @@ public static class PptxSerializer
         var xfrm = pic.ShapeProperties?.Transform2D;
         var rId = pic.BlipFill?.Blip?.Embed?.Value;
         if (xfrm?.Offset is null || xfrm.Extents is null || rId is null) return null;
-        if (slidePart.GetPartById(rId) is not ImagePart imgPart) return null;
+        if (!slidePart.TryGetPartById(rId, out var part) || part is not ImagePart imgPart) return null;
         using var s = imgPart.GetStream();
         using var ms = new MemoryStream();
         s.CopyTo(ms);

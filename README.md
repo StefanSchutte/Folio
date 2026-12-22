@@ -77,7 +77,7 @@ Folio/
 │       ├── Slides/             # Folio.Slides.Core + Folio.Slides.UI
 │       ├── Archive/            # Folio.Archive.Core + Folio.Archive.UI
 │       └── Diff/               # Folio.Diff.Core + Folio.Diff.UI
-└── tests/                      # 93 automated xUnit tests across 10 test assemblies (29 projects total)
+└── tests/                      # 104 automated xUnit tests across 10 test assemblies (29 projects total)
 ```
 
 ## Roadmap

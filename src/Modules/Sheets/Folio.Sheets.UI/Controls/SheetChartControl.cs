@@ -112,6 +112,7 @@ public sealed class SheetChartControl : Control
         }
 
         var allVals = data.Series.SelectMany(s => s.Values).ToList();
+        if (allVals.Count == 0) return;
         var maxVal = Math.Max(1.0, allVals.Max());
         var minVal = Math.Min(0.0, allVals.Min());
         var span = Math.Max(1e-6, maxVal - minVal);
@@ -177,7 +178,8 @@ public sealed class SheetChartControl : Control
         {
             var lbl = new FormattedText(Truncate(data.Labels[i], 9), CultureInfo.InvariantCulture, FlowDirection.LeftToRight, Typeface.Default, 9.5, mutedBrush);
             var lxPos = plot.X + i * groupW + groupW / 2 - lbl.Width / 2;
-            ctx.DrawText(lbl, new Point(Math.Clamp(lxPos, 4, w - lbl.Width - 4), plot.Bottom + 6));
+            var maxX = Math.Max(4.0, w - lbl.Width - 4);
+            ctx.DrawText(lbl, new Point(Math.Clamp(lxPos, 4, maxX), plot.Bottom + 6));
         }
     }
 
@@ -196,6 +198,11 @@ public sealed class SheetChartControl : Control
         {
             var sweep = (vals[i] / total) * Math.PI * 2;
             if (sweep < 0.005) continue;
+            if (sweep >= Math.PI * 2 - 0.001)
+            {
+                ctx.DrawEllipse(new SolidColorBrush(Palette[i % Palette.Length]), null, new Point(cx, cy), radius, radius);
+                break;
+            }
             var x1 = cx + radius * Math.Cos(angle);
             var y1 = cy + radius * Math.Sin(angle);
             var x2 = cx + radius * Math.Cos(angle + sweep);

@@ -11,11 +11,14 @@ namespace Folio.Slides.UI.Views;
 public partial class SlidesView : UserControl
 {
     private SlideElement? _editingElement;
+    private SlidesViewModel? _wiredVm;
 
     public SlidesView()
     {
         InitializeComponent();
         DataContextChanged += OnDataContextChanged;
+        AttachedToVisualTree += (_, _) => WireVm(ViewModel);
+        DetachedFromVisualTree += (_, _) => UnwireVm();
         StageCanvas.ElementSelected += (_, el) => ViewModel?.SelectElement(el);
         StageCanvas.ElementTransformCommitted += (_, t) => ViewModel?.CommitElementTransform(t.Element, t.X, t.Y, t.W, t.H);
         StageCanvas.ElementEditRequested += OnElementEditRequested;
@@ -25,15 +28,27 @@ public partial class SlidesView : UserControl
 
     private void OnDataContextChanged(object? sender, EventArgs e)
     {
-        if (ViewModel is not null)
-        {
-            ViewModel.PresentRequested -= OnPresentRequested;
-            ViewModel.PresentRequested += OnPresentRequested;
-        }
+        UnwireVm();
+        WireVm(ViewModel);
+    }
+
+    private void WireVm(SlidesViewModel? vm)
+    {
+        if (vm is null || ReferenceEquals(_wiredVm, vm)) return;
+        _wiredVm = vm;
+        _wiredVm.PresentRequested += OnPresentRequested;
+    }
+
+    private void UnwireVm()
+    {
+        if (_wiredVm is null) return;
+        _wiredVm.PresentRequested -= OnPresentRequested;
+        _wiredVm = null;
     }
 
     private void OnThumbnailClicked(object? sender, RoutedEventArgs e)
     {
+        CommitInlineText();
         if (sender is Button { Tag: int idx })
             ViewModel?.SelectSlide(idx);
     }
@@ -101,7 +116,9 @@ public partial class SlidesView : UserControl
     private void OnPresentRequested(object? sender, EventArgs e)
     {
         if (ViewModel is null) return;
-        var presenter = new PresenterWindow(ViewModel.Deck, ViewModel.ActiveSlideIndex);
+        var snapshot = new SlideDeckModel { Title = ViewModel.Deck.Title };
+        snapshot.Slides.AddRange(ViewModel.Deck.Slides.Select(s => s.Clone()));
+        var presenter = new PresenterWindow(snapshot, ViewModel.ActiveSlideIndex);
         presenter.Show();
     }
 }

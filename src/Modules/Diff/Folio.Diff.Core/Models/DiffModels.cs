@@ -18,8 +18,11 @@ public sealed record UnifiedDiffLine(
     DiffLineKind Kind,
     int? LeftLine,
     int? RightLine,
-    string Text)
+    string Text,
+    string? RightText = null)
 {
+    public string EffectiveRightText => RightText ?? Text;
+
     public string Prefix => Kind switch
     {
         DiffLineKind.Added => "+",

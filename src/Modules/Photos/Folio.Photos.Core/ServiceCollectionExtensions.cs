@@ -15,6 +15,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IDocumentConverter>(_ => new PhotoToPdfConverter(".jpeg"));
         services.AddSingleton<IDocumentConverter>(_ => new PhotoToPdfConverter(".webp"));
         services.AddSingleton<IDocumentConverter>(_ => new PhotoToPdfConverter(".bmp"));
+        services.AddSingleton<IDocumentConverter>(_ => new PhotoToPdfConverter(".gif"));
         return services;
     }
 }

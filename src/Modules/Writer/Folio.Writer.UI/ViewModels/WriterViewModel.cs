@@ -276,7 +276,7 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
                 _ => "Paragraph"
             };
             SelectedFont = FontOptions.Contains(m.FontFamily) ? m.FontFamily : "Segoe UI";
-            SelectedFontSize = FontSizeOptions.Contains(m.FontSize) ? m.FontSize : m.FontSize;
+            SelectedFontSize = FontSizeOptions.OrderBy(o => Math.Abs(o - m.FontSize)).First();
             IsBold = m.Bold;
             IsItalic = m.Italic;
             IsUnderline = m.Underline;
@@ -295,7 +295,7 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
 
     partial void OnSelectedStyleChanged(string value)
     {
-        if (_syncingRibbon || ActiveBlock is null || ActiveBlock.IsTable || ActiveBlock.IsDivider) return;
+        if (_syncingRibbon || ActiveBlock is null || ActiveBlock.IsTable || ActiveBlock.IsDivider || ActiveBlock.IsImage) return;
         var kind = value switch
         {
             "Title" => WriterBlockKind.Title,

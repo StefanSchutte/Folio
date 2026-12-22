@@ -1,4 +1,5 @@
 using Folio.Core.Abstractions;
+using Folio.Core.Services;
 using Folio.Sheets.Core.Engine;
 using Folio.Sheets.Core.Models;
 using PdfSharp.Drawing;
@@ -63,57 +64,62 @@ public sealed class SheetToPdfConverter(string sourceExtension) : IDocumentConve
             var headerBg = new XSolidBrush(XColor.FromArgb(238, 242, 248));
 
             var gfx = XGraphics.FromPdfPage(page);
-            double y = margin;
-            gfx.DrawString(model.Name, headerFont, XBrushes.Black, new XPoint(margin, y), XStringFormats.TopLeft);
-            y += 24;
-
-            void DrawColumnHeaders()
+            try
             {
-                gfx.DrawRectangle(gridPen, headerBg, margin, y, usableW, rowHeight);
-                for (var c = 0; c < colCount; c++)
-                {
-                    var x = margin + c * colW;
-                    gfx.DrawLine(gridPen, x, y, x, y + rowHeight);
-                    gfx.DrawString(CellAddress.ColumnToLetters(c), colFont, XBrushes.Black,
-                        new XRect(x + 4, y, colW - 8, rowHeight), XStringFormats.Center);
-                }
-                y += rowHeight;
-            }
+                double y = margin;
+                gfx.DrawString(model.Name, headerFont, XBrushes.Black, new XPoint(margin, y), XStringFormats.TopLeft);
+                y += 24;
 
-            DrawColumnHeaders();
-
-            for (var r = 0; r < rowCount; r++)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (y + rowHeight > page.Height.Point - margin)
+                void DrawColumnHeaders()
                 {
-                    gfx.Dispose();
-                    page = doc.AddPage();
-                    page.Width = XUnit.FromPoint(colCount > 6 ? 842 : 595);
-                    page.Height = XUnit.FromPoint(colCount > 6 ? 595 : 842);
-                    gfx = XGraphics.FromPdfPage(page);
-                    y = margin;
-                    DrawColumnHeaders();
-                }
-
-                for (var c = 0; c < colCount; c++)
-                {
-                    var x = margin + c * colW;
-                    gfx.DrawRectangle(gridPen, x, y, colW, rowHeight);
-                    var val = model.GetValue(new CellAddress(r, c));
-                    var text = val.FormatDisplay();
-                    if (!string.IsNullOrEmpty(text))
+                    gfx.DrawRectangle(gridPen, headerBg, margin, y, usableW, rowHeight);
+                    for (var c = 0; c < colCount; c++)
                     {
-                        var fmt = val.IsNumber ? XStringFormats.CenterRight : XStringFormats.CenterLeft;
-                        var brush = val.IsError ? XBrushes.Crimson : XBrushes.Black;
-                        gfx.DrawString(text.Length > 28 ? text[..27] + "…" : text,
-                            r == 0 ? colFont : cellFont, brush, new XRect(x + 4, y, colW - 8, rowHeight), fmt);
+                        var x = margin + c * colW;
+                        gfx.DrawLine(gridPen, x, y, x, y + rowHeight);
+                        gfx.DrawString(CellAddress.ColumnToLetters(c), colFont, XBrushes.Black,
+                            new XRect(x + 4, y, colW - 8, rowHeight), XStringFormats.Center);
                     }
+                    y += rowHeight;
                 }
-                y += rowHeight;
-            }
 
-            gfx.Dispose();
+                DrawColumnHeaders();
+
+                for (var r = 0; r < rowCount; r++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (y + rowHeight > page.Height.Point - margin)
+                    {
+                        gfx.Dispose();
+                        page = doc.AddPage();
+                        page.Width = XUnit.FromPoint(colCount > 6 ? 842 : 595);
+                        page.Height = XUnit.FromPoint(colCount > 6 ? 595 : 842);
+                        gfx = XGraphics.FromPdfPage(page);
+                        y = margin;
+                        DrawColumnHeaders();
+                    }
+
+                    for (var c = 0; c < colCount; c++)
+                    {
+                        var x = margin + c * colW;
+                        gfx.DrawRectangle(gridPen, x, y, colW, rowHeight);
+                        var val = model.GetValue(new CellAddress(r, c));
+                        var text = val.FormatDisplay();
+                        if (!string.IsNullOrEmpty(text))
+                        {
+                            var fmt = val.IsNumber ? XStringFormats.CenterRight : XStringFormats.CenterLeft;
+                            var brush = val.IsError ? XBrushes.Crimson : XBrushes.Black;
+                            gfx.DrawString(text.Length > 28 ? text[..27] + "…" : text,
+                                r == 0 ? colFont : cellFont, brush, new XRect(x + 4, y, colW - 8, rowHeight), fmt);
+                        }
+                    }
+                    y += rowHeight;
+                }
+            }
+            finally
+            {
+                gfx.Dispose();
+            }
             doc.Save(tempPath);
             File.Move(tempPath, fullDest, overwrite: true);
         }
@@ -129,36 +135,20 @@ public sealed class SheetToPdfConverter(string sourceExtension) : IDocumentConve
 
     private sealed class SheetFontResolver : IFontResolver
     {
-        private static readonly string[] Candidates =
-        [
-            @"C:\Windows\Fonts\segoeui.ttf",
-            @"C:\Windows\Fonts\arial.ttf",
-            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-            "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-            "/System/Library/Fonts/Supplemental/Arial.ttf"
-        ];
-
-        private static readonly object Gate = new();
-        private readonly byte[] _fontBytes;
-
-        private SheetFontResolver()
-        {
-            var found = Candidates.FirstOrDefault(File.Exists)
-                ?? throw new FileNotFoundException("No supported TrueType font found for PDF export.");
-            _fontBytes = File.ReadAllBytes(found);
-        }
-
         public static void EnsureRegistered()
         {
-            lock (Gate)
+            lock (SystemFontLocator.GlobalResolverLock)
             {
                 GlobalFontSettings.FontResolver ??= new SheetFontResolver();
             }
         }
 
         public FontResolverInfo? ResolveTypeface(string familyName, bool isBold, bool isItalic)
-            => new("FolioSans", mustSimulateBold: isBold, mustSimulateItalic: isItalic);
+        {
+            var (faceKey, simBold, simItalic) = SystemFontLocator.ResolveTypeface(familyName, isBold, isItalic);
+            return new FontResolverInfo(faceKey, mustSimulateBold: simBold, mustSimulateItalic: simItalic);
+        }
 
-        public byte[]? GetFont(string faceName) => _fontBytes;
+        public byte[]? GetFont(string faceName) => SystemFontLocator.GetFontBytes(faceName);
     }
 }
