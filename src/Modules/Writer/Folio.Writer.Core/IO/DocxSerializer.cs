@@ -46,6 +46,46 @@ public static class DocxSerializer
         if (!string.IsNullOrWhiteSpace(footerText))
             model.FooterText = footerText.Trim();
 
+        // Read PageSetup from SectionProperties
+        var sect = body.Elements<SectionProperties>().FirstOrDefault();
+        if (sect is not null)
+        {
+            var pgSz = sect.GetFirstChild<PageSize>();
+            var pgMar = sect.GetFirstChild<PageMargin>();
+            var wTwips = pgSz?.Width?.Value ?? 11906U;
+            var hTwips = pgSz?.Height?.Value ?? 16838U;
+            var landscape = pgSz?.Orient?.Value == PageOrientationValues.Landscape || wTwips > hTwips;
+            var minDim = Math.Min(wTwips, hTwips);
+            var maxDim = Math.Max(wTwips, hTwips);
+            var paper = maxDim >= 19000 ? WriterPaperSize.Legal
+                      : Math.Abs((int)minDim - 12240) < 250 ? WriterPaperSize.Letter
+                      : WriterPaperSize.A4;
+            var leftMar = pgMar?.Left?.Value ?? 1134U;
+            var marginPreset = leftMar <= 820 ? WriterMarginPreset.Narrow
+                             : leftMar >= 1500 ? WriterMarginPreset.Wide
+                             : WriterMarginPreset.Normal;
+            model.PageSetup = new WriterPageSetup(paper, landscape, marginPreset);
+        }
+
+        // Read WordprocessingCommentsPart
+        var commentsPart = doc.MainDocumentPart?.WordprocessingCommentsPart;
+        if (commentsPart?.Comments is { } docxComments)
+        {
+            foreach (var c in docxComments.Elements<Comment>())
+            {
+                var cText = string.Join(" ", c.Elements<Paragraph>().Select(ExtractParagraphText)).Trim();
+                if (string.IsNullOrWhiteSpace(cText)) continue;
+                var author = c.Author?.Value ?? "Reviewer";
+                var created = c.Date?.HasValue == true ? new DateTimeOffset(c.Date.Value, TimeSpan.Zero) : DateTimeOffset.UtcNow;
+                model.Comments.Add(new WriterComment(
+                    c.Id?.Value ?? Guid.NewGuid().ToString("N"),
+                    string.Empty,
+                    author,
+                    created,
+                    cText));
+            }
+        }
+
         foreach (var child in body.ChildElements)
         {
             switch (child)
@@ -110,10 +150,34 @@ public static class DocxSerializer
                         body.AppendChild(BuildParagraph(block, model.LineSpacing));
                 }
 
-                // A4 page dimensions in twips (1 pt = 20 twips; 595 x 842 pt)
+                // Page setup dimensions & margins in twips (1 pt = 20 twips)
+                var wTwips = (uint)Math.Round(model.PageSetup.WidthPoints * 20.0);
+                var hTwips = (uint)Math.Round(model.PageSetup.HeightPoints * 20.0);
+                var mTwips = (int)Math.Round(model.PageSetup.MarginPoints * 20.0);
+                var pageSize = new PageSize { Width = wTwips, Height = hTwips };
+                if (model.PageSetup.Landscape) pageSize.Orient = PageOrientationValues.Landscape;
                 var sectPr = new SectionProperties(
-                    new PageSize { Width = 11906U, Height = 16838U },
-                    new PageMargin { Top = 1134, Bottom = 1134, Left = 1134U, Right = 1134U });
+                    pageSize,
+                    new PageMargin { Top = mTwips, Bottom = mTwips, Left = (uint)mTwips, Right = (uint)mTwips });
+
+                if (model.Comments.Count > 0)
+                {
+                    var commentsPart = mainPart.AddNewPart<WordprocessingCommentsPart>();
+                    var commentsRoot = new Comments();
+                    for (var ci = 0; ci < model.Comments.Count; ci++)
+                    {
+                        var cm = model.Comments[ci];
+                        commentsRoot.AppendChild(new Comment(
+                            new Paragraph(new Run(new Text(cm.Text) { Space = SpaceProcessingModeValues.Preserve })))
+                        {
+                            Id = ci.ToString(CultureInfo.InvariantCulture),
+                            Author = string.IsNullOrWhiteSpace(cm.Author) ? "Folio User" : cm.Author,
+                            Date = cm.CreatedUtc.UtcDateTime
+                        });
+                    }
+                    commentsPart.Comments = commentsRoot;
+                    commentsPart.Comments.Save();
+                }
 
                 if (!string.IsNullOrWhiteSpace(model.HeaderText))
                 {
@@ -202,8 +266,9 @@ public static class DocxSerializer
         if (jc == JustificationValues.Center) block.Alignment = WriterAlignment.Center;
         else if (jc == JustificationValues.Right) block.Alignment = WriterAlignment.Right;
 
-        var rPr = p.Elements<Run>().FirstOrDefault(r => !string.IsNullOrEmpty(r.InnerText))?.RunProperties
-                  ?? p.Elements<Run>().FirstOrDefault()?.RunProperties;
+        var runElements = p.Elements<Run>().ToList();
+        var rPr = runElements.FirstOrDefault(r => !string.IsNullOrEmpty(r.InnerText))?.RunProperties
+                  ?? runElements.FirstOrDefault()?.RunProperties;
         if (rPr is not null)
         {
             var font = rPr.RunFonts?.Ascii?.Value ?? rPr.RunFonts?.HighAnsi?.Value;
@@ -227,8 +292,72 @@ public static class DocxSerializer
             }
         }
 
+        // Preserve mixed inline runs when paragraph has multiple runs with distinct styling
+        if (runElements.Count > 1)
+        {
+            var parsedRuns = new List<WriterInlineRun>();
+            foreach (var r in runElements)
+            {
+                var rText = ExtractRunText(r);
+                if (string.IsNullOrEmpty(rText)) continue;
+                var rp = r.RunProperties;
+                var b = rp?.Bold is not null ? (rp.Bold.Val is null || rp.Bold.Val.Value) : block.Bold;
+                var it = rp?.Italic is not null ? (rp.Italic.Val is null || rp.Italic.Val.Value) : block.Italic;
+                var u = rp?.Underline is not null ? (rp.Underline.Val is null || rp.Underline.Val.Value != UnderlineValues.None) : block.Underline;
+                var st = rp?.Strike is not null ? (rp.Strike.Val is null || rp.Strike.Val.Value) : block.Strikethrough;
+                string? cHex = block.TextColorHex;
+                var colVal = rp?.Color?.Val?.Value;
+                if (!string.IsNullOrWhiteSpace(colVal) && !string.Equals(colVal, "auto", StringComparison.OrdinalIgnoreCase))
+                {
+                    var cl = colVal.TrimStart('#');
+                    if (cl.Length == 6) cHex = "#" + cl.ToUpperInvariant();
+                }
+                string? hlHex = rp?.Highlight?.Val?.Value is { } hlVal ? MapFromDocxHighlight(hlVal) : null;
+                parsedRuns.Add(new WriterInlineRun(rText, b, it, u, st, cHex, hlHex));
+            }
+            var hasDistinct = parsedRuns.Any(r =>
+                r.Bold != block.Bold || r.Italic != block.Italic || r.Underline != block.Underline ||
+                r.Strikethrough != block.Strikethrough || !string.IsNullOrEmpty(r.HighlightHex) ||
+                !string.Equals(r.TextColorHex, block.TextColorHex, StringComparison.OrdinalIgnoreCase));
+            if (hasDistinct)
+                block.Runs = parsedRuns;
+        }
+
         return block;
     }
+
+    private static string ExtractRunText(Run run)
+    {
+        var sb = new StringBuilder();
+        foreach (var el in run.ChildElements)
+        {
+            switch (el)
+            {
+                case Text t: sb.Append(t.Text); break;
+                case TabChar: sb.Append('\t'); break;
+                case Break: sb.Append('\n'); break;
+            }
+        }
+        return sb.ToString();
+    }
+
+    private static string? MapFromDocxHighlight(HighlightColorValues v)
+    {
+        if (v == HighlightColorValues.Yellow) return "#FEF08A";
+        if (v == HighlightColorValues.Green) return "#BBF7D0";
+        if (v == HighlightColorValues.Cyan) return "#BAE6FD";
+        if (v == HighlightColorValues.Magenta) return "#FBCFE8";
+        return null;
+    }
+
+    private static HighlightColorValues? MapToDocxHighlight(string? hex) => hex?.ToUpperInvariant() switch
+    {
+        "#FEF08A" or "#FDE047" or "#FACC15" => HighlightColorValues.Yellow,
+        "#BBF7D0" or "#86EFAC" => HighlightColorValues.Green,
+        "#BAE6FD" or "#93C5FD" => HighlightColorValues.Cyan,
+        "#FBCFE8" or "#F9A8D4" => HighlightColorValues.Magenta,
+        _ => null
+    };
 
     private static string ExtractParagraphText(Paragraph p)
     {
@@ -345,6 +474,34 @@ public static class DocxSerializer
             _ => ("0", "140")
         };
         pPr.AppendChild(new SpacingBetweenLines { Before = before, After = after, Line = lineVal, LineRule = LineSpacingRuleValues.Auto });
+
+        if (block.HasRichRuns)
+        {
+            var para = new Paragraph(pPr);
+            foreach (var ir in block.Runs)
+            {
+                var irPr = new RunProperties(
+                    new RunFonts { Ascii = block.FontFamily, HighAnsi = block.FontFamily },
+                    new FontSize { Val = ((int)Math.Round(block.FontSize * 2.0)).ToString(CultureInfo.InvariantCulture) },
+                    new Color { Val = NormalizeHex6(ir.TextColorHex ?? block.TextColorHex) });
+                irPr.AppendChild(new Bold { Val = ir.Bold });
+                irPr.AppendChild(new Italic { Val = ir.Italic });
+                if (ir.Underline) irPr.AppendChild(new Underline { Val = UnderlineValues.Single });
+                if (ir.Strikethrough) irPr.AppendChild(new Strike());
+                if (MapToDocxHighlight(ir.HighlightHex) is { } hlVal)
+                    irPr.AppendChild(new Highlight { Val = hlVal });
+
+                var runEl = new Run(irPr);
+                var runLines = ir.Text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+                for (var li = 0; li < runLines.Length; li++)
+                {
+                    if (li > 0) runEl.AppendChild(new Break());
+                    runEl.AppendChild(new Text(runLines[li]) { Space = SpaceProcessingModeValues.Preserve });
+                }
+                para.AppendChild(runEl);
+            }
+            return para;
+        }
 
         var rPr = new RunProperties(
             new RunFonts { Ascii = block.FontFamily, HighAnsi = block.FontFamily },

@@ -43,6 +43,17 @@ public sealed record PdfWatermarkOptions(
     double AngleDegrees = -35,
     string ColorHex = "#64748B");
 
+public sealed record PdfBatesOptions(
+    string Prefix,
+    int StartNumber = 1,
+    int Digits = 6);
+
+public sealed record PdfBatchPipelineOptions(
+    bool Optimize = true,
+    string? WatermarkText = null,
+    string? BatesPrefix = null,
+    string? UserPassword = null);
+
 public abstract record PdfAnnotation(string Id);
 
 public sealed record HighlightAnnotation(
@@ -95,6 +106,11 @@ public sealed record ImageStampAnnotation(
     string Id,
     NormalizedRect Rect,
     byte[] ImageBytes) : PdfAnnotation(Id);
+
+public sealed record WhiteoutAnnotation(
+    string Id,
+    NormalizedRect Rect,
+    string FillHex = "#FFFFFF") : PdfAnnotation(Id);
 
 public sealed record PdfBookmarkItem(string Title, int PageNumber, int Level)
 {
@@ -251,6 +267,7 @@ public sealed class PdfDocumentModel
     public List<PdfBookmarkItem> Bookmarks { get; } = [];
     public List<PdfFormFieldInfo> FormFields { get; } = [];
     public PdfWatermarkOptions? Watermark { get; set; }
+    public PdfBatesOptions? Bates { get; set; }
     public bool AddPageNumbers { get; set; }
     public string? UserPassword { get; set; }
     public string? OwnerPassword { get; set; }

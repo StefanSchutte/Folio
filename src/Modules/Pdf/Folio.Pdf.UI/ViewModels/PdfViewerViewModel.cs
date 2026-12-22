@@ -4,8 +4,10 @@ using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Folio.Core.Abstractions;
+using Folio.Pdf.Core.IO;
 using Folio.Pdf.Core.Models;
 using Folio.Pdf.Core.Services;
+using Folio.Pdf.UI.Controls;
 using Folio.Pdf.UI.Models;
 using Folio.UI.Abstractions;
 
@@ -93,6 +95,8 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
     [NotifyPropertyChangedFor(nameof(IsEllipseTool))]
     [NotifyPropertyChangedFor(nameof(IsArrowTool))]
     [NotifyPropertyChangedFor(nameof(IsInkTool))]
+    [NotifyPropertyChangedFor(nameof(IsWhiteoutTool))]
+    [NotifyPropertyChangedFor(nameof(IsCropTool))]
     [NotifyPropertyChangedFor(nameof(IsStampTool))]
     [NotifyPropertyChangedFor(nameof(IsRedactTool))]
     private PdfEditTool _activeTool = PdfEditTool.Select;
@@ -160,6 +164,36 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
     [ObservableProperty]
     private bool _isSaving;
 
+    [ObservableProperty]
+    private bool _isSignaturePadOpen;
+
+    [ObservableProperty]
+    private string _typedSignatureName = string.Empty;
+
+    [ObservableProperty]
+    private string _signatureInkHex = "#0F172A";
+
+    [ObservableProperty]
+    private string _batesPrefixInput = "LEGAL";
+
+    [ObservableProperty]
+    private bool _isBatchPanelOpen;
+
+    [ObservableProperty]
+    private bool _batchOptimize = true;
+
+    [ObservableProperty]
+    private string _batchWatermark = string.Empty;
+
+    [ObservableProperty]
+    private string _batchBatesPrefix = string.Empty;
+
+    [ObservableProperty]
+    private string _batchPassword = string.Empty;
+
+    [ObservableProperty]
+    private string _batchStatusText = string.Empty;
+
     public PdfViewerViewModel(
         PdfDocumentSession session,
         IFileDialogService fileDialogService,
@@ -187,6 +221,9 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
     public ObservableCollection<PdfPageViewModel> Pages { get; } = [];
     public ObservableCollection<PdfBookmarkItem> Bookmarks { get; } = [];
     public ObservableCollection<PdfFormFieldItem> FormFields { get; } = [];
+    public ObservableCollection<SavedSignatureItem> SavedSignatures { get; } = [];
+    public bool HasSavedSignatures => SavedSignatures.Count > 0;
+    public bool HasBates => _session.Model.Bates is not null;
     public bool HasBookmarks => Bookmarks.Count > 0;
     public bool NoBookmarks => Bookmarks.Count == 0;
     public bool HasFormFields => FormFields.Count > 0;
@@ -229,6 +266,8 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
     public bool IsEllipseTool => ActiveTool == PdfEditTool.Ellipse;
     public bool IsArrowTool => ActiveTool == PdfEditTool.Arrow;
     public bool IsInkTool => ActiveTool == PdfEditTool.Ink;
+    public bool IsWhiteoutTool => ActiveTool == PdfEditTool.Whiteout;
+    public bool IsCropTool => ActiveTool == PdfEditTool.Crop;
     public bool IsStampTool => ActiveTool == PdfEditTool.Stamp;
     public bool IsRedactTool => ActiveTool == PdfEditTool.Redact;
 
@@ -305,6 +344,158 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
 
     [RelayCommand]
     public void ToggleTwoUp() => IsTwoUpMode = !IsTwoUpMode;
+
+    [RelayCommand]
+    public void OpenSignaturePad()
+    {
+        RefreshSavedSignatures();
+        IsSignaturePadOpen = true;
+    }
+
+    [RelayCommand]
+    public void CloseSignaturePad() => IsSignaturePadOpen = false;
+
+    [RelayCommand]
+    public void SetSignatureInk(string hex) => SignatureInkHex = hex;
+
+    public void RefreshSavedSignatures()
+    {
+        SavedSignatures.Clear();
+        foreach (var item in SignatureStore.LoadAll())
+            SavedSignatures.Add(item);
+        OnPropertyChanged(nameof(HasSavedSignatures));
+    }
+
+    public void PlaceSignatureBytes(byte[] pngBytes, bool saveToStore = false, string? label = null)
+    {
+        if (pngBytes.Length == 0 || CurrentPage < 1 || CurrentPage > _session.PageCount) return;
+        if (saveToStore)
+        {
+            SignatureStore.Save(label ?? "Signature", pngBytes);
+            RefreshSavedSignatures();
+        }
+        var page = _session.Model.Pages[CurrentPage - 1];
+        const double nw = 0.28;
+        const double nh = 0.085;
+        var ann = new ImageStampAnnotation(Guid.NewGuid().ToString("N"), new NormalizedRect(0.36, 0.72, nw, nh), pngBytes);
+        _session.AddAnnotation(page.Id, ann);
+        IsSignaturePadOpen = false;
+        ActiveTool = PdfEditTool.Select;
+        TelemetryText = "Signature placed — drag to position, then Save";
+    }
+
+    [RelayCommand]
+    public void DeleteSavedSignature(string filePath)
+    {
+        SignatureStore.Delete(filePath);
+        RefreshSavedSignatures();
+    }
+
+    public void OnCropBoxDrawn(string pageId, NormalizedRect crop)
+    {
+        var idx = _session.Model.Pages.FindIndex(p => p.Id == pageId);
+        if (idx < 0) return;
+        _session.SetPageCrop(idx, crop);
+        TelemetryText = string.Create(CultureInfo.InvariantCulture, $"Visual crop set on page {idx + 1} (Save to commit)");
+    }
+
+    [RelayCommand]
+    public void ApplyCurrentCropToAllPages()
+    {
+        if (CurrentPage < 1 || CurrentPage > _session.PageCount) return;
+        var crop = _session.Model.Pages[CurrentPage - 1].CropBox ?? new NormalizedRect(0.06, 0.06, 0.88, 0.88);
+        _session.SetCropAllPages(crop);
+        TelemetryText = "Applied crop box to all pages (Save to commit)";
+    }
+
+    [RelayCommand]
+    public void ResetAllCrops()
+    {
+        _session.SetCropAllPages(null);
+        TelemetryText = "Cleared crop boxes on all pages";
+    }
+
+    [RelayCommand]
+    public void ApplyBates()
+    {
+        if (string.IsNullOrWhiteSpace(BatesPrefixInput)) return;
+        _session.SetBates(new PdfBatesOptions(BatesPrefixInput.Trim()));
+        OnPropertyChanged(nameof(HasBates));
+        TelemetryText = $"Bates numbering set: {BatesPrefixInput.Trim()}-000001…";
+    }
+
+    [RelayCommand]
+    public void ClearBates()
+    {
+        _session.SetBates(null);
+        OnPropertyChanged(nameof(HasBates));
+        TelemetryText = "Cleared Bates numbering";
+    }
+
+    [RelayCommand]
+    public async Task ExportToDocxAsync()
+    {
+        var baseName = Path.GetFileNameWithoutExtension(FileName);
+        var dest = await _fileDialogService.ShowSaveFileAsync($"{baseName}.docx", ".docx");
+        if (string.IsNullOrWhiteSpace(dest)) return;
+        await _session.ExportToDocxAsync(dest);
+        TelemetryText = $"Converted to {Path.GetFileName(dest)}";
+        if (_openFileInShell is not null)
+            await _openFileInShell(dest);
+    }
+
+    [RelayCommand]
+    public async Task FlattenPdfAsync()
+    {
+        var baseName = Path.GetFileNameWithoutExtension(FileName);
+        var dest = await _fileDialogService.ShowSaveFileAsync($"{baseName}_flattened.pdf", ".pdf");
+        if (string.IsNullOrWhiteSpace(dest)) return;
+        IsSaving = true;
+        try
+        {
+            await _session.FlattenCopyAsync(dest);
+            TelemetryText = $"Flattened copy saved: {Path.GetFileName(dest)}";
+            if (_openFileInShell is not null)
+                await _openFileInShell(dest);
+        }
+        finally
+        {
+            IsSaving = false;
+        }
+    }
+
+    [RelayCommand]
+    public void OpenBatchPanel() => IsBatchPanelOpen = true;
+
+    [RelayCommand]
+    public void CloseBatchPanel() => IsBatchPanelOpen = false;
+
+    [RelayCommand]
+    public async Task RunBatchPipelineAsync()
+    {
+        try
+        {
+            var src = await _fileDialogService.ShowOpenFolderAsync("Select Source PDF Folder");
+            if (string.IsNullOrWhiteSpace(src)) return;
+            var dst = await _fileDialogService.ShowOpenFolderAsync("Select Output Folder");
+            if (string.IsNullOrWhiteSpace(dst)) return;
+
+            BatchStatusText = "Processing PDFs…";
+            var opts = new PdfBatchPipelineOptions(
+                Optimize: BatchOptimize,
+                WatermarkText: string.IsNullOrWhiteSpace(BatchWatermark) ? null : BatchWatermark.Trim(),
+                BatesPrefix: string.IsNullOrWhiteSpace(BatchBatesPrefix) ? null : BatchBatesPrefix.Trim(),
+                UserPassword: string.IsNullOrWhiteSpace(BatchPassword) ? null : BatchPassword);
+            var res = await PdfBatchProcessor.ProcessFolderAsync(src, dst, opts);
+            BatchStatusText = string.Create(CultureInfo.InvariantCulture,
+                $"Done: {res.ProcessedCount} PDF(s) · {FormatBytes(res.TotalBeforeBytes)} → {FormatBytes(res.TotalAfterBytes)}");
+            TelemetryText = BatchStatusText;
+        }
+        catch (Exception ex)
+        {
+            BatchStatusText = $"Failed: {ex.Message}";
+        }
+    }
 
     [RelayCommand]
     public void TrimPageMargins()
@@ -1036,6 +1227,10 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
         new("pdf.fitWidth", "Fit Page Width", "PDF", null, _ => { FitWidth(); return Task.CompletedTask; }),
         new("pdf.fitPage", "Fit Whole Page", "PDF", null, _ => { FitPage(); return Task.CompletedTask; }),
         new("pdf.twoUp", "PDF: Toggle 2-Up Facing Pages", "PDF", null, _ => { ToggleTwoUp(); return Task.CompletedTask; }),
+        new("pdf.sign", "PDF: Open E-Signature Pad", "PDF", null, _ => { OpenSignaturePad(); return Task.CompletedTask; }),
+        new("pdf.toDocx", "PDF: Convert to Editable Word (.docx)...", "PDF", null, _ => ExportToDocxAsync()),
+        new("pdf.flatten", "PDF: Save Flattened Copy...", "PDF", null, _ => FlattenPdfAsync()),
+        new("pdf.batch", "PDF: Offline Batch Folder Pipeline...", "PDF", null, _ => { OpenBatchPanel(); return Task.CompletedTask; }),
         new("pdf.trimMargins", "PDF: Trim / Reset Current Page Margins", "PDF", null, _ => { TrimPageMargins(); return Task.CompletedTask; }),
         new("pdf.optimize", "PDF: Optimize & Compress Copy...", "PDF", null, _ => OptimizePdfAsync())
     ];

@@ -15,6 +15,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IPdfDocumentLoader, PdfDocumentLoader>();
         services.AddSingleton<IPdfDocumentWriter, PdfDocumentWriter>();
         services.AddSingleton<IPdfSearchService, PdfSearchService>();
+        services.AddSingleton<IDocumentConverter, PdfToDocxConverter>();
         services.AddSingleton<IDocumentModule, PdfDocumentModule>();
         return services;
     }

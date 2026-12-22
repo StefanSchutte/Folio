@@ -82,6 +82,18 @@ public sealed class PdfDocumentSession : IDocumentSession
         ExecuteEdit(new CropPageCommand(Model, logicalPageIndex, cropBox), notifyPages: true);
     }
 
+    public void SetCropAllPages(NormalizedRect? cropBox)
+        => ExecuteEdit(new CropAllPagesCommand(Model, cropBox), notifyPages: true);
+
+    public void SetBates(PdfBatesOptions? bates)
+        => ExecuteEdit(new SetBatesCommand(Model, bates), notifyPages: true);
+
+    public Task ExportToDocxAsync(string destinationPath, CancellationToken cancellationToken = default)
+        => Task.Run(() => PdfToDocxConverter.ExportPdfToDocx(Model.FilePath, destinationPath, cancellationToken: cancellationToken), cancellationToken);
+
+    public Task FlattenCopyAsync(string destinationPath, int dpi = 200, CancellationToken cancellationToken = default)
+        => _writer.FlattenAsync(Model, destinationPath, dpi, cancellationToken);
+
     public void UpdateFormField(string name, string value, bool isChecked)
     {
         var field = Model.FormFields.FirstOrDefault(f => string.Equals(f.Name, name, StringComparison.Ordinal));
@@ -416,7 +428,7 @@ public sealed class PdfDocumentModule : IDocumentModule
     }
 
     public string ModuleId => Id;
-    public string DisplayName => "PDF Studio";
+    public string DisplayName => "PDF";
     public string Description => "Fast cross-platform PDF viewer, page organizer, annotator, and redactor.";
     public IReadOnlyList<string> SupportedExtensions => Extensions;
 

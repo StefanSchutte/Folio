@@ -42,7 +42,12 @@ public sealed partial class WriterBlockViewModel : ObservableObject, IDisposable
     private string _text;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowRichPreview))]
+    [NotifyPropertyChangedFor(nameof(ShowPlainEditor))]
     private bool _isActive;
+
+    [ObservableProperty]
+    private int _runsVersion;
 
     [ObservableProperty]
     private string _listMarker = string.Empty;
@@ -68,6 +73,10 @@ public sealed partial class WriterBlockViewModel : ObservableObject, IDisposable
     public bool IsTable => Model.Kind == WriterBlockKind.Table;
     public bool IsImage => Model.Kind == WriterBlockKind.Image;
     public bool IsTextBlock => !IsDivider && !IsTable && !IsImage;
+    public bool HasRichRuns => Model.HasRichRuns;
+    public IReadOnlyList<WriterInlineRun> RichRuns => Model.Runs;
+    public bool ShowRichPreview => IsTextBlock && HasRichRuns && !IsActive;
+    public bool ShowPlainEditor => IsTextBlock && !ShowRichPreview;
     public bool IsListItem => Model.Kind is WriterBlockKind.BulletItem or WriterBlockKind.NumberedItem;
     public bool IsQuote => Model.Kind == WriterBlockKind.Quote;
     public bool IsUnderlined => Model.Underline;
@@ -167,6 +176,14 @@ public sealed partial class WriterBlockViewModel : ObservableObject, IDisposable
     {
         if (_suppressNotify) return;
         Model.Text = value ?? string.Empty;
+        if (Model.HasRichRuns && string.Concat(Model.Runs.Select(r => r.Text)) != Model.Text)
+        {
+            Model.Runs.Clear();
+            RunsVersion++;
+            OnPropertyChanged(nameof(HasRichRuns));
+            OnPropertyChanged(nameof(ShowRichPreview));
+            OnPropertyChanged(nameof(ShowPlainEditor));
+        }
         _onChanged();
     }
 
@@ -224,6 +241,11 @@ public sealed partial class WriterBlockViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(IsQuote));
         OnPropertyChanged(nameof(IsUnderlined));
         OnPropertyChanged(nameof(IsStruck));
+        RunsVersion++;
+        OnPropertyChanged(nameof(HasRichRuns));
+        OnPropertyChanged(nameof(RichRuns));
+        OnPropertyChanged(nameof(ShowRichPreview));
+        OnPropertyChanged(nameof(ShowPlainEditor));
         OnPropertyChanged(nameof(AvaloniaFontFamily));
         OnPropertyChanged(nameof(DisplayFontSize));
         OnPropertyChanged(nameof(DisplayLineHeight));

@@ -23,7 +23,76 @@ public enum WriterAlignment
     Right
 }
 
-public sealed record WriterStats(int Words, int Characters, int Blocks, int EstimatedPages);
+public enum WriterPaperSize
+{
+    A4,
+    Letter,
+    Legal
+}
+
+public enum WriterMarginPreset
+{
+    Normal,
+    Narrow,
+    Wide
+}
+
+public sealed record WriterPageSetup(
+    WriterPaperSize PaperSize = WriterPaperSize.A4,
+    bool Landscape = false,
+    WriterMarginPreset Margins = WriterMarginPreset.Normal)
+{
+    public double WidthPoints
+    {
+        get
+        {
+            var (w, h) = RawDimensions();
+            return Landscape ? h : w;
+        }
+    }
+
+    public double HeightPoints
+    {
+        get
+        {
+            var (w, h) = RawDimensions();
+            return Landscape ? w : h;
+        }
+    }
+
+    public double MarginPoints => Margins switch
+    {
+        WriterMarginPreset.Narrow => 36.0,
+        WriterMarginPreset.Wide => 84.0,
+        _ => 56.0
+    };
+
+    private (double W, double H) RawDimensions() => PaperSize switch
+    {
+        WriterPaperSize.Letter => (612.0, 792.0),
+        WriterPaperSize.Legal => (612.0, 1008.0),
+        _ => (595.0, 842.0)
+    };
+}
+
+public sealed record WriterInlineRun(
+    string Text,
+    bool Bold = false,
+    bool Italic = false,
+    bool Underline = false,
+    bool Strikethrough = false,
+    string? TextColorHex = null,
+    string? HighlightHex = null);
+
+public sealed record WriterComment(
+    string Id,
+    string BlockId,
+    string Author,
+    DateTimeOffset CreatedUtc,
+    string Text,
+    bool Resolved = false);
+
+public sealed record WriterStats(int Words, int Characters, int Blocks, int EstimatedPages, int ReadingMinutes = 1);
 
 public sealed class WriterBlock
 {
@@ -40,6 +109,68 @@ public sealed class WriterBlock
     public WriterAlignment Alignment { get; set; } = WriterAlignment.Left;
     public List<List<string>> TableRows { get; set; } = [];
     public byte[]? ImageBytes { get; set; }
+    public List<WriterInlineRun> Runs { get; set; } = [];
+    public bool HasRichRuns => Runs.Count > 0;
+
+    public void ApplyInlineStyle(int start, int length, Func<WriterInlineRun, WriterInlineRun> transform)
+    {
+        var fullText = Text ?? string.Empty;
+        if (length <= 0 || start < 0 || start >= fullText.Length) return;
+        var end = Math.Min(fullText.Length, start + length);
+
+        var sourceRuns = Runs.Count > 0 && string.Concat(Runs.Select(r => r.Text)) == fullText
+            ? Runs
+            : [new WriterInlineRun(fullText, Bold, Italic, Underline, Strikethrough, TextColorHex)];
+
+        var next = new List<WriterInlineRun>();
+        var pos = 0;
+        foreach (var run in sourceRuns)
+        {
+            var rStart = pos;
+            var rEnd = pos + run.Text.Length;
+            pos = rEnd;
+
+            if (rEnd <= start || rStart >= end)
+            {
+                next.Add(run);
+                continue;
+            }
+
+            if (rStart < start)
+                next.Add(run with { Text = run.Text[..(start - rStart)] });
+
+            var ovStart = Math.Max(rStart, start) - rStart;
+            var ovEnd = Math.Min(rEnd, end) - rStart;
+            if (ovEnd > ovStart)
+                next.Add(transform(run with { Text = run.Text[ovStart..ovEnd] }));
+
+            if (rEnd > end)
+                next.Add(run with { Text = run.Text[(end - rStart)..] });
+        }
+
+        // Coalesce adjacent runs with identical formatting
+        var coalesced = new List<WriterInlineRun>(next.Count);
+        foreach (var r in next)
+        {
+            if (string.IsNullOrEmpty(r.Text)) continue;
+            if (coalesced.Count > 0)
+            {
+                var prev = coalesced[^1];
+                if (prev.Bold == r.Bold && prev.Italic == r.Italic &&
+                    prev.Underline == r.Underline && prev.Strikethrough == r.Strikethrough &&
+                    string.Equals(prev.TextColorHex, r.TextColorHex, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(prev.HighlightHex, r.HighlightHex, StringComparison.OrdinalIgnoreCase))
+                {
+                    coalesced[^1] = prev with { Text = prev.Text + r.Text };
+                    continue;
+                }
+            }
+            coalesced.Add(r);
+        }
+
+        Runs = coalesced;
+        Text = string.Concat(Runs.Select(r => r.Text));
+    }
 
     public static WriterBlock Create(WriterBlockKind kind, string text = "")
     {
@@ -134,7 +265,8 @@ public sealed class WriterBlock
             TextColorHex = TextColorHex,
             Alignment = Alignment,
             TableRows = TableRows.Select(r => new List<string>(r)).ToList(),
-            ImageBytes = ImageBytes is not null ? (byte[])ImageBytes.Clone() : null
+            ImageBytes = ImageBytes is not null ? (byte[])ImageBytes.Clone() : null,
+            Runs = Runs.Select(r => r with { }).ToList()
         };
     }
 }
@@ -146,7 +278,9 @@ public sealed class WriterDocumentModel
     public string FooterText { get; set; } = string.Empty;
     public bool ShowPageNumbers { get; set; } = true;
     public double LineSpacing { get; set; } = 1.45;
+    public WriterPageSetup PageSetup { get; set; } = new();
     public List<WriterBlock> Blocks { get; } = [];
+    public List<WriterComment> Comments { get; } = [];
 
     public WriterStats ComputeStats()
     {
@@ -172,7 +306,8 @@ public sealed class WriterDocumentModel
         }
 
         var pages = Math.Max(1, (int)Math.Ceiling(words / 380.0));
-        return new WriterStats(words, chars, Blocks.Count, pages);
+        var mins = Math.Max(1, (int)Math.Ceiling(words / 220.0));
+        return new WriterStats(words, chars, Blocks.Count, pages, mins);
     }
 
     private static void CountText(string? text, ref int words, ref int chars)

@@ -190,7 +190,8 @@ public sealed record CellStyle(
     string? TextColorHex = null,
     string? FillColorHex = null,
     string? Alignment = null, // "left", "center", "right"
-    string? NumberFormat = null) // "currency", "percent", "decimal", "comma"
+    string? NumberFormat = null, // "currency", "percent", "decimal", "comma"
+    string? BorderStyle = null) // "box", "bottom", "double"
 {
-    public bool IsDefault => !Bold && !Italic && TextColorHex is null && FillColorHex is null && Alignment is null && NumberFormat is null;
+    public bool IsDefault => !Bold && !Italic && TextColorHex is null && FillColorHex is null && Alignment is null && NumberFormat is null && BorderStyle is null;
 }

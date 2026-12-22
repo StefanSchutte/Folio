@@ -16,13 +16,13 @@ public static class SampleDeckFactory
         var s1 = new SlidePage
         {
             BackgroundHex = theme.BackgroundHex,
-            Notes = "Welcome everyone. Folio unites 6 desktop productivity modules inside one cross-platform .NET 10 + Avalonia workspace."
+            Notes = "Welcome everyone. Folio unites 8 desktop productivity apps inside one cross-platform .NET 10 + Avalonia workspace."
         };
-        s1.Elements.Add(new SlideElement { Kind = SlideElementKind.Rectangle, X = 0.08, Y = 0.25, Width = 0.24, Height = 0.06, FillColorHex = "#134E4A", CornerRadius = 14, Text = "FOLIO v3.0  ·  .NET 10", FontSize = 11, Bold = true, TextColorHex = theme.AccentHex, Alignment = SlideAlignment.Center });
+        s1.Elements.Add(new SlideElement { Kind = SlideElementKind.Rectangle, X = 0.08, Y = 0.25, Width = 0.24, Height = 0.06, FillColorHex = "#134E4A", CornerRadius = 14, Text = "FOLIO v6.0  ·  .NET 10", FontSize = 11, Bold = true, TextColorHex = theme.AccentHex, Alignment = SlideAlignment.Center });
         s1.Elements.Add(new SlideElement { Kind = SlideElementKind.Text, X = 0.08, Y = 0.34, Width = 0.84, Height = 0.16, Text = "Folio Document Suite", FontSize = 48, Bold = true, TextColorHex = theme.TitleHex });
-        s1.Elements.Add(new SlideElement { Kind = SlideElementKind.Text, X = 0.08, Y = 0.50, Width = 0.72, Height = 0.12, Text = "One modular, local-first workspace for PDFs, spreadsheets, Word docs, Markdown, photos, and presentations.", FontSize = 20, TextColorHex = theme.BodyHex });
+        s1.Elements.Add(new SlideElement { Kind = SlideElementKind.Text, X = 0.08, Y = 0.50, Width = 0.78, Height = 0.12, Text = "One modular, local-first workspace for PDFs, spreadsheets, Word docs, presentations, Markdown, photos, archives, and diffs.", FontSize = 19, TextColorHex = theme.BodyHex });
         s1.Elements.Add(new SlideElement { Kind = SlideElementKind.Rectangle, X = 0.08, Y = 0.68, Width = 0.12, Height = 0.012, FillColorHex = theme.AccentHex, CornerRadius = 4 });
-        s1.Elements.Add(new SlideElement { Kind = SlideElementKind.Text, X = 0.08, Y = 0.72, Width = 0.80, Height = 0.06, Text = "PDF Studio  ·  Sheets  ·  Writer  ·  Markdown  ·  Photos  ·  Slides", FontSize = 13.5, Bold = true, TextColorHex = "#94A3B8" });
+        s1.Elements.Add(new SlideElement { Kind = SlideElementKind.Text, X = 0.08, Y = 0.72, Width = 0.86, Height = 0.06, Text = "PDF  ·  Sheets  ·  Writer  ·  Slides  ·  Markdown  ·  Photos  ·  Archive  ·  Diff", FontSize = 13.5, Bold = true, TextColorHex = "#94A3B8" });
         deck.Slides.Add(s1);
 
         // Slide 2: Architecture
@@ -58,8 +58,8 @@ public static class SampleDeckFactory
         s3.Elements.Add(new SlideElement { Kind = SlideElementKind.Text, X = 0.07, Y = 0.12, Width = 0.86, Height = 0.10, Text = "Engineering by the Numbers", FontSize = 32, Bold = true, TextColorHex = theme.TitleHex, Alignment = SlideAlignment.Center });
         string[][] kpis =
         [
-            ["6", "Integrated Modules", "PDF, Sheets, Writer, Markdown, Photos & Slides"],
-            ["14", "File Extensions", ".pdf, .xlsx, .docx, .pptx, .md, .png & more"],
+            ["8", "Integrated Apps", "PDF, Sheets, Writer, Slides, Markdown, Photos, Archive & Diff"],
+            ["20+", "File Formats", ".pdf, .xlsx, .docx, .pptx, .md, .zip, .patch & more"],
             ["100%", "Permissive Licenses", "MIT / Apache 2.0 / BSD · 0 build warnings"]
         ];
         for (var i = 0; i < 3; i++)
@@ -224,7 +224,7 @@ public sealed class SlideDocumentModule : IDocumentModule
     private static readonly string[] Extensions = [".pptx"];
 
     public string ModuleId => Id;
-    public string DisplayName => "Folio Slides";
+    public string DisplayName => "Slides";
     public string Description => "Widescreen 16:9 presentation studio with themes, shapes, images, speaker notes, presenter mode, .pptx, and PDF export.";
     public IReadOnlyList<string> SupportedExtensions => Extensions;
 

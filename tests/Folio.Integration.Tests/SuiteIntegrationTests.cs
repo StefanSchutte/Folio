@@ -51,15 +51,14 @@ public sealed class SuiteIntegrationTests : IDisposable
         Assert.Equal(
             [".bmp", ".csv", ".diff", ".docx", ".fsheet", ".gif", ".gz", ".jpeg", ".jpg", ".md", ".patch", ".pdf", ".png", ".pptx", ".tar", ".tgz", ".txt", ".webp", ".xlsx", ".zip"],
             modules.GetAllSupportedExtensions());
-        Assert.NotNull(modules.FindById("folio.pdf"));
-        Assert.NotNull(modules.FindById("folio.sheets"));
-        Assert.NotNull(modules.FindById("folio.docs"));
-        Assert.Equal("Folio Markdown", modules.FindById("folio.docs")!.DisplayName);
-        Assert.NotNull(modules.FindById("folio.writer"));
-        Assert.NotNull(modules.FindById("folio.photos"));
-        Assert.NotNull(modules.FindById("folio.slides"));
-        Assert.NotNull(modules.FindById("folio.archive"));
-        Assert.NotNull(modules.FindById("folio.diff"));
+        Assert.Equal("PDF", modules.FindById("folio.pdf")!.DisplayName);
+        Assert.Equal("Sheets", modules.FindById("folio.sheets")!.DisplayName);
+        Assert.Equal("Markdown", modules.FindById("folio.docs")!.DisplayName);
+        Assert.Equal("Writer", modules.FindById("folio.writer")!.DisplayName);
+        Assert.Equal("Photos", modules.FindById("folio.photos")!.DisplayName);
+        Assert.Equal("Slides", modules.FindById("folio.slides")!.DisplayName);
+        Assert.Equal("Archive", modules.FindById("folio.archive")!.DisplayName);
+        Assert.Equal("Diff", modules.FindById("folio.diff")!.DisplayName);
 
         // 2. Conversion registry has all 12 cross-suite PDF converters
         var converters = sp.GetRequiredService<IConversionRegistry>();

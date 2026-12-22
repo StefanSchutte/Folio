@@ -43,7 +43,8 @@ public interface ISessionCommandContributor
 public sealed record RecentFileEntry(
     string FilePath,
     string FileName,
-    DateTimeOffset LastOpenedUtc)
+    DateTimeOffset LastOpenedUtc,
+    bool IsPinned = false)
 {
     public string Extension => Path.GetExtension(FilePath).ToLowerInvariant();
     public bool IsPdf => Extension == ".pdf";
@@ -54,12 +55,40 @@ public sealed record RecentFileEntry(
     public bool IsSlides => Extension == ".pptx";
     public bool IsArchive => Extension is ".zip" or ".tar" or ".tgz" or ".gz";
     public bool IsDiff => Extension is ".diff" or ".patch";
+
+    public string TypeBadge => Extension.TrimStart('.').ToUpperInvariant() is { Length: > 0 } ext ? ext : "FILE";
+
+    public string FolderPath
+    {
+        get
+        {
+            var dir = Path.GetDirectoryName(FilePath) ?? string.Empty;
+            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if (!string.IsNullOrEmpty(home) && dir.StartsWith(home, StringComparison.OrdinalIgnoreCase))
+                return "~" + dir[home.Length..];
+            return dir;
+        }
+    }
+
+    public string RelativeTimeLabel
+    {
+        get
+        {
+            var age = DateTimeOffset.UtcNow - LastOpenedUtc;
+            if (age.TotalMinutes < 2) return "Just now";
+            if (age.TotalHours < 1) return $"{(int)age.TotalMinutes}m ago";
+            if (age.TotalHours < 24) return $"{(int)age.TotalHours}h ago";
+            if (age.TotalDays < 7) return $"{(int)age.TotalDays}d ago";
+            return LastOpenedUtc.ToLocalTime().ToString("MMM d, yyyy", System.Globalization.CultureInfo.InvariantCulture);
+        }
+    }
 }
 
 public interface IRecentFilesService
 {
     IReadOnlyList<RecentFileEntry> GetRecentFiles();
     void RecordOpened(string filePath);
+    void TogglePin(string filePath);
     void Remove(string filePath);
     void Clear();
 }

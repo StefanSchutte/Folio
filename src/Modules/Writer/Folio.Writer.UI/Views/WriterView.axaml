@@ -1,6 +1,8 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:Folio.Writer.UI.ViewModels"
+             xmlns:models="using:Folio.Writer.Core.Models"
+             xmlns:writerControls="using:Folio.Writer.UI.Controls"
              xmlns:uiControls="using:Folio.UI.Controls"
              x:Class="Folio.Writer.UI.Views.WriterView"
              x:DataType="vm:WriterViewModel">
@@ -180,6 +182,9 @@
           <Button Classes="toolbar" Command="{Binding SetColorCommand}" CommandParameter="#B91C1C" Width="22" Height="22" MinHeight="22" Padding="0" ToolTip.Tip="Crimson">
             <Ellipse Width="11" Height="11" Fill="#B91C1C" />
           </Button>
+          <Button Classes="toolbar" Command="{Binding HighlightSelectionCommand}" CommandParameter="#FEF08A" Width="24" Height="22" MinHeight="22" Padding="0" ToolTip.Tip="Highlight Selected Text (Yellow)">
+            <uiControls:FolioIcon Data="{StaticResource IconHighlight}" Size="12" Stroke="#CA8A04" />
+          </Button>
         </StackPanel>
 
         <!-- Right: Export PDF + Telemetry -->
@@ -232,6 +237,38 @@
           </Button>
           <Button Classes="toolbar" Command="{Binding InsertDividerCommand}" Content="Divider" FontSize="11" MinHeight="24" Padding="8,2" />
           <Button Classes="toolbar" Command="{Binding InsertTocCommand}" Content="TOC" FontSize="11" MinHeight="24" Padding="8,2" ToolTip.Tip="Generate Table of Contents from Headings" />
+          <Border Width="1" Height="14" Background="{DynamicResource FolioBorderBrush}" Margin="4,0" />
+          <Button Classes="toolbar" Content="Layout" FontSize="11" MinHeight="24" Padding="8,2" ToolTip.Tip="Page Setup (Paper Size, Orientation, Margins)">
+            <Button.Flyout>
+              <Flyout Placement="BottomEdgeAlignedLeft" FlyoutPresenterClasses="folio-popover">
+                <StackPanel Width="220" Spacing="8">
+                  <TextBlock Text="PAGE SETUP" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+                  <Grid ColumnDefinitions="74,*" ColumnSpacing="8">
+                    <TextBlock Grid.Column="0" Text="Paper" FontSize="11.5" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextSecondary}" />
+                    <ComboBox Grid.Column="1" ItemsSource="{x:Static vm:WriterViewModel.PaperSizeOptions}" SelectedItem="{Binding SelectedPaperSize}" HorizontalAlignment="Stretch" MinHeight="26" />
+                  </Grid>
+                  <Grid ColumnDefinitions="74,*" ColumnSpacing="8">
+                    <TextBlock Grid.Column="0" Text="Margins" FontSize="11.5" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextSecondary}" />
+                    <ComboBox Grid.Column="1" ItemsSource="{x:Static vm:WriterViewModel.MarginOptions}" SelectedItem="{Binding SelectedMargins}" HorizontalAlignment="Stretch" MinHeight="26" />
+                  </Grid>
+                  <CheckBox IsChecked="{Binding IsLandscape}" Content="Landscape orientation" FontSize="11.5" />
+                </StackPanel>
+              </Flyout>
+            </Button.Flyout>
+          </Button>
+          <Button Classes="toolbar" Content="Mail Merge" FontSize="11" MinHeight="24" Padding="8,2" ToolTip.Tip="Generate personalized DOCX or PDF files from CSV/XLSX">
+            <Button.Flyout>
+              <Flyout Placement="BottomEdgeAlignedLeft" FlyoutPresenterClasses="folio-popover">
+                <StackPanel Width="210" Spacing="4">
+                  <TextBlock Text="MAIL MERGE ({{Field}})" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Margin="4,0,0,4" Foreground="{DynamicResource FolioTextMuted}" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding InsertMergeFieldCommand}" Content="Insert {{Name}} Tag" FontSize="11.5" />
+                  <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" Margin="2,3" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding RunMailMergeCommand}" CommandParameter="docx" Content="Merge CSV/XLSX → DOCX…" FontSize="11.5" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding RunMailMergeCommand}" CommandParameter="pdf" Content="Merge CSV/XLSX → PDF…" FontSize="11.5" />
+                </StackPanel>
+              </Flyout>
+            </Button.Flyout>
+          </Button>
 
           <StackPanel Orientation="Horizontal" Spacing="3" IsVisible="{Binding IsActiveTable}" Margin="8,0,0,0">
             <Border Width="1" Height="14" Background="{DynamicResource FolioBorderBrush}" Margin="0,0,5,0" />
@@ -241,6 +278,12 @@
         </StackPanel>
 
         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+          <Button Classes="toolbar" Classes.active="{Binding IsCommentsOpen}" Command="{Binding ToggleCommentsCommand}" Padding="7,2" MinHeight="24" ToolTip.Tip="Toggle Review Comments Sidebar">
+            <StackPanel Orientation="Horizontal" Spacing="4">
+              <uiControls:FolioIcon Data="{StaticResource IconComment}" Size="12" />
+              <TextBlock Text="Comments" FontSize="11" />
+            </StackPanel>
+          </Button>
           <Button Classes="toolbar" Classes.active="{Binding IsFindOpen}" Command="{Binding OpenFindCommand}" Width="24" MinHeight="24" Padding="0" ToolTip.Tip="Find &amp; Replace (Ctrl+F)">
             <uiControls:FolioIcon Data="{StaticResource IconSearch}" Size="12" />
           </Button>
@@ -259,15 +302,16 @@
 
     <Border Grid.Row="3" Background="{DynamicResource FolioBorderBrush}" />
 
-    <!-- Row 4: White A4 Paper Canvas -->
-    <Panel Grid.Row="4">
+    <!-- Row 4: White Paper Canvas + Optional Review Comments Sidebar -->
+    <Grid Grid.Row="4" ColumnDefinitions="*,Auto">
+    <Panel Grid.Column="0">
     <ScrollViewer Background="{DynamicResource FolioCanvasBg}"
                   VerticalScrollBarVisibility="Auto"
                   HorizontalScrollBarVisibility="Auto">
-      <Border Width="794"
+      <Border Width="{Binding PaperCanvasWidth}"
               MinHeight="1040"
               Margin="36,28,36,48"
-              Padding="62,36,62,36"
+              Padding="{Binding PaperCanvasPadding}"
               Background="#FFFFFF"
               CornerRadius="2"
               BoxShadow="0 10 36 0 #44000000"
@@ -308,18 +352,31 @@
                                  Width="20"
                                  Margin="0,2,4,0"
                                  VerticalAlignment="Top" />
-                      <TextBox Grid.Column="1"
-                               Classes="writer-block"
-                               Text="{Binding Text}"
-                               Watermark="{Binding Watermark}"
-                               FontFamily="{Binding AvaloniaFontFamily}"
-                               FontSize="{Binding DisplayFontSize}"
-                               LineHeight="{Binding DisplayLineHeight}"
-                               FontWeight="{Binding AvaloniaFontWeight}"
-                               FontStyle="{Binding AvaloniaFontStyle}"
-                               Foreground="{Binding AvaloniaForeground}"
-                               TextAlignment="{Binding AvaloniaTextAlignment}"
-                               GotFocus="OnBlockTextBoxGotFocus" />
+                      <Panel Grid.Column="1">
+                        <writerControls:RichRunTextBlock
+                            IsVisible="{Binding ShowRichPreview}"
+                            Runs="{Binding RichRuns}"
+                            RenderVersion="{Binding RunsVersion}"
+                            FontFamily="{Binding AvaloniaFontFamily}"
+                            FontSize="{Binding DisplayFontSize}"
+                            LineHeight="{Binding DisplayLineHeight}"
+                            Foreground="{Binding AvaloniaForeground}"
+                            TextAlignment="{Binding AvaloniaTextAlignment}"
+                            Padding="2,1" />
+                        <TextBox IsVisible="{Binding ShowPlainEditor}"
+                                 Classes="writer-block"
+                                 Text="{Binding Text}"
+                                 Watermark="{Binding Watermark}"
+                                 FontFamily="{Binding AvaloniaFontFamily}"
+                                 FontSize="{Binding DisplayFontSize}"
+                                 LineHeight="{Binding DisplayLineHeight}"
+                                 FontWeight="{Binding AvaloniaFontWeight}"
+                                 FontStyle="{Binding AvaloniaFontStyle}"
+                                 Foreground="{Binding AvaloniaForeground}"
+                                 TextAlignment="{Binding AvaloniaTextAlignment}"
+                                 GotFocus="OnBlockTextBoxGotFocus"
+                                 PropertyChanged="OnBlockTextBoxPropertyChanged" />
+                      </Panel>
                     </Grid>
                   </Border>
 
@@ -400,5 +457,53 @@
       </StackPanel>
     </Border>
     </Panel>
+
+    <!-- Collapsible Review Comments Sidebar -->
+    <Border Grid.Column="1" Width="272" IsVisible="{Binding IsCommentsOpen}"
+            Background="{DynamicResource FolioSurfaceBg}"
+            BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1,0,0,0">
+      <Grid RowDefinitions="34,1,*,1,Auto">
+        <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="12,0">
+          <TextBlock Text="COMMENTS" FontSize="10" FontWeight="SemiBold" LetterSpacing="0.8" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
+          <Button Grid.Column="1" Classes="toolbar" Width="22" MinHeight="22" Padding="0" Command="{Binding ToggleCommentsCommand}">
+            <uiControls:FolioIcon Data="{StaticResource IconClose}" Size="11" />
+          </Button>
+        </Grid>
+        <Border Grid.Row="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
+        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+          <StackPanel Margin="10" Spacing="8">
+            <TextBlock IsVisible="{Binding !HasComments}" Text="No review comments yet. Select a paragraph and add a note below — saved natively inside .docx."
+                       FontSize="11.5" TextWrapping="Wrap" Foreground="{DynamicResource FolioTextMuted}" Margin="4,8" />
+            <ItemsControl ItemsSource="{Binding Comments}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="models:WriterComment">
+                  <Border Background="{DynamicResource FolioChromeBg}" BorderBrush="{DynamicResource FolioBorderBrush}"
+                          BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="0,0,0,6">
+                    <StackPanel Spacing="4">
+                      <Grid ColumnDefinitions="*,Auto">
+                        <TextBlock Grid.Column="0" Text="{Binding Author}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource FolioTextPrimary}" />
+                        <TextBlock Grid.Column="1" Text="Resolved" IsVisible="{Binding Resolved}" FontSize="10" Foreground="#10B981" />
+                      </Grid>
+                      <TextBlock Text="{Binding Text}" FontSize="11.5" TextWrapping="Wrap" Foreground="{DynamicResource FolioTextSecondary}" />
+                      <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,4,0,0">
+                        <Button Classes="toolbar" Content="Jump" FontSize="10" MinHeight="20" Padding="5,1" Click="OnJumpToCommentClicked" Tag="{Binding BlockId}" />
+                        <Button Classes="toolbar" Content="Resolve" FontSize="10" MinHeight="20" Padding="5,1" Click="OnResolveCommentClicked" Tag="{Binding Id}" />
+                        <Button Classes="toolbar" Content="Delete" FontSize="10" MinHeight="20" Padding="5,1" Click="OnDeleteCommentClicked" Tag="{Binding Id}" />
+                      </StackPanel>
+                    </StackPanel>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </ScrollViewer>
+        <Border Grid.Row="3" Background="{DynamicResource FolioBorderSubtleBrush}" />
+        <StackPanel Grid.Row="4" Margin="10" Spacing="6">
+          <TextBox Text="{Binding NewCommentText}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="56" FontSize="11.5" Watermark="Add review comment on active paragraph…" />
+          <Button Classes="primary" Content="Add Comment" Command="{Binding AddCommentCommand}" HorizontalAlignment="Right" Padding="10,4" FontSize="11.5" />
+        </StackPanel>
+      </Grid>
+    </Border>
+    </Grid>
   </Grid>
 </UserControl>

@@ -108,7 +108,7 @@ public sealed class ArchiveDocumentModule : IDocumentModule
     private static readonly string[] Extensions = [".zip", ".tar", ".tgz", ".gz"];
 
     public string ModuleId => Id;
-    public string DisplayName => "Folio Archive";
+    public string DisplayName => "Archive";
     public string Description => "Inspect, extract, and modify .zip, .tar, and .tar.gz archives with Zip-Slip protection and one-click file opening.";
     public IReadOnlyList<string> SupportedExtensions => Extensions;
 

@@ -78,6 +78,30 @@ public sealed class SlidesToPdfConverter : IDocumentConverter
                         continue;
                     }
 
+                    if (el.Kind == SlideElementKind.Table && el.TableRows.Count > 0)
+                    {
+                        var cols = Math.Max(1, el.TableRows.Max(r => r.Count));
+                        var cw = rw / cols;
+                        var ch = rh / el.TableRows.Count;
+                        var hdrBrush = new XSolidBrush(ParseColor(el.StrokeColorHex ?? "#334155"));
+                        var bodyBrush = new XSolidBrush(ParseColor(el.FillColorHex ?? "#1E293B"));
+                        var borderPen = new XPen(ParseColor(el.StrokeColorHex ?? "#475569"), 0.8);
+                        var txtBrush = new XSolidBrush(ParseColor(el.TextColorHex ?? "#F8FAFC"));
+                        var hdrFont = new XFont("FolioSans", Math.Clamp(el.FontSize, 9, 24), XFontStyleEx.Bold);
+                        var cellFont = new XFont("FolioSans", Math.Clamp(el.FontSize, 9, 24), XFontStyleEx.Regular);
+                        for (var r = 0; r < el.TableRows.Count; r++)
+                        {
+                            for (var c = 0; c < cols; c++)
+                            {
+                                var cellRect = new XRect(rx + c * cw, ry + r * ch, cw, ch);
+                                gfx.DrawRectangle(borderPen, r == 0 ? hdrBrush : bodyBrush, cellRect);
+                                var txt = c < el.TableRows[r].Count ? el.TableRows[r][c] : string.Empty;
+                                gfx.DrawString(txt, r == 0 ? hdrFont : cellFont, txtBrush, new XRect(cellRect.X + 6, cellRect.Y, Math.Max(4, cw - 12), ch), XStringFormats.CenterLeft);
+                            }
+                        }
+                        continue;
+                    }
+
                     var fill = !string.IsNullOrWhiteSpace(el.FillColorHex) ? new XSolidBrush(ParseColor(el.FillColorHex)) : null;
                     var pen = !string.IsNullOrWhiteSpace(el.StrokeColorHex) ? new XPen(ParseColor(el.StrokeColorHex), 1.4) : null;
 

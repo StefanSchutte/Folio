@@ -172,7 +172,7 @@ public sealed partial class DiffViewModel : ObservableObject, ISessionCommandCon
     private int _selectedUnifiedRowIndex = -1;
 
     [ObservableProperty]
-    private string _statusNote = "Compare any two text, code, or PDF files — or switch to Edit to paste directly.";
+    private string _statusNote = "Compare any two text, code, Word (.docx), or PDF files — or switch to Edit to paste directly.";
 
     public DiffViewModel(DiffDocumentSession session, IFileDialogService fileDialogService)
     {

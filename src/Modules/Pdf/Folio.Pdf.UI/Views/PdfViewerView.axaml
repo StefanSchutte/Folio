@@ -113,7 +113,14 @@
                           Command="{Binding ExtractAllTextCommand}" Content="Extract All Text (.txt)..." />
                   <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" Margin="2,3" />
                   <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
-                          Command="{Binding OptimizePdfCommand}" Content="Optimize / Compress PDF..." />
+                          Command="{Binding ExportToDocxCommand}" Content="Convert to Word (.docx)…" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                          Command="{Binding FlattenPdfCommand}" Content="Save Flattened Copy…" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                          Command="{Binding OptimizePdfCommand}" Content="Optimize / Compress PDF…" />
+                  <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" Margin="2,3" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                          Command="{Binding OpenBatchPanelCommand}" Content="Batch Folder Pipeline…" />
                 </StackPanel>
               </Flyout>
             </Button.Flyout>
@@ -219,8 +226,20 @@
               <Button Classes="toolbar" Classes.active="{Binding IsArrowTool}" Command="{Binding SetToolCommand}" CommandParameter="Arrow" Width="28" MinHeight="24" Padding="0" ToolTip.Tip="Arrow">
                 <uiControls:FolioIcon Data="{StaticResource IconArrowUpRight}" Size="13" />
               </Button>
-              <Button Classes="toolbar" Classes.active="{Binding IsInkTool}" Command="{Binding SetToolCommand}" CommandParameter="Ink" Width="28" MinHeight="24" Padding="0" ToolTip.Tip="Freehand Ink / Signature">
+              <Button Classes="toolbar" Classes.active="{Binding IsInkTool}" Command="{Binding SetToolCommand}" CommandParameter="Ink" Width="28" MinHeight="24" Padding="0" ToolTip.Tip="Freehand Ink">
                 <uiControls:FolioIcon Data="{StaticResource IconPen}" Size="13" />
+              </Button>
+              <Button Classes="toolbar" Classes.active="{Binding IsWhiteoutTool}" Command="{Binding SetToolCommand}" CommandParameter="Whiteout" MinHeight="24" Padding="6,2" ToolTip.Tip="Whiteout Cover Box (cover text, then use Text tool to replace)">
+                <TextBlock Text="Whiteout" FontSize="10.5" />
+              </Button>
+              <Button Classes="toolbar" Classes.active="{Binding IsCropTool}" Command="{Binding SetToolCommand}" CommandParameter="Crop" Width="28" MinHeight="24" Padding="0" ToolTip.Tip="Visual Crop Frame (drag on any page)">
+                <uiControls:FolioIcon Data="{StaticResource IconCrop}" Size="13" />
+              </Button>
+              <Button Classes="toolbar" Command="{Binding OpenSignaturePadCommand}" MinHeight="24" Padding="7,2" ToolTip.Tip="Draw, Type, or Reuse Saved E-Signature">
+                <StackPanel Orientation="Horizontal" Spacing="4">
+                  <uiControls:FolioIcon Data="{StaticResource IconSignature}" Size="13" />
+                  <TextBlock Text="Sign" FontSize="11" />
+                </StackPanel>
               </Button>
               <Button Classes="toolbar" Classes.active="{Binding IsStampTool}" MinHeight="24" Padding="7,2" ToolTip.Tip="Place Stamp">
                 <StackPanel Orientation="Horizontal" Spacing="4">
@@ -370,6 +389,13 @@
                   </StackPanel>
                   <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
                   <CheckBox Content="Add footer page numbers on save" IsChecked="{Binding AddPageNumbers}" FontSize="12" />
+                  <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
+                  <TextBlock Text="BATES NUMBERING" FontSize="10" FontWeight="Bold" LetterSpacing="0.9" Foreground="{DynamicResource FolioTextMuted}" />
+                  <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
+                    <TextBox Grid.Column="0" Classes="compact" Text="{Binding BatesPrefixInput}" HorizontalContentAlignment="Left" Watermark="Prefix (e.g. LEGAL)" />
+                    <Button Grid.Column="1" Classes="primary" Content="Set" Command="{Binding ApplyBatesCommand}" Padding="8,4" FontSize="11" />
+                    <Button Grid.Column="2" Classes="toolbar" Content="Clear" Command="{Binding ClearBatesCommand}" Padding="6,4" FontSize="11" />
+                  </Grid>
                 </StackPanel>
               </Flyout>
             </Button.Flyout>
@@ -516,6 +542,7 @@
                       SearchMatches="{Binding SearchMatches}"
                       Watermark="{Binding Watermark}"
                       PageNumberFooter="{Binding PageNumberFooter}"
+                      CropBox="{Binding CropBox}"
                       OverlayVersion="{Binding OverlayVersion}"
                       ActiveTool="{Binding #Root.((vm:PdfViewerViewModel)DataContext).ActiveTool}"
                       ActiveColorHex="{Binding #Root.((vm:PdfViewerViewModel)DataContext).ActiveColorHex}"
@@ -525,7 +552,8 @@
                       AnnotationCreated="OnOverlayAnnotationCreated"
                       AnnotationSelected="OnOverlayAnnotationSelected"
                       AnnotationMoved="OnOverlayAnnotationMoved"
-                      TextPlacementRequested="OnOverlayTextPlacementRequested" />
+                      TextPlacementRequested="OnOverlayTextPlacementRequested"
+                      CropBoxDrawn="OnOverlayCropBoxDrawn" />
                   </Grid>
                 </Border>
               </DataTemplate>
@@ -566,6 +594,103 @@
             <Button Classes="toolbar" Command="{Binding CancelTextInputCommand}" Width="26" Padding="0">
               <uiControls:FolioIcon Data="{StaticResource IconClose}" Size="12" />
             </Button>
+          </StackPanel>
+        </Border>
+
+        <!-- Visual Crop Tool Action Bar -->
+        <Border IsVisible="{Binding IsCropTool}" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,14,0,0"
+                Padding="12,6" CornerRadius="10" Background="{DynamicResource FolioChromeBg}"
+                BorderBrush="{DynamicResource FolioAccentBrush}" BorderThickness="1" BoxShadow="0 12 32 0 #66000000">
+          <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+            <TextBlock Text="Drag on any page to draw a crop frame" FontSize="11.5" Foreground="{DynamicResource FolioTextSecondary}" VerticalAlignment="Center" />
+            <Button Classes="primary" Content="Apply to All Pages" Command="{Binding ApplyCurrentCropToAllPagesCommand}" Padding="9,4" FontSize="11" />
+            <Button Classes="toolbar" Content="Reset Crops" Command="{Binding ResetAllCropsCommand}" Padding="8,4" FontSize="11" />
+            <Button Classes="toolbar" Content="Done" Command="{Binding SetToolCommand}" CommandParameter="Select" Padding="8,4" FontSize="11" />
+          </StackPanel>
+        </Border>
+
+        <!-- E-Signature Pad Overlay -->
+        <Border IsVisible="{Binding IsSignaturePadOpen}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                Width="520" Padding="18" CornerRadius="12"
+                Background="{DynamicResource FolioChromeBg}" BorderBrush="{DynamicResource FolioTabBorderBrush}"
+                BorderThickness="1" BoxShadow="0 20 56 0 #88000000">
+          <StackPanel Spacing="12">
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock Grid.Column="0" Text="E-Signature Studio" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource FolioTextPrimary}" />
+              <Button Grid.Column="1" Classes="toolbar" Width="26" Padding="0" Command="{Binding CloseSignaturePadCommand}">
+                <uiControls:FolioIcon Data="{StaticResource IconClose}" Size="12" />
+              </Button>
+            </Grid>
+
+            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+              <TextBlock Text="Ink:" FontSize="11.5" Foreground="{DynamicResource FolioTextMuted}" VerticalAlignment="Center" />
+              <Button Classes="toolbar" Width="22" Height="22" MinHeight="22" Padding="0" Command="{Binding SetSignatureInkCommand}" CommandParameter="#0F172A">
+                <Ellipse Width="12" Height="12" Fill="#0F172A" Stroke="#64748B" StrokeThickness="1" />
+              </Button>
+              <Button Classes="toolbar" Width="22" Height="22" MinHeight="22" Padding="0" Command="{Binding SetSignatureInkCommand}" CommandParameter="#1D4ED8">
+                <Ellipse Width="12" Height="12" Fill="#1D4ED8" />
+              </Button>
+              <Button Classes="toolbar" Width="22" Height="22" MinHeight="22" Padding="0" Command="{Binding SetSignatureInkCommand}" CommandParameter="#B91C1C">
+                <Ellipse Width="12" Height="12" Fill="#B91C1C" />
+              </Button>
+              <Button Classes="toolbar" Content="Clear Pad" FontSize="11" Padding="8,3" Margin="12,0,0,0" Click="OnClearSignaturePadClicked" />
+            </StackPanel>
+
+            <Border Height="150" CornerRadius="8" ClipToBounds="True" BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1">
+              <pdfControls:SignaturePadControl x:Name="SignaturePad" InkColorHex="{Binding SignatureInkHex}" />
+            </Border>
+
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+              <TextBox Grid.Column="0" Classes="compact" Text="{Binding TypedSignatureName}" HorizontalContentAlignment="Left"
+                       Watermark="Or type your name to render a script signature…" />
+              <Button Grid.Column="1" Classes="toolbar" Content="Use Typed" FontSize="11.5" Padding="10,4" Click="OnPlaceTypedSignatureClicked" />
+            </Grid>
+
+            <StackPanel IsVisible="{Binding HasSavedSignatures}" Spacing="6">
+              <TextBlock Text="SAVED SIGNATURES" FontSize="9.5" FontWeight="SemiBold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+              <ItemsControl ItemsSource="{Binding SavedSignatures}">
+                <ItemsControl.ItemsPanel>
+                  <ItemsPanelTemplate><WrapPanel Orientation="Horizontal" /></ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="pdfControls:SavedSignatureItem">
+                    <Button Classes="pill" Margin="0,0,6,6" Padding="8,4" FontSize="11" Click="OnSavedSignatureClicked" Tag="{Binding}">
+                      <TextBlock Text="{Binding Name}" />
+                    </Button>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+
+            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+              <Button Classes="toolbar" Content="Save &amp; Place" FontSize="12" Padding="10,5" Click="OnSaveAndPlaceDrawnSignatureClicked" />
+              <Button Classes="primary" Content="Place Signature" FontSize="12" Padding="12,5" Click="OnPlaceDrawnSignatureClicked" />
+            </StackPanel>
+          </StackPanel>
+        </Border>
+
+        <!-- Offline Batch PDF Pipeline Overlay -->
+        <Border IsVisible="{Binding IsBatchPanelOpen}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                Width="440" Padding="18" CornerRadius="12"
+                Background="{DynamicResource FolioChromeBg}" BorderBrush="{DynamicResource FolioTabBorderBrush}"
+                BorderThickness="1" BoxShadow="0 20 56 0 #88000000">
+          <StackPanel Spacing="10">
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock Grid.Column="0" Text="Offline Batch PDF Pipeline" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource FolioTextPrimary}" />
+              <Button Grid.Column="1" Classes="toolbar" Width="26" Padding="0" Command="{Binding CloseBatchPanelCommand}">
+                <uiControls:FolioIcon Data="{StaticResource IconClose}" Size="12" />
+              </Button>
+            </Grid>
+            <TextBlock Text="Chain local operations across every PDF in a folder — zero cloud uploads." FontSize="11.5" Foreground="{DynamicResource FolioTextMuted}" TextWrapping="Wrap" />
+            <CheckBox IsChecked="{Binding BatchOptimize}" Content="Optimize &amp; Best-Compression Flate Streams" FontSize="12" />
+            <TextBox Classes="compact" Text="{Binding BatchWatermark}" HorizontalContentAlignment="Left" Watermark="Optional diagonal watermark (e.g. CONFIDENTIAL)" />
+            <TextBox Classes="compact" Text="{Binding BatchBatesPrefix}" HorizontalContentAlignment="Left" Watermark="Optional Bates prefix (e.g. LEGAL)" />
+            <TextBox Classes="compact" PasswordChar="•" Text="{Binding BatchPassword}" HorizontalContentAlignment="Left" Watermark="Optional open password" />
+            <TextBlock Text="{Binding BatchStatusText}" FontSize="11.5" Foreground="{DynamicResource FolioAccentBrush}" TextWrapping="Wrap" />
+            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+              <Button Classes="toolbar" Content="Close" Command="{Binding CloseBatchPanelCommand}" Padding="10,5" />
+              <Button Classes="primary" Content="Select Folders &amp; Run…" Command="{Binding RunBatchPipelineCommand}" Padding="12,5" FontSize="12" />
+            </StackPanel>
           </StackPanel>
         </Border>
       </Grid>

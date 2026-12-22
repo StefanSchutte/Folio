@@ -579,7 +579,7 @@ public sealed class PhotoDocumentModule : IDocumentModule
     internal static readonly string[] Extensions = [".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"];
 
     public string ModuleId => Id;
-    public string DisplayName => "Folio Photos";
+    public string DisplayName => "Photos";
     public string Description => "Image viewer & non-destructive editor with SkiaSharp adjustments, presets, crop, resize, EXIF, and PDF export.";
     public IReadOnlyList<string> SupportedExtensions => Extensions;
 

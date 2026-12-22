@@ -196,4 +196,22 @@ public partial class MainWindow : Window
             catch (Exception ex) { ViewModel.StatusMessage = $"Open failed: {ex.Message}"; }
         }
     }
+
+    private void OnTogglePinRecentClicked(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not null && sender is Button { Tag: string path })
+        {
+            e.Handled = true;
+            ViewModel.TogglePinRecent(path);
+        }
+    }
+
+    private void OnRemoveRecentClicked(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not null && sender is Button { Tag: string path })
+        {
+            e.Handled = true;
+            ViewModel.RemoveRecent(path);
+        }
+    }
 }

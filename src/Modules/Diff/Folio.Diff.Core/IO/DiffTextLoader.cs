@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
+using DocumentFormat.OpenXml.Packaging;
+using DocumentFormat.OpenXml.Wordprocessing;
 using Folio.Diff.Core.Models;
 using UglyToad.PdfPig;
 
@@ -19,8 +21,11 @@ public static partial class DiffTextLoader
         if (!File.Exists(full))
             throw new FileNotFoundException("File not found.", full);
 
-        if (string.Equals(Path.GetExtension(full), ".pdf", StringComparison.OrdinalIgnoreCase))
+        var ext = Path.GetExtension(full);
+        if (string.Equals(ext, ".pdf", StringComparison.OrdinalIgnoreCase))
             return ExtractPdfText(full);
+        if (string.Equals(ext, ".docx", StringComparison.OrdinalIgnoreCase))
+            return ExtractDocxText(full);
 
         var fi = new FileInfo(full);
         if (fi.Length > MaxTextFileBytes)
@@ -70,6 +75,33 @@ public static partial class DiffTextLoader
             }
         }
         return sb.ToString();
+    }
+
+    public static string ExtractDocxText(string docxPath)
+    {
+        var sb = new StringBuilder();
+        using var doc = WordprocessingDocument.Open(docxPath, isEditable: false);
+        var body = doc.MainDocumentPart?.Document?.Body;
+        if (body is null) return string.Empty;
+
+        foreach (var child in body.ChildElements)
+        {
+            if (child is Paragraph p)
+            {
+                var line = string.Concat(p.Descendants<Text>().Select(t => t.Text));
+                sb.AppendLine(line);
+            }
+            else if (child is Table tbl)
+            {
+                foreach (var row in tbl.Elements<TableRow>())
+                {
+                    var cells = row.Elements<TableCell>()
+                        .Select(c => string.Join(" ", c.Elements<Paragraph>().Select(p2 => string.Concat(p2.Descendants<Text>().Select(t => t.Text)))).Trim());
+                    sb.AppendLine("| " + string.Join(" | ", cells) + " |");
+                }
+            }
+        }
+        return sb.ToString().TrimEnd();
     }
 
     public static ParsedPatch ParseUnifiedPatch(string patchText, string? fallbackTitle = null)

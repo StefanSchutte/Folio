@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
+using Avalonia;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -49,8 +50,31 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
         1.15, 1.45, 1.75, 2.0
     ];
 
+    public static IReadOnlyList<string> PaperSizeOptions { get; } = ["A4", "Letter", "Legal"];
+    public static IReadOnlyList<string> MarginOptions { get; } = ["Normal", "Narrow", "Wide"];
+
     [ObservableProperty]
     private double _selectedLineSpacing = 1.45;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PaperCanvasWidth))]
+    private string _selectedPaperSize = "A4";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PaperCanvasWidth))]
+    private bool _isLandscape;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PaperCanvasPadding))]
+    private string _selectedMargins = "Normal";
+
+    [ObservableProperty]
+    private bool _isCommentsOpen;
+
+    [ObservableProperty]
+    private string _newCommentText = string.Empty;
+
+    private (int Start, int Length) _pendingSelection;
 
     [ObservableProperty]
     private string _headerText = string.Empty;
@@ -131,14 +155,31 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
         _headerText = session.Model.HeaderText;
         _footerText = session.Model.FooterText;
         _showPageNumbers = session.Model.ShowPageNumbers;
+        _selectedPaperSize = session.Model.PageSetup.PaperSize.ToString();
+        _isLandscape = session.Model.PageSetup.Landscape;
+        _selectedMargins = session.Model.PageSetup.Margins.ToString();
 
         RebuildBlocks();
+        SyncComments();
         if (Blocks.Count > 0)
             SelectBlock(Blocks[0]);
         UpdateTelemetry();
     }
 
     public ObservableCollection<WriterBlockViewModel> Blocks { get; } = [];
+    public ObservableCollection<WriterComment> Comments { get; } = [];
+    public bool HasComments => Comments.Count > 0;
+    public double PaperCanvasWidth => Math.Round(_session.Model.PageSetup.WidthPoints * (96.0 / 72.0));
+    public Thickness PaperCanvasPadding
+    {
+        get
+        {
+            var m = Math.Round(_session.Model.PageSetup.MarginPoints * (96.0 / 72.0));
+            return new Thickness(m, Math.Max(32, m * 0.65), m, Math.Max(32, m * 0.65));
+        }
+    }
+
+    public void UpdateActiveSelection(int start, int length) => _pendingSelection = (Math.Max(0, start), Math.Max(0, length));
     public bool IsDirty => _session.IsDirty;
     public bool CanUndo => _session.CommandHistory.CanUndo;
     public bool CanRedo => _session.CommandHistory.CanRedo;
@@ -174,6 +215,120 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
     {
         if (_syncingRibbon) return;
         _session.Model.ShowPageNumbers = value;
+        OnDocumentMutated();
+    }
+
+    partial void OnSelectedPaperSizeChanged(string value) => ApplyPageSetupFromUi();
+    partial void OnIsLandscapeChanged(bool value) => ApplyPageSetupFromUi();
+    partial void OnSelectedMarginsChanged(string value) => ApplyPageSetupFromUi();
+
+    private void ApplyPageSetupFromUi()
+    {
+        if (_syncingRibbon) return;
+        var paper = Enum.TryParse<WriterPaperSize>(SelectedPaperSize, out var p) ? p : WriterPaperSize.A4;
+        var margins = Enum.TryParse<WriterMarginPreset>(SelectedMargins, out var m) ? m : WriterMarginPreset.Normal;
+        _session.ExecuteSnapshotCommand("Update Page Setup", () =>
+        {
+            _session.Model.PageSetup = new WriterPageSetup(paper, IsLandscape, margins);
+        });
+        OnPropertyChanged(nameof(PaperCanvasWidth));
+        OnPropertyChanged(nameof(PaperCanvasPadding));
+    }
+
+    private void SyncComments()
+    {
+        Comments.Clear();
+        foreach (var c in _session.Model.Comments) Comments.Add(c);
+        OnPropertyChanged(nameof(HasComments));
+    }
+
+    [RelayCommand]
+    public void ToggleComments() => IsCommentsOpen = !IsCommentsOpen;
+
+    [RelayCommand]
+    public void AddComment()
+    {
+        if (string.IsNullOrWhiteSpace(NewCommentText)) return;
+        var comment = new WriterComment(
+            Guid.NewGuid().ToString("N"),
+            ActiveBlock?.Model.Id ?? string.Empty,
+            Environment.UserName,
+            DateTimeOffset.UtcNow,
+            NewCommentText.Trim());
+        _session.Model.Comments.Add(comment);
+        NewCommentText = string.Empty;
+        SyncComments();
+        OnDocumentMutated();
+    }
+
+    [RelayCommand]
+    public void ToggleResolveComment(string commentId)
+    {
+        var idx = _session.Model.Comments.FindIndex(c => c.Id == commentId);
+        if (idx < 0) return;
+        _session.Model.Comments[idx] = _session.Model.Comments[idx] with { Resolved = !_session.Model.Comments[idx].Resolved };
+        SyncComments();
+        OnDocumentMutated();
+    }
+
+    [RelayCommand]
+    public void DeleteComment(string commentId)
+    {
+        if (_session.Model.Comments.RemoveAll(c => c.Id == commentId) > 0)
+        {
+            SyncComments();
+            OnDocumentMutated();
+        }
+    }
+
+    [RelayCommand]
+    public void JumpToCommentBlock(string blockId)
+    {
+        var target = Blocks.FirstOrDefault(b => b.Model.Id == blockId);
+        if (target is not null)
+        {
+            SelectBlock(target);
+            FocusBlockRequested?.Invoke(this, target);
+        }
+    }
+
+    [RelayCommand]
+    public void InsertMergeField()
+    {
+        if (ActiveBlock is null || !ActiveBlock.IsTextBlock) return;
+        ActiveBlock.Text = (ActiveBlock.Text ?? string.Empty) + "{{Name}}";
+    }
+
+    [RelayCommand]
+    public async Task RunMailMergeAsync(string format)
+    {
+        var dataFile = await _fileDialogService.ShowOpenFileAsync([".csv", ".xlsx"]);
+        if (string.IsNullOrWhiteSpace(dataFile) || !File.Exists(dataFile)) return;
+        var outFolder = await _fileDialogService.ShowOpenFolderAsync("Select Mail Merge Output Folder");
+        if (string.IsNullOrWhiteSpace(outFolder)) return;
+
+        var asPdf = string.Equals(format, "pdf", StringComparison.OrdinalIgnoreCase);
+        var count = await MailMergeService.RunBatchMergeAsync(_session.Model, dataFile, outFolder, exportPdf: asPdf);
+        TelemetryText = string.Create(CultureInfo.InvariantCulture, $"Merged {count} {(asPdf ? "PDF" : "DOCX")} files");
+    }
+
+    [RelayCommand]
+    public void HighlightSelection(string hex)
+    {
+        if (ActiveBlock is null || !ActiveBlock.IsTextBlock) return;
+        var (start, len) = _pendingSelection;
+        if (len <= 0)
+        {
+            start = 0;
+            len = ActiveBlock.Text?.Length ?? 0;
+        }
+        if (len <= 0) return;
+        var hl = hex == "none" ? null : hex;
+        _session.ExecuteSnapshotCommand("Highlight Text", () =>
+        {
+            ActiveBlock.Model.ApplyInlineStyle(start, len, r => r with { HighlightHex = hl });
+        });
+        ActiveBlock.RefreshVisuals();
         OnDocumentMutated();
     }
 
@@ -452,6 +607,13 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
     public void ToggleBold()
     {
         if (ActiveBlock is null || !ActiveBlock.IsTextBlock) return;
+        if (_pendingSelection.Length > 0 && _pendingSelection.Length < (ActiveBlock.Text?.Length ?? 0))
+        {
+            ActiveBlock.Model.ApplyInlineStyle(_pendingSelection.Start, _pendingSelection.Length, r => r with { Bold = !r.Bold });
+            ActiveBlock.RefreshVisuals();
+            OnDocumentMutated();
+            return;
+        }
         ActiveBlock.Model.Bold = !ActiveBlock.Model.Bold;
         IsBold = ActiveBlock.Model.Bold;
         ActiveBlock.RefreshVisuals();
@@ -462,6 +624,13 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
     public void ToggleItalic()
     {
         if (ActiveBlock is null || !ActiveBlock.IsTextBlock) return;
+        if (_pendingSelection.Length > 0 && _pendingSelection.Length < (ActiveBlock.Text?.Length ?? 0))
+        {
+            ActiveBlock.Model.ApplyInlineStyle(_pendingSelection.Start, _pendingSelection.Length, r => r with { Italic = !r.Italic });
+            ActiveBlock.RefreshVisuals();
+            OnDocumentMutated();
+            return;
+        }
         ActiveBlock.Model.Italic = !ActiveBlock.Model.Italic;
         IsItalic = ActiveBlock.Model.Italic;
         ActiveBlock.RefreshVisuals();
@@ -472,6 +641,13 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
     public void ToggleUnderline()
     {
         if (ActiveBlock is null || !ActiveBlock.IsTextBlock) return;
+        if (_pendingSelection.Length > 0 && _pendingSelection.Length < (ActiveBlock.Text?.Length ?? 0))
+        {
+            ActiveBlock.Model.ApplyInlineStyle(_pendingSelection.Start, _pendingSelection.Length, r => r with { Underline = !r.Underline });
+            ActiveBlock.RefreshVisuals();
+            OnDocumentMutated();
+            return;
+        }
         ActiveBlock.Model.Underline = !ActiveBlock.Model.Underline;
         IsUnderline = ActiveBlock.Model.Underline;
         ActiveBlock.RefreshVisuals();
@@ -482,6 +658,13 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
     public void ToggleStrikethrough()
     {
         if (ActiveBlock is null || !ActiveBlock.IsTextBlock) return;
+        if (_pendingSelection.Length > 0 && _pendingSelection.Length < (ActiveBlock.Text?.Length ?? 0))
+        {
+            ActiveBlock.Model.ApplyInlineStyle(_pendingSelection.Start, _pendingSelection.Length, r => r with { Strikethrough = !r.Strikethrough });
+            ActiveBlock.RefreshVisuals();
+            OnDocumentMutated();
+            return;
+        }
         ActiveBlock.Model.Strikethrough = !ActiveBlock.Model.Strikethrough;
         IsStrikethrough = ActiveBlock.Model.Strikethrough;
         ActiveBlock.RefreshVisuals();
@@ -508,6 +691,14 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
     public void SetColor(string hex)
     {
         if (ActiveBlock is null || string.IsNullOrWhiteSpace(hex)) return;
+        if (ActiveBlock.IsTextBlock && _pendingSelection.Length > 0 && _pendingSelection.Length < (ActiveBlock.Text?.Length ?? 0))
+        {
+            ActiveBlock.Model.ApplyInlineStyle(_pendingSelection.Start, _pendingSelection.Length, r => r with { TextColorHex = hex });
+            ActiveColorHex = hex;
+            ActiveBlock.RefreshVisuals();
+            OnDocumentMutated();
+            return;
+        }
         ActiveBlock.Model.TextColorHex = hex;
         ActiveColorHex = hex;
         ActiveBlock.RefreshVisuals();
@@ -681,7 +872,7 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
     {
         var stats = _session.Model.ComputeStats();
         var pageLabel = stats.EstimatedPages == 1 ? "1 page" : string.Create(CultureInfo.InvariantCulture, $"{stats.EstimatedPages} pages");
-        TelemetryText = string.Create(CultureInfo.InvariantCulture, $"{stats.Words} words · {pageLabel}");
+        TelemetryText = string.Create(CultureInfo.InvariantCulture, $"{stats.Words} words · ~{stats.ReadingMinutes} min · {pageLabel}");
     }
 
     private void OnSessionStateChanged(object? sender, EventArgs e)
@@ -698,6 +889,9 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
     [
         new("writer.heading", "Writer: Insert Heading", "Writer", null, _ => { InsertHeading(); return Task.CompletedTask; }),
         new("writer.toc", "Writer: Insert Table of Contents", "Writer", null, _ => { InsertToc(); return Task.CompletedTask; }),
+        new("writer.comments", "Writer: Toggle Review Comments Sidebar", "Writer", null, _ => { ToggleComments(); return Task.CompletedTask; }),
+        new("writer.mailMergeDocx", "Writer: Mail Merge from CSV/XLSX to DOCX...", "Writer", null, _ => RunMailMergeAsync("docx")),
+        new("writer.mailMergePdf", "Writer: Mail Merge from CSV/XLSX to PDF...", "Writer", null, _ => RunMailMergeAsync("pdf")),
         new("writer.table", "Writer: Insert Table", "Writer", null, _ => { InsertTable(); return Task.CompletedTask; }),
         new("writer.divider", "Writer: Insert Divider", "Writer", null, _ => { InsertDivider(); return Task.CompletedTask; }),
         new("writer.quote", "Writer: Insert Quote", "Writer", null, _ => { InsertQuote(); return Task.CompletedTask; }),

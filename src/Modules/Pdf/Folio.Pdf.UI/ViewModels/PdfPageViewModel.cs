@@ -64,6 +64,9 @@ public sealed partial class PdfPageViewModel : ObservableObject, IDisposable
     private string? _pageNumberFooter;
 
     [ObservableProperty]
+    private NormalizedRect? _cropBox;
+
+    [ObservableProperty]
     private int _overlayVersion;
 
     public PdfPageViewModel(PdfDocumentSession session, int logicalIndex, PdfPageInfo info)
@@ -87,6 +90,7 @@ public sealed partial class PdfPageViewModel : ObservableObject, IDisposable
         var rotationChanged = RotationDegrees != info.RotationDegrees;
         Annotations = info.Annotations;
         Watermark = watermark;
+        CropBox = info.CropBox;
         ApplyPageInfo(info, zoomFactor, invalidateImages: rotationChanged);
         OverlayVersion++;
     }

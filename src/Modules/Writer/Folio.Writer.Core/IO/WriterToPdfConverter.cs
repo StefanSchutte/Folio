@@ -50,11 +50,11 @@ public sealed class WriterToPdfConverter : IDocumentConverter
             doc.Info.Creator = "Folio Writer";
             doc.Options.FlateEncodeMode = PdfFlateEncodeMode.BestCompression;
 
-            const double pageW = 595;
-            const double pageH = 842;
-            const double marginX = 56;
-            const double marginTop = 56;
-            const double marginBottom = 60;
+            var pageW = model.PageSetup.WidthPoints;
+            var pageH = model.PageSetup.HeightPoints;
+            var marginX = model.PageSetup.MarginPoints;
+            var marginTop = model.PageSetup.MarginPoints;
+            var marginBottom = model.PageSetup.MarginPoints + 4;
             var contentW = pageW - marginX * 2;
 
             var page = doc.AddPage();
@@ -250,7 +250,55 @@ public sealed class WriterToPdfConverter : IDocumentConverter
                         break;
 
                     default:
-                        DrawWrapped(block.Text, font, brush, marginX, contentW, lineH, block.Alignment, block.Underline, block.Strikethrough);
+                        if (block.HasRichRuns)
+                        {
+                            // Render mixed inline-styled runs on shared wrapped lines
+                            var curX = marginX;
+                            var fam = MapFamily(block.FontFamily);
+                            var fSize = Math.Clamp(block.FontSize, 7, 64);
+                            EnsureSpace(lineH);
+                            foreach (var ir in block.Runs)
+                            {
+                                var rStyle = (ir.Bold, ir.Italic) switch
+                                {
+                                    (true, true) => XFontStyleEx.BoldItalic,
+                                    (true, false) => XFontStyleEx.Bold,
+                                    (false, true) => XFontStyleEx.Italic,
+                                    _ => XFontStyleEx.Regular
+                                };
+                                var rFont = new XFont(fam, fSize, rStyle);
+                                var rColor = ParseColor(ir.TextColorHex ?? block.TextColorHex);
+                                var rBrush = new XSolidBrush(rColor);
+                                var hlBrush = !string.IsNullOrWhiteSpace(ir.HighlightHex) ? new XSolidBrush(ParseColor(ir.HighlightHex)) : null;
+
+                                var parts = ir.Text.Split(' ');
+                                for (var pi = 0; pi < parts.Length; pi++)
+                                {
+                                    var token = pi < parts.Length - 1 ? parts[pi] + " " : parts[pi];
+                                    if (token.Length == 0) continue;
+                                    var sz = gfx.MeasureString(token, rFont);
+                                    if (curX > marginX && curX + sz.Width > marginX + contentW)
+                                    {
+                                        y += lineH;
+                                        EnsureSpace(lineH);
+                                        curX = marginX;
+                                    }
+                                    if (hlBrush is not null)
+                                        gfx.DrawRectangle(hlBrush, curX, y, sz.Width, sz.Height);
+                                    gfx.DrawString(token, rFont, rBrush, new XPoint(curX, y), XStringFormats.TopLeft);
+                                    if (ir.Underline)
+                                        gfx.DrawLine(new XPen(rColor, Math.Max(0.6, fSize * 0.06)), curX, y + sz.Height * 0.88, curX + sz.Width, y + sz.Height * 0.88);
+                                    if (ir.Strikethrough)
+                                        gfx.DrawLine(new XPen(rColor, Math.Max(0.6, fSize * 0.06)), curX, y + sz.Height * 0.50, curX + sz.Width, y + sz.Height * 0.50);
+                                    curX += sz.Width;
+                                }
+                            }
+                            y += lineH;
+                        }
+                        else
+                        {
+                            DrawWrapped(block.Text, font, brush, marginX, contentW, lineH, block.Alignment, block.Underline, block.Strikethrough);
+                        }
                         y += block.Kind switch
                         {
                             WriterBlockKind.Title => 4,

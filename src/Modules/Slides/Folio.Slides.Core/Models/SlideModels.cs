@@ -26,7 +26,15 @@ public enum SlideElementKind
     Text,
     Rectangle,
     Ellipse,
-    Image
+    Image,
+    Table
+}
+
+public enum SlideTransitionKind
+{
+    None,
+    Fade,
+    Slide
 }
 
 public enum SlideAlignment
@@ -57,6 +65,7 @@ public sealed class SlideElement
     public double CornerRadius { get; set; } = 10;
     public SlideAlignment Alignment { get; set; } = SlideAlignment.Left;
     public byte[]? ImageBytes { get; set; }
+    public List<List<string>> TableRows { get; set; } = [];
 
     public SlideElement Clone() => new()
     {
@@ -75,7 +84,8 @@ public sealed class SlideElement
         StrokeColorHex = StrokeColorHex,
         CornerRadius = CornerRadius,
         Alignment = Alignment,
-        ImageBytes = ImageBytes is not null ? (byte[])ImageBytes.Clone() : null
+        ImageBytes = ImageBytes is not null ? (byte[])ImageBytes.Clone() : null,
+        TableRows = TableRows.Select(r => new List<string>(r)).ToList()
     };
 }
 
@@ -103,7 +113,7 @@ public sealed class SlidePage
                 Text = c.Text, FontSize = c.FontSize, Bold = c.Bold, Italic = c.Italic,
                 TextColorHex = c.TextColorHex, FillColorHex = c.FillColorHex,
                 StrokeColorHex = c.StrokeColorHex, CornerRadius = c.CornerRadius,
-                Alignment = c.Alignment, ImageBytes = c.ImageBytes
+                Alignment = c.Alignment, ImageBytes = c.ImageBytes, TableRows = c.TableRows
             };
             copy.Elements.Add(c);
         }
@@ -115,5 +125,49 @@ public sealed class SlideDeckModel
 {
     public string Title { get; set; } = "Untitled Presentation";
     public string ThemeName { get; set; } = "Midnight";
+    public SlideTransitionKind Transition { get; set; } = SlideTransitionKind.Fade;
     public List<SlidePage> Slides { get; } = [];
+}
+
+public static class SlideLayoutFactory
+{
+    public static SlidePage Create(string layoutName, SlideThemePalette theme)
+    {
+        var page = new SlidePage { BackgroundHex = theme.BackgroundHex };
+        switch (layoutName.ToLowerInvariant())
+        {
+            case "title":
+                page.Elements.Add(new SlideElement { Kind = SlideElementKind.Text, X = 0.08, Y = 0.30, Width = 0.84, Height = 0.16, Text = "Presentation Title", FontSize = 44, Bold = true, TextColorHex = theme.TitleHex, Alignment = SlideAlignment.Center });
+                page.Elements.Add(new SlideElement { Kind = SlideElementKind.Text, X = 0.15, Y = 0.50, Width = 0.70, Height = 0.10, Text = "Subtitle or presenter name", FontSize = 20, TextColorHex = theme.BodyHex, Alignment = SlideAlignment.Center });
+                break;
+
+            case "twocolumn":
+                page.Elements.Add(new SlideElement { Kind = SlideElementKind.Text, X = 0.06, Y = 0.08, Width = 0.88, Height = 0.12, Text = "Two-Column Overview", FontSize = 32, Bold = true, TextColorHex = theme.TitleHex });
+                page.Elements.Add(new SlideElement { Kind = SlideElementKind.Rectangle, X = 0.06, Y = 0.24, Width = 0.42, Height = 0.64, FillColorHex = theme.SurfaceHex, StrokeColorHex = theme.AccentHex, CornerRadius = 10, Text = "Left column key points", FontSize = 18, TextColorHex = theme.BodyHex });
+                page.Elements.Add(new SlideElement { Kind = SlideElementKind.Rectangle, X = 0.52, Y = 0.24, Width = 0.42, Height = 0.64, FillColorHex = theme.SurfaceHex, StrokeColorHex = theme.AccentHex, CornerRadius = 10, Text = "Right column key points", FontSize = 18, TextColorHex = theme.BodyHex });
+                break;
+
+            case "comparison":
+                page.Elements.Add(new SlideElement { Kind = SlideElementKind.Text, X = 0.06, Y = 0.08, Width = 0.88, Height = 0.11, Text = "Before vs. After", FontSize = 32, Bold = true, TextColorHex = theme.TitleHex });
+                page.Elements.Add(new SlideElement { Kind = SlideElementKind.Rectangle, X = 0.06, Y = 0.23, Width = 0.42, Height = 0.10, FillColorHex = theme.SurfaceHex, CornerRadius = 8, Text = "Option A", FontSize = 18, Bold = true, TextColorHex = theme.TitleHex, Alignment = SlideAlignment.Center });
+                page.Elements.Add(new SlideElement { Kind = SlideElementKind.Rectangle, X = 0.52, Y = 0.23, Width = 0.42, Height = 0.10, FillColorHex = theme.AccentHex, CornerRadius = 8, Text = "Option B (Recommended)", FontSize = 18, Bold = true, TextColorHex = "#0F172A", Alignment = SlideAlignment.Center });
+                page.Elements.Add(new SlideElement { Kind = SlideElementKind.Text, X = 0.06, Y = 0.36, Width = 0.42, Height = 0.50, Text = "• Current baseline workflow\n• Higher overhead", FontSize = 16, TextColorHex = theme.BodyHex });
+                page.Elements.Add(new SlideElement { Kind = SlideElementKind.Text, X = 0.52, Y = 0.36, Width = 0.42, Height = 0.50, Text = "• Faster local execution\n• Zero recurring cost", FontSize = 16, TextColorHex = theme.BodyHex });
+                break;
+
+            case "quote":
+                page.Elements.Add(new SlideElement { Kind = SlideElementKind.Text, X = 0.10, Y = 0.26, Width = 0.80, Height = 0.34, Text = "“Simplicity is the ultimate sophistication.”", FontSize = 34, Italic = true, TextColorHex = theme.TitleHex, Alignment = SlideAlignment.Center });
+                page.Elements.Add(new SlideElement { Kind = SlideElementKind.Text, X = 0.20, Y = 0.64, Width = 0.60, Height = 0.08, Text = "— Attribution", FontSize = 18, TextColorHex = theme.AccentHex, Alignment = SlideAlignment.Center });
+                break;
+
+            case "blank":
+                break;
+
+            default: // TitleBody
+                page.Elements.Add(new SlideElement { Kind = SlideElementKind.Text, X = 0.08, Y = 0.10, Width = 0.84, Height = 0.12, Text = "Slide Title", FontSize = 34, Bold = true, TextColorHex = theme.TitleHex });
+                page.Elements.Add(new SlideElement { Kind = SlideElementKind.Text, X = 0.08, Y = 0.26, Width = 0.84, Height = 0.56, Text = "Double-click to edit, or drag elements with magnetic alignment guides.", FontSize = 18, TextColorHex = theme.BodyHex });
+                break;
+        }
+        return page;
+    }
 }

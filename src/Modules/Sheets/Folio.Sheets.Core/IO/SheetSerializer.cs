@@ -119,12 +119,45 @@ public static class SheetSerializer
                     if (bc.A > 0)
                         fillHex = $"#{bc.R:X2}{bc.G:X2}{bc.B:X2}";
                 }
-                var st = new CellStyle(Bold: cell.Style.Font.Bold, Italic: cell.Style.Font.Italic, TextColorHex: textHex, FillColorHex: fillHex, Alignment: align, NumberFormat: numFmt);
+                string? borderStyle = null;
+                if (cell.Style.Border.BottomBorder == XLBorderStyleValues.Double) borderStyle = "double";
+                else if (cell.Style.Border.TopBorder != XLBorderStyleValues.None && cell.Style.Border.BottomBorder != XLBorderStyleValues.None &&
+                         cell.Style.Border.LeftBorder != XLBorderStyleValues.None && cell.Style.Border.RightBorder != XLBorderStyleValues.None)
+                    borderStyle = "box";
+                else if (cell.Style.Border.BottomBorder != XLBorderStyleValues.None)
+                    borderStyle = "bottom";
+
+                var st = new CellStyle(Bold: cell.Style.Font.Bold, Italic: cell.Style.Font.Italic, TextColorHex: textHex, FillColorHex: fillHex, Alignment: align, NumberFormat: numFmt, BorderStyle: borderStyle);
                 if (!st.IsDefault)
                     styles[addr] = st;
             }
 
             model.LoadBulk(cells, styles);
+
+            foreach (var mr in ws.MergedRanges)
+            {
+                var fa = mr.FirstCell().Address;
+                var la = mr.LastCell().Address;
+                model.MergeRange(new CellRange(
+                    new CellAddress(fa.RowNumber - 1, fa.ColumnNumber - 1),
+                    new CellAddress(la.RowNumber - 1, la.ColumnNumber - 1)));
+            }
+
+            foreach (var dv in ws.DataValidations)
+            {
+                if (dv.AllowedValues != XLAllowedValues.List || string.IsNullOrWhiteSpace(dv.Value)) continue;
+                var listVals = dv.Value.Trim('"').Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                if (listVals.Length == 0) continue;
+                foreach (var rng in dv.Ranges)
+                {
+                    var fa = rng.FirstCell().Address;
+                    var la = rng.LastCell().Address;
+                    model.SetDataValidation(
+                        new CellRange(new CellAddress(fa.RowNumber - 1, fa.ColumnNumber - 1), new CellAddress(la.RowNumber - 1, la.ColumnNumber - 1)),
+                        listVals);
+                }
+            }
+
             result.Add(model);
         }
 
@@ -181,6 +214,24 @@ public static class SheetSerializer
                 else if (st.NumberFormat == "percent") cell.Style.NumberFormat.Format = "0.0%";
                 else if (st.NumberFormat == "decimal") cell.Style.NumberFormat.Format = "0.00";
                 else if (st.NumberFormat == "comma") cell.Style.NumberFormat.Format = "#,##0";
+
+                if (st.BorderStyle == "box") cell.Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
+                else if (st.BorderStyle == "bottom") cell.Style.Border.BottomBorder = XLBorderStyleValues.Thin;
+                else if (st.BorderStyle == "double") cell.Style.Border.BottomBorder = XLBorderStyleValues.Double;
+            }
+
+            foreach (var mr in sheet.MergedRanges)
+            {
+                ws.Range(mr.Start.Row + 1, mr.Start.Column + 1, mr.End.Row + 1, mr.End.Column + 1).Merge();
+            }
+
+            foreach (var (dvRange, allowed) in sheet.DataValidations)
+            {
+                if (allowed.Count == 0) continue;
+                var csvList = "\"" + string.Join(",", allowed) + "\"";
+                ws.Range(dvRange.Start.Row + 1, dvRange.Start.Column + 1, dvRange.End.Row + 1, dvRange.End.Column + 1)
+                    .CreateDataValidation()
+                    .List(csvList, true);
             }
 
             try { ws.Columns().AdjustToContents(1, 200, 10, 40); }

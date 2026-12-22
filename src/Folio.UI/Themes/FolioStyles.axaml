@@ -256,6 +256,46 @@
     </Setter>
   </Style>
 
+  <!-- Native Left Sidebar Menu Item -->
+  <Style Selector="Button.nav-item">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Foreground" Value="{DynamicResource FolioTextSecondary}" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="Padding" Value="10,7" />
+    <Setter Property="MinHeight" Value="32" />
+    <Setter Property="FontSize" Value="12.5" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.nav-item:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource FolioSurfaceHoverBg}" />
+    <Setter Property="Foreground" Value="{DynamicResource FolioTextPrimary}" />
+  </Style>
+  <Style Selector="Button.nav-item.active /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource FolioAccentSubtleBg}" />
+    <Setter Property="Foreground" Value="{DynamicResource FolioTextPrimary}" />
+  </Style>
+
+  <!-- Sleek Flat Quick-Create Tile -->
+  <Style Selector="Button.quick-tile">
+    <Setter Property="Background" Value="{DynamicResource FolioSurfaceBg}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource FolioBorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="Padding" Value="12,10" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.quick-tile:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource FolioSurfaceHoverBg}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource FolioTabBorderBrush}" />
+  </Style>
+
   <!-- Clean Flyout Popover -->
   <Style Selector="FlyoutPresenter.folio-popover">
     <Setter Property="Background" Value="{DynamicResource FolioChromeBg}" />

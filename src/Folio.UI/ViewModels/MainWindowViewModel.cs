@@ -44,6 +44,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [ObservableProperty]
     private bool _isDragOver;
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsHomeSection))]
+    [NotifyPropertyChangedFor(nameof(IsNewSection))]
+    private string _activeHomeSection = "Home";
+
+    [ObservableProperty]
+    private string _recentSearchQuery = string.Empty;
+
     public MainWindowViewModel(
         IModuleRegistry moduleRegistry,
         IEnumerable<IDocumentViewFactory> viewFactories,
@@ -65,6 +73,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     public ObservableCollection<DocumentTabViewModel> Tabs { get; } = [];
     public ObservableCollection<RecentFileEntry> RecentFiles { get; } = [];
+    public ObservableCollection<RecentFileEntry> FilteredRecentFiles { get; } = [];
     public CommandPaletteViewModel CommandPalette { get; } = new();
     public Func<bool, IDocumentSession>? NewSpreadsheetFactory { get; set; }
     public Func<bool, IDocumentSession>? NewDocumentFactory { get; set; }
@@ -77,6 +86,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public bool HasOpenTabs => Tabs.Count > 0 && ActiveTab is { IsHome: false };
     public bool ShowWelcome => Tabs.Count == 0 || ActiveTab is { IsHome: true };
     public bool HasRecentFiles => RecentFiles.Count > 0;
+    public bool HasFilteredRecentFiles => FilteredRecentFiles.Count > 0;
+    public bool ShowNoRecentPlaceholder => FilteredRecentFiles.Count == 0;
+    public bool IsHomeSection => string.Equals(ActiveHomeSection, "Home", StringComparison.Ordinal);
+    public bool IsNewSection => string.Equals(ActiveHomeSection, "New", StringComparison.Ordinal);
+    public string ThemeModeLabel => IsDarkTheme ? "Dark" : "Light";
     public bool CanPrintActive => ActiveTab?.Session.CanPrint == true;
     public bool IsLightTheme => !IsDarkTheme;
     public string ThemeTooltip => IsDarkTheme ? "Switch to Light Theme" : "Switch to Dark Theme";
@@ -103,6 +117,71 @@ public sealed partial class MainWindowViewModel : ObservableObject
         if (Application.Current is not null)
         {
             Application.Current.RequestedThemeVariant = value ? ThemeVariant.Dark : ThemeVariant.Light;
+        }
+        OnPropertyChanged(nameof(ThemeModeLabel));
+    }
+
+    partial void OnRecentSearchQueryChanged(string value) => ApplyRecentFilter();
+
+    [RelayCommand]
+    public void SelectHomeSection(string section)
+    {
+        if (!string.IsNullOrWhiteSpace(section))
+            ActiveHomeSection = section;
+    }
+
+    [RelayCommand]
+    public void TogglePinRecent(string? filePath)
+    {
+        if (string.IsNullOrWhiteSpace(filePath)) return;
+        _recentFilesService.TogglePin(filePath);
+        RefreshRecentFiles();
+    }
+
+    [RelayCommand]
+    public void RemoveRecent(string? filePath)
+    {
+        if (string.IsNullOrWhiteSpace(filePath)) return;
+        _recentFilesService.Remove(filePath);
+        RefreshRecentFiles();
+    }
+
+    [RelayCommand]
+    public async Task OpenAppFromMenuAsync(string? appId)
+    {
+        switch (appId?.ToLowerInvariant())
+        {
+            case "writer": NewWriterDocument(); break;
+            case "sheets": NewSpreadsheet(); break;
+            case "slides": NewSlides(); break;
+            case "markdown": NewDocument(); break;
+            case "diff": NewDiff(); break;
+            case "pdf":
+                await OpenFilteredDialogAsync([".pdf"]);
+                break;
+            case "photos":
+                await OpenFilteredDialogAsync([".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"]);
+                break;
+            case "archive":
+                await OpenFilteredDialogAsync([".zip", ".tar", ".tgz", ".gz"]);
+                break;
+            default:
+                await OpenFileDialogAsync();
+                break;
+        }
+    }
+
+    private async Task OpenFilteredDialogAsync(IReadOnlyList<string> extensions)
+    {
+        try
+        {
+            var path = await _fileDialogService.ShowOpenFileAsync(extensions);
+            if (!string.IsNullOrWhiteSpace(path))
+                await OpenFileAsync(path);
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"Could not open file dialog: {ex.Message}";
         }
     }
 
@@ -563,6 +642,25 @@ public sealed partial class MainWindowViewModel : ObservableObject
             RecentFiles.Add(entry);
         }
         OnPropertyChanged(nameof(HasRecentFiles));
+        ApplyRecentFilter();
+    }
+
+    private void ApplyRecentFilter()
+    {
+        FilteredRecentFiles.Clear();
+        var q = (RecentSearchQuery ?? string.Empty).Trim();
+        foreach (var entry in RecentFiles)
+        {
+            if (string.IsNullOrEmpty(q) ||
+                entry.FileName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                entry.FolderPath.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                entry.TypeBadge.Contains(q, StringComparison.OrdinalIgnoreCase))
+            {
+                FilteredRecentFiles.Add(entry);
+            }
+        }
+        OnPropertyChanged(nameof(HasFilteredRecentFiles));
+        OnPropertyChanged(nameof(ShowNoRecentPlaceholder));
     }
 
     private void NotifyTabCollectionState()

@@ -149,7 +149,7 @@ public sealed class DocDocumentModule : IDocumentModule
     private static readonly string[] Extensions = [".md", ".txt"];
 
     public string ModuleId => Id;
-    public string DisplayName => "Folio Markdown";
+    public string DisplayName => "Markdown";
     public string Description => "Markdown editor with live split-pane preview, GFM tables, TOC, and A4 PDF/HTML export.";
     public IReadOnlyList<string> SupportedExtensions => Extensions;
 

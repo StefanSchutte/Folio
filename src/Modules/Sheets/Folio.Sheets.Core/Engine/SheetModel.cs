@@ -20,9 +20,67 @@ public sealed class SheetModel
     public string Name { get; set; } = "Sheet1";
     public Func<string, CellAddress, CellValue>? ExternalSheetLookup { get; set; }
     public List<ConditionalFormatRule> ConditionalFormats { get; } = [];
+    public List<CellRange> MergedRanges { get; } = [];
+    public List<(CellRange Range, IReadOnlyList<string> AllowedValues)> DataValidations { get; } = [];
     public int PopulatedCellCount => _raw.Count;
     public double LastRecalcMilliseconds { get; private set; }
     public int LastRecalcCellCount { get; private set; }
+
+    public void MergeRange(CellRange range)
+    {
+        var norm = NormalizeRange(range);
+        if (norm.Start == norm.End) return;
+        MergedRanges.RemoveAll(r => RangesOverlap(r, norm));
+        MergedRanges.Add(norm);
+    }
+
+    public void UnmergeRange(CellRange range)
+    {
+        var norm = NormalizeRange(range);
+        MergedRanges.RemoveAll(r => RangesOverlap(r, norm));
+    }
+
+    public bool TryGetMergedRange(CellAddress addr, out CellRange merged)
+    {
+        foreach (var r in MergedRanges)
+        {
+            if (addr.Row >= r.Start.Row && addr.Row <= r.End.Row &&
+                addr.Column >= r.Start.Column && addr.Column <= r.End.Column)
+            {
+                merged = r;
+                return true;
+            }
+        }
+        merged = default;
+        return false;
+    }
+
+    public void SetDataValidation(CellRange range, IReadOnlyList<string> allowedValues)
+    {
+        var norm = NormalizeRange(range);
+        DataValidations.RemoveAll(v => RangesOverlap(v.Range, norm));
+        if (allowedValues.Count > 0)
+            DataValidations.Add((norm, allowedValues));
+    }
+
+    public IReadOnlyList<string>? GetValidationOptions(CellAddress addr)
+    {
+        foreach (var (r, vals) in DataValidations)
+        {
+            if (addr.Row >= r.Start.Row && addr.Row <= r.End.Row &&
+                addr.Column >= r.Start.Column && addr.Column <= r.End.Column)
+                return vals;
+        }
+        return null;
+    }
+
+    private static CellRange NormalizeRange(CellRange r) => new(
+        new CellAddress(Math.Min(r.Start.Row, r.End.Row), Math.Min(r.Start.Column, r.End.Column)),
+        new CellAddress(Math.Max(r.Start.Row, r.End.Row), Math.Max(r.Start.Column, r.End.Column)));
+
+    private static bool RangesOverlap(CellRange a, CellRange b)
+        => a.Start.Row <= b.End.Row && a.End.Row >= b.Start.Row &&
+           a.Start.Column <= b.End.Column && a.End.Column >= b.Start.Column;
 
     public void RecalculateAll()
     {

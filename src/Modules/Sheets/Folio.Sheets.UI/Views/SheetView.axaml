@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:Folio.Sheets.UI.ViewModels"
+             xmlns:formula="using:Folio.Sheets.Core.Formula"
              xmlns:uiControls="using:Folio.UI.Controls"
              xmlns:sheetControls="using:Folio.Sheets.UI.Controls"
              x:Class="Folio.Sheets.UI.Views.SheetView"
@@ -102,6 +103,54 @@
             </Button.Flyout>
           </Button>
           <Button Classes="toolbar" Classes.active="{Binding FreezeTopRow}" Command="{Binding ToggleFreezeTopRowCommand}" Content="Freeze" FontSize="11" Padding="6,4" ToolTip.Tip="Freeze Top Header Row" />
+          <Button Classes="toolbar" Classes.active="{Binding IsFilterActive}" Content="Data" FontSize="11" Padding="6,4" ToolTip.Tip="AutoFilter, Borders, Merge Cells, Validation &amp; Pivot Summary" Click="OnDataMenuClicked">
+            <Button.Flyout>
+              <Flyout Placement="BottomEdgeAlignedLeft" FlyoutPresenterClasses="folio-popover">
+                <StackPanel Width="236" Spacing="8">
+                  <TextBlock Text="BORDERS &amp; LAYOUT" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+                  <UniformGrid Columns="4">
+                    <Button Classes="toolbar" Content="Box" FontSize="10.5" Command="{Binding SetBorderCommand}" CommandParameter="box" />
+                    <Button Classes="toolbar" Content="Bottom" FontSize="10.5" Command="{Binding SetBorderCommand}" CommandParameter="bottom" />
+                    <Button Classes="toolbar" Content="Double" FontSize="10.5" Command="{Binding SetBorderCommand}" CommandParameter="double" />
+                    <Button Classes="toolbar" Content="None" FontSize="10.5" Command="{Binding SetBorderCommand}" CommandParameter="clear" />
+                  </UniformGrid>
+                  <UniformGrid Columns="2">
+                    <Button Classes="toolbar" Content="Merge Cells" FontSize="11" Command="{Binding ToggleMergeCellsCommand}" />
+                    <Button Classes="toolbar" Content="Freeze Cols" FontSize="11" Command="{Binding ToggleFreezePanesCommand}" />
+                  </UniformGrid>
+                  <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
+                  <TextBlock Text="{Binding FilterColumnLabel, StringFormat='FILTER ({0})'}" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+                  <ScrollViewer MaxHeight="110" VerticalScrollBarVisibility="Auto">
+                    <ItemsControl ItemsSource="{Binding FilterOptions}">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:SheetFilterOptionItem">
+                          <CheckBox IsChecked="{Binding IsChecked}" Content="{Binding Value}" FontSize="11" Margin="0,1" />
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </ScrollViewer>
+                  <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
+                    <Button Classes="toolbar" Content="Clear" FontSize="11" Command="{Binding ClearAllFiltersCommand}" />
+                    <Button Classes="primary" Content="Apply Filter" FontSize="11" Padding="9,4" Command="{Binding ApplyColumnFilterCommand}" />
+                  </StackPanel>
+                  <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
+                  <TextBlock Text="DROPDOWN VALIDATION" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+                  <TextBox Classes="compact" Text="{Binding ValidationListInput}" HorizontalContentAlignment="Left" Watermark="Option 1, Option 2, Option 3" />
+                  <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
+                    <Button Classes="toolbar" Content="Clear" FontSize="11" Command="{Binding ClearValidationListCommand}" />
+                    <Button Classes="toolbar" Content="Set List" FontSize="11" Command="{Binding ApplyValidationListCommand}" />
+                  </StackPanel>
+                  <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
+                  <TextBlock Text="PIVOT SUMMARY" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+                  <UniformGrid Columns="3">
+                    <Button Classes="toolbar" Content="Sum" FontSize="11" Command="{Binding CreatePivotSummaryCommand}" CommandParameter="Sum" />
+                    <Button Classes="toolbar" Content="Average" FontSize="11" Command="{Binding CreatePivotSummaryCommand}" CommandParameter="Average" />
+                    <Button Classes="toolbar" Content="Count" FontSize="11" Command="{Binding CreatePivotSummaryCommand}" CommandParameter="Count" />
+                  </UniformGrid>
+                </StackPanel>
+              </Flyout>
+            </Button.Flyout>
+          </Button>
           <Button Classes="toolbar" Classes.active="{Binding IsChartVisible}" Command="{Binding ToggleChartCommand}" Padding="7,4" ToolTip.Tip="Toggle Live Chart">
             <StackPanel Orientation="Horizontal" Spacing="4">
               <uiControls:FolioIcon Data="{StaticResource IconBarChart}" Size="13" />
@@ -170,6 +219,8 @@
           SelectionEnd="{Binding SelectionEnd}"
           GridVersion="{Binding GridVersion}"
           FreezeTopRow="{Binding FreezeTopRow}"
+          FreezeColumns="{Binding FreezeColumns}"
+          HiddenRows="{Binding HiddenRows}"
           CanvasBackground="{DynamicResource FolioWindowBg}"
           HeaderBackground="{DynamicResource FolioChromeBg}"
           HeaderActiveBackground="{DynamicResource FolioAccentSubtleBg}"
@@ -191,6 +242,48 @@
                    Padding="6,2" FontSize="12.5" MinHeight="24" VerticalContentAlignment="Center"
                    KeyDown="OnInlineEditorKeyDown" LostFocus="OnInlineEditorLostFocus" />
         </Canvas>
+
+        <!-- Floating Formula Bar Autocomplete & Syntax Hint -->
+        <Border IsVisible="{Binding ShowFormulaSuggestions}" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="96,4,0,0"
+                Width="380" Padding="6" CornerRadius="8" Background="{DynamicResource FolioChromeBg}"
+                BorderBrush="{DynamicResource FolioTabBorderBrush}" BorderThickness="1" BoxShadow="0 10 28 0 #66000000">
+          <ItemsControl ItemsSource="{Binding FormulaSuggestions}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="formula:FormulaCatalogEntry">
+                <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="8,5"
+                        Click="OnFormulaSuggestionClicked" Tag="{Binding Name}">
+                  <StackPanel Spacing="1">
+                    <TextBlock Text="{Binding Signature}" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource FolioAccentBrush}" />
+                    <TextBlock Text="{Binding Summary}" FontSize="10.5" Foreground="{DynamicResource FolioTextMuted}" TextTrimming="CharacterEllipsis" />
+                  </StackPanel>
+                </Button>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </Border>
+
+        <Border IsVisible="{Binding HasFormulaHint}" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="96,4,0,0"
+                Padding="10,5" CornerRadius="6" Background="{DynamicResource FolioChromeBg}"
+                BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1" BoxShadow="0 6 18 0 #44000000" IsHitTestVisible="False">
+          <TextBlock Text="{Binding FormulaHintText}" FontSize="11" Foreground="{DynamicResource FolioTextSecondary}" />
+        </Border>
+
+        <!-- Data Validation Quick-Pick Bar -->
+        <Border IsVisible="{Binding HasActiveValidation}" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="56,0,0,12"
+                Padding="8,5" CornerRadius="8" Background="{DynamicResource FolioChromeBg}"
+                BorderBrush="{DynamicResource FolioAccentBrush}" BorderThickness="1" BoxShadow="0 6 20 0 #44000000">
+          <StackPanel Orientation="Horizontal" Spacing="5">
+            <TextBlock Text="Pick value:" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource FolioTextMuted}" VerticalAlignment="Center" />
+            <ItemsControl ItemsSource="{Binding ActiveValidationOptions}">
+              <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="4" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="x:String">
+                  <Button Classes="pill" Padding="8,2" MinHeight="22" FontSize="11" Content="{Binding}" Click="OnValidationOptionClicked" Tag="{Binding}" />
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </Border>
 
         <!-- Floating Find Bar (Ctrl+F) -->
         <Border IsVisible="{Binding IsFindOpen}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="14"
@@ -221,7 +314,7 @@
             </StackPanel>
           </Grid>
           <Border Grid.Row="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
-          <sheetControls:SheetChartControl Grid.Row="2" Margin="8,12"
+          <sheetControls:SheetChartControl x:Name="ChartControl" Grid.Row="2" Margin="8,12"
                                            Data="{Binding ChartData}"
                                            ChartKind="{Binding ChartKind}"
                                            TextBrush="{DynamicResource FolioTextPrimary}"

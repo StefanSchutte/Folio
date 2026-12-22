@@ -212,7 +212,7 @@ public sealed class DiffDocumentModule : IDocumentModule
     private static readonly string[] Extensions = [".diff", ".patch"];
 
     public string ModuleId => Id;
-    public string DisplayName => "Folio Diff";
+    public string DisplayName => "Diff";
     public string Description => "Compare text, code, and PDF documents side-by-side or unified using a native Myers diff engine, and export .patch files.";
     public IReadOnlyList<string> SupportedExtensions => Extensions;
 

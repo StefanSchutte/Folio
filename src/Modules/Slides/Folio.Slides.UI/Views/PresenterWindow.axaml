@@ -7,11 +7,24 @@
         WindowState="FullScreen"
         SystemDecorations="None"
         KeyDown="OnKeyDown"
-        PointerPressed="OnPointerPressed">
+        PointerPressed="OnPointerPressed"
+        PointerMoved="OnPointerMoved"
+        PointerReleased="OnPointerReleased">
   <Panel Background="#000000">
-    <Viewbox Stretch="Uniform">
+    <Viewbox x:Name="SlideHost" Stretch="Uniform">
+      <Viewbox.Transitions>
+        <Transitions>
+          <DoubleTransition Property="Opacity" Duration="0:0:0.22" />
+        </Transitions>
+      </Viewbox.Transitions>
       <slideControls:SlideCanvasControl x:Name="SlideCanvas" Width="960" Height="540" IsInteractive="False" />
     </Viewbox>
+
+    <!-- Live Presenter Annotation Ink & Laser Pointer Layer -->
+    <Canvas x:Name="PresenterOverlay" IsHitTestVisible="False">
+      <Ellipse x:Name="LaserDot" IsVisible="False" Width="16" Height="16"
+               Fill="#EF4444" Stroke="#FCA5A5" StrokeThickness="2" />
+    </Canvas>
 
     <!-- Toggleable Speaker Notes HUD (N key) -->
     <Border x:Name="NotesOverlay" IsVisible="False"

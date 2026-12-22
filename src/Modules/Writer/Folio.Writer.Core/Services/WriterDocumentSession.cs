@@ -17,7 +17,7 @@ public static class SampleWriterFactory
             ShowPageNumbers = true
         };
         model.Blocks.Add(WriterBlock.Create(WriterBlockKind.Title, "Q3 Platform Modernization Proposal"));
-        model.Blocks.Add(WriterBlock.Create(WriterBlockKind.Subtitle, "Prepared with Folio Writer  ·  Standard OpenXML (.docx)  ·  Draft v1.0"));
+        model.Blocks.Add(WriterBlock.Create(WriterBlockKind.Subtitle, "Prepared in Folio Writer  ·  Standard OpenXML (.docx)  ·  v6.0"));
         model.Blocks.Add(WriterBlock.Create(WriterBlockKind.Divider));
 
         model.Blocks.Add(WriterBlock.Create(WriterBlockKind.Heading1, "Executive Summary"));
@@ -28,25 +28,25 @@ public static class SampleWriterFactory
             "Every document opens in the same tabbed workspace, exports cleanly to A4 PDF, and prints with a single Ctrl+P shortcut — with zero cloud lock-in."));
 
         model.Blocks.Add(WriterBlock.Create(WriterBlockKind.Heading2, "Key Deliverables"));
-        model.Blocks.Add(WriterBlock.Create(WriterBlockKind.BulletItem, "Native PDF Studio with annotations, stamps, range splitting, and verified 240-DPI redaction."));
-        model.Blocks.Add(WriterBlock.Create(WriterBlockKind.BulletItem, "Multi-sheet Folio Sheets engine with ~40 formulas, DAG recalculation, and real .xlsx interoperability."));
-        model.Blocks.Add(WriterBlock.Create(WriterBlockKind.BulletItem, "Folio Writer & Folio Markdown for both executive .docx documents and developer specifications."));
+        model.Blocks.Add(WriterBlock.Create(WriterBlockKind.BulletItem, "Native PDF editor with E-Signatures, visual crop, whiteout, Bates numbering, PDF → Word, and verified 240-DPI redaction."));
+        model.Blocks.Add(WriterBlock.Create(WriterBlockKind.BulletItem, "Multi-sheet Sheets engine with 40+ formulas, AutoFilter, Pivot summaries, validation pickers, and real .xlsx round-trips."));
+        model.Blocks.Add(WriterBlock.Create(WriterBlockKind.BulletItem, "Writer, Slides, Markdown, Photos, Archive & Diff — all inside one zero-telemetry desktop shell."));
 
         model.Blocks.Add(WriterBlock.Create(WriterBlockKind.Heading2, "Delivery Schedule"));
         var table = WriterBlock.Create(WriterBlockKind.Table);
         table.TableRows =
         [
             ["Phase", "Scope", "Owner", "Status"],
-            ["Phase 1", "Shell, Home Tab & Printing", "Platform", "Complete"],
-            ["Phase 2", "PDF Studio Pro & Sheets .xlsx", "Core Team", "Complete"],
-            ["Phase 3", "Folio Writer (.docx) & Photos", "Desktop", "In Progress"]
+            ["Phase 1", "Native Menu Home & Clean Naming", "Platform", "Complete"],
+            ["Phase 2", "PDF E-Sign, Crop, Whiteout & Batch", "Core Team", "Complete"],
+            ["Phase 3", "Writer Rich Runs, Comments & Mail Merge", "Desktop", "Complete"]
         ];
         model.Blocks.Add(table);
 
         model.Blocks.Add(WriterBlock.Create(WriterBlockKind.Heading2, "Next Steps"));
         model.Blocks.Add(WriterBlock.Create(WriterBlockKind.NumberedItem, "Review typography and adjust any block using the formatting ribbon above."));
         model.Blocks.Add(WriterBlock.Create(WriterBlockKind.NumberedItem, "Save directly as a standard .docx file compatible with Microsoft Word and LibreOffice."));
-        model.Blocks.Add(WriterBlock.Create(WriterBlockKind.NumberedItem, "Click Export PDF to render and inspect this proposal inside PDF Studio."));
+        model.Blocks.Add(WriterBlock.Create(WriterBlockKind.NumberedItem, "Click Export PDF to render and inspect this proposal inside PDF."));
 
         return model;
     }
@@ -91,9 +91,11 @@ public sealed class WriterDocumentSession : IDocumentSession
     {
         var before = Model.Blocks.Select(b => b.Clone()).ToList();
         var beforeSpacing = Model.LineSpacing;
+        var beforeSetup = Model.PageSetup with { };
         mutate();
         var after = Model.Blocks.Select(b => b.Clone()).ToList();
         var afterSpacing = Model.LineSpacing;
+        var afterSetup = Model.PageSetup with { };
 
         CommandHistory.Execute(new DelegateWriterCommand(
             description,
@@ -102,6 +104,7 @@ public sealed class WriterDocumentSession : IDocumentSession
                 Model.Blocks.Clear();
                 Model.Blocks.AddRange(after.Select(b => b.Clone()));
                 Model.LineSpacing = afterSpacing;
+                Model.PageSetup = afterSetup with { };
                 _mutationVersion++;
             },
             () =>
@@ -109,6 +112,7 @@ public sealed class WriterDocumentSession : IDocumentSession
                 Model.Blocks.Clear();
                 Model.Blocks.AddRange(before.Select(b => b.Clone()));
                 Model.LineSpacing = beforeSpacing;
+                Model.PageSetup = beforeSetup with { };
                 _mutationVersion--;
             },
             skipFirstExecute: true));
@@ -157,9 +161,11 @@ public sealed class WriterDocumentSession : IDocumentSession
             HeaderText = Model.HeaderText,
             FooterText = Model.FooterText,
             ShowPageNumbers = Model.ShowPageNumbers,
-            LineSpacing = Model.LineSpacing
+            LineSpacing = Model.LineSpacing,
+            PageSetup = Model.PageSetup with { }
         };
         snapshot.Blocks.AddRange(Model.Blocks.Select(b => b.Clone()));
+        snapshot.Comments.AddRange(Model.Comments.Select(c => c with { }));
 
         return Task.Run(() =>
         {
@@ -179,7 +185,8 @@ public sealed class WriterDocumentSession : IDocumentSession
             HeaderText = Model.HeaderText,
             FooterText = Model.FooterText,
             ShowPageNumbers = Model.ShowPageNumbers,
-            LineSpacing = Model.LineSpacing
+            LineSpacing = Model.LineSpacing,
+            PageSetup = Model.PageSetup with { }
         };
         snapshot.Blocks.AddRange(Model.Blocks.Select(b => b.Clone()));
         var docTitle = Path.GetFileNameWithoutExtension(Title);
@@ -202,7 +209,7 @@ public sealed class WriterDocumentModule : IDocumentModule
     private static readonly string[] Extensions = [".docx"];
 
     public string ModuleId => Id;
-    public string DisplayName => "Folio Writer";
+    public string DisplayName => "Writer";
     public string Description => "Word-style rich document editor with A4 page canvas, tables, .docx storage, and PDF export.";
     public IReadOnlyList<string> SupportedExtensions => Extensions;
 

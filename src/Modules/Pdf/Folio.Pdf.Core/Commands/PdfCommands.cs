@@ -108,6 +108,7 @@ public sealed class AddAnnotationCommand(PdfPageInfo page, PdfAnnotation annotat
         StampAnnotation s => $"Add stamp ({s.Label})",
         TextAnnotation => "Add text note",
         InkAnnotation => "Add ink stroke",
+        WhiteoutAnnotation => "Add whiteout cover",
         RedactionAnnotation => "Mark redaction",
         _ => "Add annotation"
     };
@@ -166,6 +167,7 @@ public sealed class MoveAnnotationCommand(PdfPageInfo page, string annotationId,
         HighlightAnnotation h => h with { Rect = OffsetRect(h.Rect, dx, dy) },
         RectAnnotation r => r with { Rect = OffsetRect(r.Rect, dx, dy) },
         EllipseAnnotation e => e with { Rect = OffsetRect(e.Rect, dx, dy) },
+        WhiteoutAnnotation w => w with { Rect = OffsetRect(w.Rect, dx, dy) },
         RedactionAnnotation d => d with { Rect = OffsetRect(d.Rect, dx, dy) },
         TextAnnotation t => t with { X = Math.Clamp(t.X + dx, 0, 0.98), Y = Math.Clamp(t.Y + dy, 0, 0.98) },
         StampAnnotation s => s with { X = Math.Clamp(s.X + dx, 0, 0.95), Y = Math.Clamp(s.Y + dy, 0, 0.95) },
@@ -245,4 +247,40 @@ public sealed class CropPageCommand(PdfDocumentModel model, int pageIndex, Norma
         if (_previous is not null)
             model.Pages[pageIndex] = _previous;
     }
+}
+
+public sealed class CropAllPagesCommand(PdfDocumentModel model, NormalizedRect? cropBox) : IUndoableCommand
+{
+    private List<PdfPageInfo>? _previous;
+
+    public string Description => cropBox is null ? "Reset crop on all pages" : "Crop all pages";
+
+    public void Execute()
+    {
+        _previous = model.Pages.ToList();
+        for (var i = 0; i < model.Pages.Count; i++)
+            model.Pages[i] = model.Pages[i] with { CropBox = cropBox };
+    }
+
+    public void Undo()
+    {
+        if (_previous is null) return;
+        model.Pages.Clear();
+        model.Pages.AddRange(_previous);
+    }
+}
+
+public sealed class SetBatesCommand(PdfDocumentModel model, PdfBatesOptions? nextBates) : IUndoableCommand
+{
+    private PdfBatesOptions? _previous;
+
+    public string Description => nextBates is null ? "Clear Bates numbering" : $"Set Bates prefix \"{nextBates.Prefix}\"";
+
+    public void Execute()
+    {
+        _previous = model.Bates;
+        model.Bates = nextBates;
+    }
+
+    public void Undo() => model.Bates = _previous;
 }

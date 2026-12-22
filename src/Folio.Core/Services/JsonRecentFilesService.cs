@@ -33,7 +33,9 @@ public sealed class JsonRecentFilesService : IRecentFilesService
     {
         lock (_gate)
         {
-            return _entries.ToList();
+            return _entries
+                .OrderByDescending(e => e.IsPinned)
+                .ToList();
         }
     }
 
@@ -45,13 +47,37 @@ public sealed class JsonRecentFilesService : IRecentFilesService
         var fullPath = Path.GetFullPath(filePath);
         lock (_gate)
         {
+            var wasPinned = _entries.FirstOrDefault(e => string.Equals(e.FilePath, fullPath, PathComparison))?.IsPinned ?? false;
             _entries.RemoveAll(e => string.Equals(e.FilePath, fullPath, PathComparison));
-            _entries.Insert(0, new RecentFileEntry(fullPath, Path.GetFileName(fullPath), DateTimeOffset.UtcNow));
+            _entries.Insert(0, new RecentFileEntry(fullPath, Path.GetFileName(fullPath), DateTimeOffset.UtcNow, wasPinned));
 
             if (_entries.Count > _maxEntries)
-                _entries.RemoveRange(_maxEntries, _entries.Count - _maxEntries);
+            {
+                var toDrop = _entries.Where(e => !e.IsPinned).Skip(Math.Max(0, _maxEntries - _entries.Count(e => e.IsPinned))).ToList();
+                foreach (var item in toDrop)
+                    _entries.Remove(item);
+                if (_entries.Count > _maxEntries)
+                    _entries.RemoveRange(_maxEntries, _entries.Count - _maxEntries);
+            }
 
             Save();
+        }
+    }
+
+    public void TogglePin(string filePath)
+    {
+        if (string.IsNullOrWhiteSpace(filePath))
+            return;
+
+        var fullPath = Path.GetFullPath(filePath);
+        lock (_gate)
+        {
+            var idx = _entries.FindIndex(e => string.Equals(e.FilePath, fullPath, PathComparison));
+            if (idx >= 0)
+            {
+                _entries[idx] = _entries[idx] with { IsPinned = !_entries[idx].IsPinned };
+                Save();
+            }
         }
     }
 

@@ -13,6 +13,7 @@ public sealed record AnnotationCreatedEventArgs(string PageId, PdfAnnotation Ann
 public sealed record AnnotationSelectedEventArgs(string PageId, PdfAnnotation? Annotation);
 public sealed record AnnotationMovedEventArgs(string PageId, string AnnotationId, double DeltaX, double DeltaY);
 public sealed record TextPlacementEventArgs(string PageId, double NormX, double NormY);
+public sealed record CropBoxDrawnEventArgs(string PageId, NormalizedRect CropBox);
 
 /// <summary>
 /// Interactive vector overlay rendered directly above each PDF page bitmap.
@@ -55,6 +56,13 @@ public sealed class PdfAnnotationOverlay : Control, ICustomHitTest
     public static readonly StyledProperty<string?> PageNumberFooterProperty =
         AvaloniaProperty.Register<PdfAnnotationOverlay, string?>(nameof(PageNumberFooter));
 
+    public static readonly StyledProperty<NormalizedRect?> CropBoxProperty =
+        AvaloniaProperty.Register<PdfAnnotationOverlay, NormalizedRect?>(nameof(CropBox));
+
+    private static readonly IBrush CropDimBrush = new SolidColorBrush(Color.FromArgb(128, 15, 23, 42));
+    private static readonly IPen CropFramePen = new Pen(new SolidColorBrush(Color.Parse("#38BDF8")), 1.8, new DashStyle([5, 3], 0));
+    private static readonly IPen WhiteoutBorderPen = new Pen(new SolidColorBrush(Color.FromArgb(140, 148, 163, 184)), 1.0, new DashStyle([3, 3], 0));
+
     private static readonly IBrush SearchBrush = new SolidColorBrush(Color.FromArgb(115, 250, 204, 21));
     private static readonly IBrush ActiveSearchBrush = new SolidColorBrush(Color.FromArgb(170, 249, 115, 22));
     private static readonly IBrush RedactFillBrush = new SolidColorBrush(Color.FromArgb(185, 15, 15, 18));
@@ -82,6 +90,7 @@ public sealed class PdfAnnotationOverlay : Control, ICustomHitTest
             ActiveMatchGlobalIndexProperty,
             WatermarkProperty,
             PageNumberFooterProperty,
+            CropBoxProperty,
             OverlayVersionProperty);
     }
 
@@ -101,6 +110,7 @@ public sealed class PdfAnnotationOverlay : Control, ICustomHitTest
     public event EventHandler<AnnotationSelectedEventArgs>? AnnotationSelected;
     public event EventHandler<AnnotationMovedEventArgs>? AnnotationMoved;
     public event EventHandler<TextPlacementEventArgs>? TextPlacementRequested;
+    public event EventHandler<CropBoxDrawnEventArgs>? CropBoxDrawn;
 
     public string PageId { get => GetValue(PageIdProperty); set => SetValue(PageIdProperty, value); }
     public PdfEditTool ActiveTool { get => GetValue(ActiveToolProperty); set => SetValue(ActiveToolProperty, value); }
@@ -110,6 +120,7 @@ public sealed class PdfAnnotationOverlay : Control, ICustomHitTest
     public int ActiveMatchGlobalIndex { get => GetValue(ActiveMatchGlobalIndexProperty); set => SetValue(ActiveMatchGlobalIndexProperty, value); }
     public PdfWatermarkOptions? Watermark { get => GetValue(WatermarkProperty); set => SetValue(WatermarkProperty, value); }
     public string? PageNumberFooter { get => GetValue(PageNumberFooterProperty); set => SetValue(PageNumberFooterProperty, value); }
+    public NormalizedRect? CropBox { get => GetValue(CropBoxProperty); set => SetValue(CropBoxProperty, value); }
     public string ActiveColorHex { get => GetValue(ActiveColorHexProperty); set => SetValue(ActiveColorHexProperty, value); }
     public string ActiveStampLabel { get => GetValue(ActiveStampLabelProperty); set => SetValue(ActiveStampLabelProperty, value); }
     public int OverlayVersion { get => GetValue(OverlayVersionProperty); set => SetValue(OverlayVersionProperty, value); }
@@ -233,6 +244,15 @@ public sealed class PdfAnnotationOverlay : Control, ICustomHitTest
         e.Handled = true;
 
         var rect = NormalizedRect.FromPoints(_dragStart, _dragCurrent);
+        if (ActiveTool == PdfEditTool.Crop)
+        {
+            _inkPoints = null;
+            InvalidateVisual();
+            if (rect.Width > 0.08 && rect.Height > 0.08)
+                CropBoxDrawn?.Invoke(this, new CropBoxDrawnEventArgs(PageId, rect));
+            return;
+        }
+
         var color = string.IsNullOrWhiteSpace(ActiveColorHex) ? "#EF4444" : ActiveColorHex;
         PdfAnnotation? created = ActiveTool switch
         {
@@ -244,6 +264,8 @@ public sealed class PdfAnnotationOverlay : Control, ICustomHitTest
                 => new EllipseAnnotation(Guid.NewGuid().ToString("N"), rect, color),
             PdfEditTool.Arrow when double.Hypot(_dragCurrent.X - _dragStart.X, _dragCurrent.Y - _dragStart.Y) > 0.015
                 => new ArrowAnnotation(Guid.NewGuid().ToString("N"), _dragStart, _dragCurrent, color),
+            PdfEditTool.Whiteout when rect.Width > 0.008 && rect.Height > 0.004
+                => new WhiteoutAnnotation(Guid.NewGuid().ToString("N"), rect),
             PdfEditTool.Redact when rect.Width > 0.008 && rect.Height > 0.004
                 => new RedactionAnnotation(Guid.NewGuid().ToString("N"), rect),
             PdfEditTool.Ink when _inkPoints is { Count: >= 2 }
@@ -353,6 +375,12 @@ public sealed class PdfAnnotationOverlay : Control, ICustomHitTest
                 case PdfEditTool.Arrow:
                     DrawAnnotation(context, new ArrowAnnotation("_", _dragStart, _dragCurrent, color), w, h, fontScale);
                     break;
+                case PdfEditTool.Whiteout:
+                    DrawAnnotation(context, new WhiteoutAnnotation("_", rect), w, h, fontScale);
+                    break;
+                case PdfEditTool.Crop:
+                    DrawCropMask(context, rect, w, h);
+                    break;
                 case PdfEditTool.Redact:
                     DrawAnnotation(context, new RedactionAnnotation("_", rect), w, h, fontScale);
                     break;
@@ -360,6 +388,12 @@ public sealed class PdfAnnotationOverlay : Control, ICustomHitTest
                     DrawAnnotation(context, new InkAnnotation("_", _inkPoints, color), w, h, fontScale);
                     break;
             }
+        }
+
+        // 4b. Committed CropBox visual frame preview
+        if (!(_isDragging && ActiveTool == PdfEditTool.Crop) && CropBox is { } committedCrop)
+        {
+            DrawCropMask(context, committedCrop, w, h);
         }
 
         // 5. Optional live page number footer preview
@@ -500,6 +534,13 @@ public sealed class PdfAnnotationOverlay : Control, ICustomHitTest
                 break;
             }
 
+            case WhiteoutAnnotation wo:
+                context.DrawRectangle(
+                    new SolidColorBrush(ParseColor(wo.FillHex, 1.0)),
+                    WhiteoutBorderPen,
+                    new Rect(wo.Rect.X * w, wo.Rect.Y * h, wo.Rect.Width * w, wo.Rect.Height * h));
+                break;
+
             case RedactionAnnotation red:
                 var box = new Rect(red.Rect.X * w, red.Rect.Y * h, red.Rect.Width * w, red.Rect.Height * h);
                 context.DrawRectangle(RedactFillBrush, RedactBorderPen, box);
@@ -531,6 +572,7 @@ public sealed class PdfAnnotationOverlay : Control, ICustomHitTest
         RectAnnotation r => r.Rect,
         EllipseAnnotation el => el.Rect,
         ImageStampAnnotation img => img.Rect,
+        WhiteoutAnnotation wo => wo.Rect,
         RedactionAnnotation d => d.Rect,
         ArrowAnnotation a => NormalizedRect.FromPoints(a.Start, a.End),
         StampAnnotation s => new NormalizedRect(s.X, s.Y, Math.Clamp(s.Label.Length * 0.015 + 0.04, 0.1, 0.4), 0.045),
@@ -542,6 +584,19 @@ public sealed class PdfAnnotationOverlay : Control, ICustomHitTest
             ink.Points.Max(p => p.Y) - ink.Points.Min(p => p.Y)),
         _ => null
     };
+
+    private static void DrawCropMask(DrawingContext context, NormalizedRect crop, double w, double h)
+    {
+        var cx = crop.X * w;
+        var cy = crop.Y * h;
+        var cw = crop.Width * w;
+        var ch = crop.Height * h;
+        context.DrawRectangle(CropDimBrush, null, new Rect(0, 0, w, cy));
+        context.DrawRectangle(CropDimBrush, null, new Rect(0, cy + ch, w, Math.Max(0, h - cy - ch)));
+        context.DrawRectangle(CropDimBrush, null, new Rect(0, cy, cx, ch));
+        context.DrawRectangle(CropDimBrush, null, new Rect(cx + cw, cy, Math.Max(0, w - cx - cw), ch));
+        context.DrawRectangle(null, CropFramePen, new Rect(cx, cy, cw, ch));
+    }
 
     private NormalizedPoint ToNormalized(Point p) => new(
         Math.Clamp(p.X / Bounds.Width, 0, 1),

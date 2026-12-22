@@ -62,6 +62,9 @@ public static class PptxSerializer
                         case P.Picture pic:
                             if (ReadPicture(pic, slidePart, sldW, sldH) is { } imgEl) page.Elements.Add(imgEl);
                             break;
+                        case P.GraphicFrame gf:
+                            if (ReadTableFrame(gf, sldW, sldH) is { } tblEl) page.Elements.Add(tblEl);
+                            break;
                     }
                 }
             }
@@ -85,6 +88,96 @@ public static class PptxSerializer
             deck.Slides.Add(new SlidePage());
 
         return deck;
+    }
+
+    private static SlideElement? ReadTableFrame(P.GraphicFrame gf, long sldW, long sldH)
+    {
+        var tbl = gf.Graphic?.GraphicData?.GetFirstChild<A.Table>();
+        if (tbl is null) return null;
+
+        var xfrm = gf.Transform;
+        var x = (xfrm?.Offset?.X?.Value ?? 0L) / (double)sldW;
+        var y = (xfrm?.Offset?.Y?.Value ?? 0L) / (double)sldH;
+        var w = (xfrm?.Extents?.Cx?.Value ?? (long)(sldW * 0.7)) / (double)sldW;
+        var h = (xfrm?.Extents?.Cy?.Value ?? (long)(sldH * 0.4)) / (double)sldH;
+
+        var rows = new List<List<string>>();
+        foreach (var tr in tbl.Elements<A.TableRow>())
+        {
+            var cells = new List<string>();
+            foreach (var tc in tr.Elements<A.TableCell>())
+            {
+                var txt = string.Join("\n", tc.TextBody?.Elements<A.Paragraph>().Select(p => string.Concat(p.Descendants<A.Text>().Select(t => t.Text))) ?? []);
+                cells.Add(txt);
+            }
+            if (cells.Count > 0) rows.Add(cells);
+        }
+
+        if (rows.Count == 0) return null;
+        return new SlideElement
+        {
+            Kind = SlideElementKind.Table,
+            X = Math.Clamp(x, 0, 0.95),
+            Y = Math.Clamp(y, 0, 0.95),
+            Width = Math.Clamp(w, 0.1, 1.0),
+            Height = Math.Clamp(h, 0.08, 1.0),
+            FontSize = 14,
+            TextColorHex = "#F8FAFC",
+            FillColorHex = "#1E293B",
+            StrokeColorHex = "#475569",
+            TableRows = rows
+        };
+    }
+
+    private static P.GraphicFrame BuildTableFrame(SlideElement el, uint id)
+    {
+        var x = (long)Math.Round(el.X * SlideWidthEmu);
+        var y = (long)Math.Round(el.Y * SlideHeightEmu);
+        var cx = Math.Max(400000L, (long)Math.Round(el.Width * SlideWidthEmu));
+        var cy = Math.Max(300000L, (long)Math.Round(el.Height * SlideHeightEmu));
+
+        var cols = Math.Max(1, el.TableRows.Max(r => r.Count));
+        var colW = cx / cols;
+        var rowH = cy / Math.Max(1, el.TableRows.Count);
+
+        var grid = new A.TableGrid();
+        for (var c = 0; c < cols; c++)
+            grid.AppendChild(new A.GridColumn { Width = colW });
+
+        var tbl = new A.Table(new A.TableProperties { FirstRow = true, BandRow = true }, grid);
+        var textHex = (el.TextColorHex ?? "F8FAFC").TrimStart('#');
+        var fillHex = (el.FillColorHex ?? "1E293B").TrimStart('#');
+
+        for (var r = 0; r < el.TableRows.Count; r++)
+        {
+            var tr = new A.TableRow { Height = rowH };
+            for (var c = 0; c < cols; c++)
+            {
+                var cellText = c < el.TableRows[r].Count ? el.TableRows[r][c] : string.Empty;
+                var rp = new A.RunProperties(new A.SolidFill(new A.RgbColorModelHex { Val = textHex }))
+                {
+                    Language = "en-US",
+                    FontSize = (int)Math.Round(Math.Clamp(el.FontSize, 9, 32) * 100),
+                    Bold = r == 0
+                };
+                var tc = new A.TableCell(
+                    new A.TextBody(
+                        new A.BodyProperties(),
+                        new A.ListStyle(),
+                        new A.Paragraph(new A.Run(rp, new A.Text(cellText)))),
+                    new A.TableCellProperties(new A.SolidFill(new A.RgbColorModelHex { Val = fillHex })));
+                tr.AppendChild(tc);
+            }
+            tbl.AppendChild(tr);
+        }
+
+        return new P.GraphicFrame(
+            new P.NonVisualGraphicFrameProperties(
+                new P.NonVisualDrawingProperties { Id = id, Name = $"Table {id}" },
+                new P.NonVisualGraphicFrameDrawingProperties(new A.GraphicFrameLocks { NoGrouping = true }),
+                new P.ApplicationNonVisualDrawingProperties()),
+            new P.Transform(new A.Offset { X = x, Y = y }, new A.Extents { Cx = cx, Cy = cy }),
+            new A.Graphic(new A.GraphicData(tbl) { Uri = "http://schemas.openxmlformats.org/drawingml/2006/table" }));
     }
 
     public static void Save(SlideDeckModel deck, string destinationPath)
@@ -169,6 +262,10 @@ public static class PptxSerializer
                         {
                             if (el.ImageBytes is { Length: > 0 })
                                 spTree.AppendChild(BuildPicture(sldPart, el, shapeId++));
+                        }
+                        else if (el.Kind == SlideElementKind.Table && el.TableRows.Count > 0)
+                        {
+                            spTree.AppendChild(BuildTableFrame(el, shapeId++));
                         }
                         else
                         {

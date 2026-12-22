@@ -69,6 +69,14 @@ public sealed class ServicesTests : IDisposable
         var reloaded = new JsonRecentFilesService(jsonPath, maxEntries: 3);
         Assert.Equal(["d.pdf", "a.pdf", "c.pdf"], reloaded.GetRecentFiles().Select(e => e.FileName));
 
+        // Pin moves item to top and persists
+        reloaded.TogglePin(f3);
+        Assert.Equal("c.pdf", reloaded.GetRecentFiles()[0].FileName);
+        Assert.True(reloaded.GetRecentFiles()[0].IsPinned);
+        var reloadedPin = new JsonRecentFilesService(jsonPath, maxEntries: 3);
+        Assert.Equal("c.pdf", reloadedPin.GetRecentFiles()[0].FileName);
+        reloaded.TogglePin(f3);
+
         reloaded.Remove(f1);
         Assert.Equal(2, reloaded.GetRecentFiles().Count);
         reloaded.Clear();

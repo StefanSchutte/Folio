@@ -112,8 +112,45 @@ public partial class WriterView : UserControl
 
     private void OnBlockTextBoxGotFocus(object? sender, GotFocusEventArgs e)
     {
-        if (sender is Control { DataContext: WriterBlockViewModel block })
+        if (sender is TextBox tb && tb.DataContext is WriterBlockViewModel block)
+        {
             ViewModel?.SelectBlock(block);
+            SyncSelectionFromBox(tb);
+        }
+    }
+
+    private void OnBlockTextBoxPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+    {
+        if (sender is TextBox tb &&
+            (e.Property == TextBox.SelectionStartProperty || e.Property == TextBox.SelectionEndProperty))
+        {
+            SyncSelectionFromBox(tb);
+        }
+    }
+
+    private void SyncSelectionFromBox(TextBox tb)
+    {
+        var s = Math.Min(tb.SelectionStart, tb.SelectionEnd);
+        var len = Math.Abs(tb.SelectionEnd - tb.SelectionStart);
+        ViewModel?.UpdateActiveSelection(s, len);
+    }
+
+    private void OnJumpToCommentClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string blockId })
+            ViewModel?.JumpToCommentBlock(blockId);
+    }
+
+    private void OnResolveCommentClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string id })
+            ViewModel?.ToggleResolveComment(id);
+    }
+
+    private void OnDeleteCommentClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string id })
+            ViewModel?.DeleteComment(id);
     }
 
     private void OnTableCellGotFocus(object? sender, GotFocusEventArgs e)

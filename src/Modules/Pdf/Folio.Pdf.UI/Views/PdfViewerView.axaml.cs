@@ -240,6 +240,48 @@ public partial class PdfViewerView : UserControl
     private void OnOverlayTextPlacementRequested(object? sender, TextPlacementEventArgs e)
         => ViewModel?.BeginTextInput(e.PageId, e.NormX, e.NormY);
 
+    private void OnOverlayCropBoxDrawn(object? sender, CropBoxDrawnEventArgs e)
+        => ViewModel?.OnCropBoxDrawn(e.PageId, e.CropBox);
+
+    private void OnClearSignaturePadClicked(object? sender, RoutedEventArgs e)
+        => SignaturePad.Clear();
+
+    private void OnPlaceDrawnSignatureClicked(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel is null) return;
+        var bytes = SignaturePad.ExportDrawnPng();
+        if (bytes is not null)
+        {
+            ViewModel.PlaceSignatureBytes(bytes, saveToStore: false);
+            SignaturePad.Clear();
+        }
+    }
+
+    private void OnSaveAndPlaceDrawnSignatureClicked(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel is null) return;
+        var bytes = SignaturePad.ExportDrawnPng();
+        if (bytes is not null)
+        {
+            ViewModel.PlaceSignatureBytes(bytes, saveToStore: true, label: $"Sign_{DateTime.Now:MMdd_HHmm}");
+            SignaturePad.Clear();
+        }
+    }
+
+    private void OnPlaceTypedSignatureClicked(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel is null) return;
+        var bytes = SignaturePadControl.RenderTypedSignaturePng(ViewModel.TypedSignatureName, ViewModel.SignatureInkHex);
+        if (bytes is not null)
+            ViewModel.PlaceSignatureBytes(bytes, saveToStore: true, label: ViewModel.TypedSignatureName.Trim());
+    }
+
+    private void OnSavedSignatureClicked(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not null && sender is Button { Tag: SavedSignatureItem item })
+            ViewModel.PlaceSignatureBytes(item.PngBytes, saveToStore: false);
+    }
+
     private void OnBookmarkClicked(object? sender, RoutedEventArgs e)
     {
         if (ViewModel is not null && sender is Button { Tag: int pageNumber })

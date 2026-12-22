@@ -51,13 +51,23 @@
               <TextBlock Text="Image" FontSize="11.5" />
             </StackPanel>
           </Button>
+          <Button Classes="toolbar" Command="{Binding AddTableCommand}" Padding="7,4" ToolTip.Tip="Insert Native Table">
+            <StackPanel Orientation="Horizontal" Spacing="4">
+              <uiControls:FolioIcon Data="{StaticResource IconTable}" Size="12" />
+              <TextBlock Text="Table" FontSize="11.5" />
+            </StackPanel>
+          </Button>
 
           <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" Margin="5,0" />
 
           <TextBlock Text="Theme" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" VerticalAlignment="Center" Margin="2,0,4,0" />
           <ComboBox ItemsSource="{x:Static vm:SlidesViewModel.ThemeNames}"
                     SelectedItem="{Binding SelectedTheme}"
-                    Width="106" MinHeight="26" Padding="8,3" FontSize="11.5" VerticalAlignment="Center" />
+                    Width="98" MinHeight="26" Padding="8,3" FontSize="11.5" VerticalAlignment="Center" />
+          <ComboBox ItemsSource="{x:Static vm:SlidesViewModel.TransitionOptions}"
+                    SelectedItem="{Binding SelectedTransition}"
+                    Width="76" MinHeight="26" Padding="6,3" FontSize="11" VerticalAlignment="Center"
+                    ToolTip.Tip="Presenter Slide Transition" />
         </StackPanel>
 
         <!-- Right: Present, Export PDF, Telemetry -->
@@ -92,11 +102,24 @@
       <!-- Left: Slide Thumbnails -->
       <Grid Grid.Column="0" RowDefinitions="32,1,*" Background="{DynamicResource FolioSurfaceBg}">
         <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="8,0">
-          <Button Grid.Column="0" Classes="toolbar" Command="{Binding AddSlideCommand}" Padding="6,2" MinHeight="22" HorizontalAlignment="Left">
+          <Button Grid.Column="0" Classes="toolbar" Padding="6,2" MinHeight="22" HorizontalAlignment="Left" ToolTip.Tip="Insert New Slide Layout">
             <StackPanel Orientation="Horizontal" Spacing="4">
               <uiControls:FolioIcon Data="{StaticResource IconPlus}" Size="11" />
               <TextBlock Text="Slide" FontSize="11" />
             </StackPanel>
+            <Button.Flyout>
+              <Flyout Placement="BottomEdgeAlignedLeft" FlyoutPresenterClasses="folio-popover">
+                <StackPanel Width="168" Spacing="2">
+                  <TextBlock Text="SLIDE LAYOUT" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Margin="4,0,0,4" Foreground="{DynamicResource FolioTextMuted}" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding AddSlideWithLayoutCommand}" CommandParameter="Title" Content="Title Slide" FontSize="11.5" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding AddSlideWithLayoutCommand}" CommandParameter="TitleBody" Content="Title &amp; Body" FontSize="11.5" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding AddSlideWithLayoutCommand}" CommandParameter="TwoColumn" Content="Two Columns" FontSize="11.5" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding AddSlideWithLayoutCommand}" CommandParameter="Comparison" Content="Comparison" FontSize="11.5" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding AddSlideWithLayoutCommand}" CommandParameter="Quote" Content="Big Quote" FontSize="11.5" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding AddSlideWithLayoutCommand}" CommandParameter="Blank" Content="Blank Slide" FontSize="11.5" />
+                </StackPanel>
+              </Flyout>
+            </Button.Flyout>
           </Button>
           <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="1" VerticalAlignment="Center">
             <Button Classes="toolbar" Command="{Binding DuplicateSlideCommand}" Width="22" MinHeight="22" Padding="0" ToolTip.Tip="Duplicate Slide">
@@ -223,6 +246,16 @@
                   <Button Classes="toolbar" Width="22" Height="22" MinHeight="22" Padding="0" Command="{Binding SetFillColorCommand}" CommandParameter="#F59E0B"><Ellipse Width="12" Height="12" Fill="#F59E0B" /></Button>
                 </StackPanel>
               </StackPanel>
+
+              <TextBlock Text="ALIGN TO SLIDE" FontSize="9.5" FontWeight="SemiBold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+              <UniformGrid Columns="3">
+                <Button Classes="toolbar" Command="{Binding AlignElementCommand}" CommandParameter="Left" Content="Left" FontSize="10.5" Padding="4,3" />
+                <Button Classes="toolbar" Command="{Binding AlignElementCommand}" CommandParameter="CenterH" Content="Center" FontSize="10.5" Padding="4,3" />
+                <Button Classes="toolbar" Command="{Binding AlignElementCommand}" CommandParameter="Right" Content="Right" FontSize="10.5" Padding="4,3" />
+                <Button Classes="toolbar" Command="{Binding AlignElementCommand}" CommandParameter="Top" Content="Top" FontSize="10.5" Padding="4,3" />
+                <Button Classes="toolbar" Command="{Binding AlignElementCommand}" CommandParameter="CenterV" Content="Middle" FontSize="10.5" Padding="4,3" />
+                <Button Classes="toolbar" Command="{Binding AlignElementCommand}" CommandParameter="Bottom" Content="Bottom" FontSize="10.5" Padding="4,3" />
+              </UniformGrid>
 
               <TextBlock Text="LAYER ORDER" FontSize="9.5" FontWeight="SemiBold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
               <UniformGrid Columns="2">

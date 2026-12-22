@@ -7,6 +7,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Folio.Core.Abstractions;
 using Folio.Sheets.Core.Engine;
+using Folio.Sheets.Core.Formula;
 using Folio.Sheets.Core.Models;
 using Folio.Sheets.Core.Services;
 using Folio.Sheets.UI.Controls;
@@ -15,6 +16,20 @@ using Folio.UI.Abstractions;
 namespace Folio.Sheets.UI.ViewModels;
 
 public sealed record SheetTabItem(int Index, string Name, bool IsActive);
+
+public sealed partial class SheetFilterOptionItem : ObservableObject
+{
+    [ObservableProperty]
+    private bool _isChecked = true;
+
+    public SheetFilterOptionItem(string value, bool isChecked = true)
+    {
+        Value = value;
+        _isChecked = isChecked;
+    }
+
+    public string Value { get; }
+}
 
 public sealed partial class SheetViewModel : ObservableObject, ISessionCommandContributor, IDisposable
 {
@@ -63,6 +78,26 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
     [ObservableProperty]
     private string _findStatus = string.Empty;
 
+    [ObservableProperty]
+    private int _freezeColumns;
+
+    [ObservableProperty]
+    private IReadOnlySet<int>? _hiddenRows;
+
+    [ObservableProperty]
+    private bool _isFilterActive;
+
+    [ObservableProperty]
+    private string _filterColumnLabel = "Column A";
+
+    [ObservableProperty]
+    private string _formulaHintText = string.Empty;
+
+    [ObservableProperty]
+    private string _validationListInput = "Under, Over, On Track, Review";
+
+    private readonly Dictionary<int, HashSet<string>> _columnFilters = [];
+
     private List<CellAddress> _findMatches = [];
     private int _findIndex = -1;
 
@@ -97,6 +132,12 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
     }
 
     public ObservableCollection<SheetTabItem> SheetTabs { get; } = [];
+    public ObservableCollection<FormulaCatalogEntry> FormulaSuggestions { get; } = [];
+    public ObservableCollection<SheetFilterOptionItem> FilterOptions { get; } = [];
+    public ObservableCollection<string> ActiveValidationOptions { get; } = [];
+    public bool ShowFormulaSuggestions => FormulaSuggestions.Count > 0;
+    public bool HasFormulaHint => !string.IsNullOrEmpty(FormulaHintText);
+    public bool HasActiveValidation => ActiveValidationOptions.Count > 0;
     public SheetModel Model => _session.Model;
     public string SelectedAddressLabel => _selection.Start == _selection.End
         ? SelectedCell.ToA1()
@@ -122,6 +163,194 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
         SyncFormulaBar();
         NotifyStyleProps();
         UpdateSelectionStats();
+        SyncValidationOptions();
+    }
+
+    private void SyncValidationOptions()
+    {
+        ActiveValidationOptions.Clear();
+        var opts = Model.GetValidationOptions(SelectedCell);
+        if (opts is not null)
+        {
+            foreach (var o in opts) ActiveValidationOptions.Add(o);
+        }
+        OnPropertyChanged(nameof(HasActiveValidation));
+    }
+
+    partial void OnFormulaTextChanged(string value)
+    {
+        FormulaSuggestions.Clear();
+        FormulaHintText = string.Empty;
+        if (!string.IsNullOrEmpty(value) && value.StartsWith('='))
+        {
+            // Find trailing identifier being typed
+            var i = value.Length - 1;
+            while (i >= 1 && char.IsLetter(value[i])) i--;
+            var token = value[(i + 1)..];
+            if (token.Length >= 1 && i >= 0 && (value[i] is '=' or '(' or ',' or '+' or '-' or '*' or '/' or ' '))
+            {
+                foreach (var entry in FormulaCatalog.MatchPrefix(token))
+                    FormulaSuggestions.Add(entry);
+            }
+            else
+            {
+                // Check if cursor is inside an open function call like =VLOOKUP(
+                var openParen = value.LastIndexOf('(');
+                if (openParen > 1)
+                {
+                    var j = openParen - 1;
+                    while (j >= 1 && char.IsLetter(value[j])) j--;
+                    var fnName = value[(j + 1)..openParen];
+                    if (FormulaCatalog.FindExact(fnName) is { } found)
+                        FormulaHintText = $"{found.Signature}  —  {found.Summary}";
+                }
+            }
+        }
+        OnPropertyChanged(nameof(ShowFormulaSuggestions));
+        OnPropertyChanged(nameof(HasFormulaHint));
+    }
+
+    [RelayCommand]
+    public void AcceptFormulaSuggestion(string funcName)
+    {
+        if (string.IsNullOrWhiteSpace(funcName)) return;
+        var val = FormulaText ?? "=";
+        var i = val.Length - 1;
+        while (i >= 1 && char.IsLetter(val[i])) i--;
+        FormulaText = val[..(i + 1)] + funcName + "(";
+    }
+
+    [RelayCommand]
+    public void SetBorder(string style)
+    {
+        var border = style == "clear" ? null : style;
+        _session.UpdateStyle(_selection.Expand(), s => s with { BorderStyle = border });
+    }
+
+    [RelayCommand]
+    public void ToggleMergeCells()
+    {
+        if (Model.TryGetMergedRange(SelectedCell, out var existing))
+            _session.UnmergeRange(existing);
+        else if (_selection.Start != _selection.End)
+            _session.MergeRange(_selection);
+        GridVersion++;
+    }
+
+    [RelayCommand]
+    public void ToggleFreezePanes()
+    {
+        if (FreezeColumns > 0)
+        {
+            FreezeColumns = 0;
+        }
+        else
+        {
+            FreezeColumns = Math.Max(1, SelectedCell.Column);
+        }
+        GridVersion++;
+    }
+
+    [RelayCommand]
+    public void PrepareColumnFilter()
+    {
+        var col = SelectedCell.Column;
+        var hdr = Model.GetFormattedValue(new CellAddress(0, col));
+        FilterColumnLabel = string.IsNullOrWhiteSpace(hdr) ? $"Column {CellAddress.ColumnToLetters(col)}" : hdr;
+        var (maxRow, _) = Model.GetUsedBounds();
+        var seen = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (var r = 1; r <= maxRow; r++)
+        {
+            var txt = Model.GetFormattedValue(new CellAddress(r, col)).Trim();
+            if (!string.IsNullOrEmpty(txt)) seen.Add(txt);
+        }
+        _columnFilters.TryGetValue(col, out var allowed);
+        FilterOptions.Clear();
+        foreach (var v in seen)
+            FilterOptions.Add(new SheetFilterOptionItem(v, allowed is null || allowed.Contains(v)));
+    }
+
+    [RelayCommand]
+    public void ApplyColumnFilter()
+    {
+        var col = SelectedCell.Column;
+        var chosen = FilterOptions.Where(o => o.IsChecked).Select(o => o.Value).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (chosen.Count == FilterOptions.Count)
+            _columnFilters.Remove(col);
+        else
+            _columnFilters[col] = chosen;
+        RecomputeHiddenRows();
+    }
+
+    [RelayCommand]
+    public void ClearAllFilters()
+    {
+        _columnFilters.Clear();
+        RecomputeHiddenRows();
+    }
+
+    private void RecomputeHiddenRows()
+    {
+        if (_columnFilters.Count == 0)
+        {
+            HiddenRows = null;
+            IsFilterActive = false;
+            GridVersion++;
+            return;
+        }
+        var hidden = new HashSet<int>();
+        var (maxRow, _) = Model.GetUsedBounds();
+        for (var r = 1; r <= maxRow; r++)
+        {
+            foreach (var (col, allowed) in _columnFilters)
+            {
+                var txt = Model.GetFormattedValue(new CellAddress(r, col)).Trim();
+                if (!string.IsNullOrEmpty(txt) && !allowed.Contains(txt))
+                {
+                    hidden.Add(r);
+                    break;
+                }
+            }
+        }
+        HiddenRows = hidden;
+        IsFilterActive = true;
+        GridVersion++;
+    }
+
+    [RelayCommand]
+    public void ApplyValidationList()
+    {
+        var items = (ValidationListInput ?? string.Empty)
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        _session.SetDataValidation(_selection, items);
+        SyncValidationOptions();
+    }
+
+    [RelayCommand]
+    public void ClearValidationList()
+    {
+        _session.SetDataValidation(_selection, []);
+        SyncValidationOptions();
+    }
+
+    [RelayCommand]
+    public void ApplyValidatedValue(string value)
+    {
+        CommitCellEdit(SelectedCell, value);
+    }
+
+    [RelayCommand]
+    public void CreatePivotSummary(string aggName)
+    {
+        var agg = Enum.TryParse<PivotAggregation>(aggName, ignoreCase: true, out var parsed)
+            ? parsed
+            : PivotAggregation.Sum;
+        var groupCol = 0;
+        var valueCol = SelectedCell.Column > 0 ? SelectedCell.Column : 1;
+        var pivot = PivotSummaryEngine.BuildPivot(Model, groupCol, valueCol, agg);
+        _session.AddSheetModel(pivot);
+        OnPropertyChanged(nameof(Model));
+        SelectCell(new CellAddress(0, 0));
     }
 
     public void UpdateSelection(CellRange range)
@@ -516,6 +745,9 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
         new("sheets.autosum", "Insert Auto-Sum (Σ)", "Sheets", null, _ => { AutoSum(); return Task.CompletedTask; }),
         new("sheets.sortAsc", "Sort Column Ascending", "Sheets", null, _ => { SortAsc(); return Task.CompletedTask; }),
         new("sheets.sortDesc", "Sort Column Descending", "Sheets", null, _ => { SortDesc(); return Task.CompletedTask; }),
+        new("sheets.merge", "Sheets: Merge / Unmerge Selected Cells", "Sheets", null, _ => { ToggleMergeCells(); return Task.CompletedTask; }),
+        new("sheets.pivot", "Sheets: Generate Pivot Summary Sheet", "Sheets", null, _ => { CreatePivotSummary("Sum"); return Task.CompletedTask; }),
+        new("sheets.clearFilter", "Sheets: Clear All AutoFilters", "Sheets", null, _ => { ClearAllFilters(); return Task.CompletedTask; }),
         new("sheets.exportXlsx", "Export Workbook to Excel (.xlsx)...", "Sheets", null, _ => ExportXlsxAsync()),
         new("sheets.exportPdf", "Export Sheet to PDF...", "Sheets", null, _ => ExportPdfAsync())
     ];

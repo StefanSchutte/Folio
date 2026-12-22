@@ -27,6 +27,12 @@ public interface IPdfDocumentWriter
         string sourcePath,
         string destinationPath,
         CancellationToken cancellationToken = default);
+
+    Task FlattenAsync(
+        PdfDocumentModel model,
+        string destinationPath,
+        int dpi = 200,
+        CancellationToken cancellationToken = default);
 }
 
 /// <summary>
@@ -115,6 +121,64 @@ public sealed class PdfDocumentWriter(IPdfRenderScheduler renderScheduler) : IPd
         }, cancellationToken);
     }
 
+    public Task FlattenAsync(
+        PdfDocumentModel model,
+        string destinationPath,
+        int dpi = 200,
+        CancellationToken cancellationToken = default)
+    {
+        return Task.Run(() =>
+        {
+            SystemFontResolver.EnsureRegistered();
+            var fullDest = Path.GetFullPath(destinationPath);
+            var destDir = Path.GetDirectoryName(fullDest) ?? ".";
+            Directory.CreateDirectory(destDir);
+            var tempPath = Path.Combine(destDir, $".{Path.GetFileName(fullDest)}.{Guid.NewGuid():N}.folio.tmp");
+            var disposables = new List<IDisposable>();
+
+            try
+            {
+                using (var output = new PdfDocument())
+                {
+                    output.Options.FlateEncodeMode = PdfFlateEncodeMode.BestCompression;
+                    output.Info.Title = model.Metadata.Title ?? string.Empty;
+                    output.Info.Author = model.Metadata.Author ?? string.Empty;
+                    output.Info.Creator = "Folio";
+
+                    for (var i = 0; i < model.Pages.Count; i++)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        var pageInfo = model.Pages[i];
+                        var srcPath = pageInfo.SourceFilePath ?? model.FilePath;
+                        var outPage = BuildRedactedPage(output, srcPath, pageInfo, dpi, disposables);
+                        ApplyCropBox(outPage, pageInfo.CropBox);
+                        var pageLabel = model.AddPageNumbers
+                            ? string.Create(CultureInfo.InvariantCulture, $"Page {i + 1} of {model.Pages.Count}")
+                            : null;
+                        var batesLabel = FormatBatesLabel(model.Bates, i);
+                        DrawOverlays(outPage, pageInfo, model.Watermark, pageLabel, batesLabel, includeRedactions: false, pageRotation: 0);
+                    }
+
+                    output.Save(tempPath);
+                }
+
+                File.Move(tempPath, fullDest, overwrite: true);
+            }
+            catch
+            {
+                if (File.Exists(tempPath))
+                {
+                    try { File.Delete(tempPath); } catch { /* ignore */ }
+                }
+                throw;
+            }
+            finally
+            {
+                foreach (var d in disposables) d.Dispose();
+            }
+        }, cancellationToken);
+    }
+
     private void WritePages(
         PdfDocumentModel model,
         List<PdfPageInfo> pages,
@@ -181,8 +245,9 @@ public sealed class PdfDocumentWriter(IPdfRenderScheduler renderScheduler) : IPd
                         var pageLabel = model.AddPageNumbers
                             ? string.Create(CultureInfo.InvariantCulture, $"Page {i + 1} of {pages.Count}")
                             : null;
-                        if (model.Watermark is not null || pageInfo.Annotations.Count > 0 || pageLabel is not null)
-                            DrawOverlays(outPage, pageInfo, model.Watermark, pageLabel, includeRedactions: false, pageRotation: outPage.Rotate);
+                        var batesLabel = FormatBatesLabel(model.Bates, i);
+                        if (model.Watermark is not null || pageInfo.Annotations.Count > 0 || pageLabel is not null || batesLabel is not null)
+                            DrawOverlays(outPage, pageInfo, model.Watermark, pageLabel, batesLabel, includeRedactions: false, pageRotation: outPage.Rotate);
                     }
 
                     modDoc.Save(tempPath);
@@ -206,6 +271,7 @@ public sealed class PdfDocumentWriter(IPdfRenderScheduler renderScheduler) : IPd
                     var pageLabel = model.AddPageNumbers
                         ? string.Create(CultureInfo.InvariantCulture, $"Page {pageIdx + 1} of {pages.Count}")
                         : null;
+                    var batesLabel = FormatBatesLabel(model.Bates, pageIdx);
                     cancellationToken.ThrowIfCancellationRequested();
                     var sourcePath = pageInfo.SourceFilePath ?? model.FilePath;
 
@@ -213,7 +279,7 @@ public sealed class PdfDocumentWriter(IPdfRenderScheduler renderScheduler) : IPd
                     {
                         var outPage = BuildRedactedPage(output, sourcePath, pageInfo, redactionDpi, disposables);
                         ApplyCropBox(outPage, pageInfo.CropBox);
-                        DrawOverlays(outPage, pageInfo, model.Watermark, pageLabel, includeRedactions: false, pageRotation: 0);
+                        DrawOverlays(outPage, pageInfo, model.Watermark, pageLabel, batesLabel, includeRedactions: false, pageRotation: 0);
                     }
                     else
                     {
@@ -230,9 +296,9 @@ public sealed class PdfDocumentWriter(IPdfRenderScheduler renderScheduler) : IPd
                         }
                         ApplyCropBox(outPage, pageInfo.CropBox);
 
-                        if (model.Watermark is not null || pageInfo.Annotations.Count > 0 || pageLabel is not null)
+                        if (model.Watermark is not null || pageInfo.Annotations.Count > 0 || pageLabel is not null || batesLabel is not null)
                         {
-                            DrawOverlays(outPage, pageInfo, model.Watermark, pageLabel, includeRedactions: false, pageRotation: outPage.Rotate);
+                            DrawOverlays(outPage, pageInfo, model.Watermark, pageLabel, batesLabel, includeRedactions: false, pageRotation: outPage.Rotate);
                         }
                     }
                 }
@@ -354,11 +420,20 @@ public sealed class PdfDocumentWriter(IPdfRenderScheduler renderScheduler) : IPd
         return ms;
     }
 
+    private static string? FormatBatesLabel(PdfBatesOptions? bates, int pageIndex)
+    {
+        if (bates is null || string.IsNullOrWhiteSpace(bates.Prefix)) return null;
+        var num = bates.StartNumber + pageIndex;
+        var padded = num.ToString(CultureInfo.InvariantCulture).PadLeft(Math.Clamp(bates.Digits, 1, 10), '0');
+        return $"{bates.Prefix.Trim()}-{padded}";
+    }
+
     private static void DrawOverlays(
         PdfPage outPage,
         PdfPageInfo pageInfo,
         PdfWatermarkOptions? watermark,
         string? pageNumberLabel,
+        string? batesLabel,
         bool includeRedactions,
         int pageRotation)
     {
@@ -481,6 +556,12 @@ public sealed class PdfDocumentWriter(IPdfRenderScheduler renderScheduler) : IPd
                     gfx.DrawImage(xImg, img.Rect.X * dispW, img.Rect.Y * dispH, img.Rect.Width * dispW, img.Rect.Height * dispH);
                     break;
                 }
+                case WhiteoutAnnotation wo:
+                {
+                    var brush = new XSolidBrush(ParseColor(wo.FillHex, 1.0));
+                    gfx.DrawRectangle(brush, wo.Rect.X * dispW, wo.Rect.Y * dispH, wo.Rect.Width * dispW, wo.Rect.Height * dispH);
+                    break;
+                }
                 case RedactionAnnotation red when includeRedactions:
                 {
                     gfx.DrawRectangle(XBrushes.Black, red.Rect.X * dispW, red.Rect.Y * dispH, red.Rect.Width * dispW, red.Rect.Height * dispH);
@@ -494,6 +575,13 @@ public sealed class PdfDocumentWriter(IPdfRenderScheduler renderScheduler) : IPd
             var pnFont = new XFont("FolioSans", 9, XFontStyleEx.Regular);
             var pnBrush = new XSolidBrush(XColor.FromArgb(180, 75, 85, 99));
             gfx.DrawString(pageNumberLabel, pnFont, pnBrush, new XPoint(dispW / 2.0, dispH - 22), XStringFormats.Center);
+        }
+
+        if (!string.IsNullOrWhiteSpace(batesLabel))
+        {
+            var bFont = new XFont("FolioMono", 9, XFontStyleEx.Regular);
+            var bBrush = new XSolidBrush(XColor.FromArgb(220, 30, 41, 59));
+            gfx.DrawString(batesLabel, bFont, bBrush, new XRect(24, dispH - 28, dispW - 48, 16), XStringFormats.CenterRight);
         }
 
         gfx.Restore(state);

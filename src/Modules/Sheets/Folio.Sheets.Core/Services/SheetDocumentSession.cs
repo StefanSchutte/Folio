@@ -161,6 +161,42 @@ public sealed class SheetDocumentSession : IDocumentSession
     public void InsertColumn(int atCol) => ExecuteSnapshotCommand("Insert Column", m => m.InsertColumn(atCol));
     public void DeleteColumn(int atCol) => ExecuteSnapshotCommand("Delete Column", m => m.DeleteColumn(atCol));
 
+    public void MergeRange(CellRange range)
+    {
+        Model.MergeRange(range);
+        _mutationVersion++;
+        CellsChanged?.Invoke(this, EventArgs.Empty);
+        StateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void UnmergeRange(CellRange range)
+    {
+        Model.UnmergeRange(range);
+        _mutationVersion++;
+        CellsChanged?.Invoke(this, EventArgs.Empty);
+        StateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void SetDataValidation(CellRange range, IReadOnlyList<string> allowedValues)
+    {
+        Model.SetDataValidation(range, allowedValues);
+        _mutationVersion++;
+        CellsChanged?.Invoke(this, EventArgs.Empty);
+        StateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public int AddSheetModel(SheetModel sheet)
+    {
+        sheet.ExternalSheetLookup = ResolveExternalCell;
+        sheet.RecalculateAll();
+        _sheets.Add(sheet);
+        _activeSheetIndex = _sheets.Count - 1;
+        _mutationVersion++;
+        CellsChanged?.Invoke(this, EventArgs.Empty);
+        StateChanged?.Invoke(this, EventArgs.Empty);
+        return _activeSheetIndex;
+    }
+
     private void ExecuteSnapshotCommand(string desc, Action<SheetModel> mutate)
     {
         var model = Model;
@@ -232,6 +268,8 @@ public sealed class SheetDocumentSession : IDocumentSession
             var snap = s.CreateSnapshot();
             var copy = new SheetModel { Name = s.Name };
             copy.LoadBulk(snap.Cells, snap.Styles);
+            copy.MergedRanges.AddRange(s.MergedRanges);
+            copy.DataValidations.AddRange(s.DataValidations);
             return copy;
         }).ToList();
 
@@ -270,7 +308,7 @@ public sealed class SheetDocumentModule : IDocumentModule
     private static readonly string[] Extensions = [".xlsx", ".csv", ".fsheet"];
 
     public string ModuleId => Id;
-    public string DisplayName => "Folio Sheets";
+    public string DisplayName => "Sheets";
     public string Description => "From-scratch spreadsheet engine with 40+ formulas, DAG dependency graph, multi-sheet workbooks, and .xlsx/.csv/.fsheet support.";
     public IReadOnlyList<string> SupportedExtensions => Extensions;
 

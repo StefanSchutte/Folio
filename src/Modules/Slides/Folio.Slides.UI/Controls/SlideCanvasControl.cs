@@ -89,6 +89,34 @@ public sealed class SlideCanvasControl : Control, ICustomHitTest
                         ctx.DrawImage(bmp, r);
                 }
             }
+            else if (el.Kind == SlideElementKind.Table && el.TableRows.Count > 0)
+            {
+                var cols = Math.Max(1, el.TableRows.Max(row => row.Count));
+                var cw = r.Width / cols;
+                var ch = r.Height / el.TableRows.Count;
+                var hdrBg = new SolidColorBrush(ParseColor(el.StrokeColorHex, Color.Parse("#334155")));
+                var bodyBg = new SolidColorBrush(ParseColor(el.FillColorHex, Color.Parse("#1E293B")));
+                var bPen = new Pen(new SolidColorBrush(ParseColor(el.StrokeColorHex, Color.Parse("#475569"))), Math.Max(0.7, 1.0 * scale));
+                var fg = new SolidColorBrush(ParseColor(el.TextColorHex, Colors.White));
+                var hdrTf = new Typeface(new FontFamily("Segoe UI, Inter, Arial, sans-serif"), FontStyle.Normal, FontWeight.SemiBold);
+                var cellTf = new Typeface(new FontFamily("Segoe UI, Inter, Arial, sans-serif"));
+                for (var ri = 0; ri < el.TableRows.Count; ri++)
+                {
+                    for (var ci = 0; ci < cols; ci++)
+                    {
+                        var cr = new Rect(r.X + ci * cw, r.Y + ri * ch, cw, ch);
+                        ctx.DrawRectangle(ri == 0 ? hdrBg : bodyBg, bPen, cr);
+                        var cellText = ci < el.TableRows[ri].Count ? el.TableRows[ri][ci] : string.Empty;
+                        if (string.IsNullOrEmpty(cellText)) continue;
+                        var ft = new FormattedText(cellText, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, ri == 0 ? hdrTf : cellTf, Math.Max(3, el.FontSize * scale), fg)
+                        {
+                            MaxTextWidth = Math.Max(4, cw - 12 * scale)
+                        };
+                        using (ctx.PushClip(cr))
+                            ctx.DrawText(ft, new Point(cr.X + 6 * scale, cr.Y + Math.Max(2, (ch - ft.Height) / 2)));
+                    }
+                }
+            }
             else
             {
                 var fill = !string.IsNullOrWhiteSpace(el.FillColorHex) ? new SolidColorBrush(ParseColor(el.FillColorHex, Colors.Transparent)) : null;

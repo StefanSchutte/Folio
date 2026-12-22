@@ -111,6 +111,27 @@ public partial class SheetView : UserControl
             ViewModel.SelectSheetTab(idx);
     }
 
+    private void OnDataMenuClicked(object? sender, RoutedEventArgs e)
+    {
+        ViewModel?.PrepareColumnFilter();
+    }
+
+    private void OnFormulaSuggestionClicked(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not null && sender is Button { Tag: string fn })
+        {
+            ViewModel.AcceptFormulaSuggestion(fn);
+            FormulaBox.Focus();
+            FormulaBox.CaretIndex = FormulaBox.Text?.Length ?? 0;
+        }
+    }
+
+    private void OnValidationOptionClicked(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not null && sender is Button { Tag: string val })
+            ViewModel.ApplyValidatedValue(val);
+    }
+
     private void OnGridEditRequested(object? sender, (CellAddress Cell, Rect Bounds, string? InitialChar) args)
     {
         if (ViewModel is null) return;

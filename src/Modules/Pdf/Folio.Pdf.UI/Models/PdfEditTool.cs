@@ -9,6 +9,8 @@ public enum PdfEditTool
     Ellipse,
     Arrow,
     Ink,
+    Whiteout,
+    Crop,
     Stamp,
     Redact
 }

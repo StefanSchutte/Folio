@@ -21,6 +21,10 @@ public sealed partial class SlidesViewModel : ObservableObject, ISessionCommandC
 
     public static IReadOnlyList<string> ThemeNames { get; } = SlideThemePalette.All.Select(t => t.Name).ToList();
     public static IReadOnlyList<double> FontSizeOptions { get; } = [11, 13.5, 16, 19, 22, 26, 32, 38, 44, 48, 60];
+    public static IReadOnlyList<string> TransitionOptions { get; } = ["Fade", "Slide", "None"];
+
+    [ObservableProperty]
+    private string _selectedTransition = "Fade";
 
     [ObservableProperty]
     private SlidePage? _activeSlide;
@@ -70,6 +74,7 @@ public sealed partial class SlidesViewModel : ObservableObject, ISessionCommandC
         _fileDialogService = fileDialogService;
         _openFileInShell = openFileInShell;
         _selectedTheme = session.Model.ThemeName;
+        _selectedTransition = session.Model.Transition.ToString();
 
         _session.DeckChanged += OnSessionDeckChanged;
         _session.StateChanged += OnSessionStateChanged;
@@ -228,6 +233,68 @@ public sealed partial class SlidesViewModel : ObservableObject, ISessionCommandC
             var target = _session.Model.Slides[idx].Elements.FirstOrDefault(e => e.Id == id);
             if (target is not null) fn(target);
         });
+    }
+
+    partial void OnSelectedTransitionChanged(string value)
+    {
+        if (_syncing || !Enum.TryParse<SlideTransitionKind>(value, true, out var parsed)) return;
+        _session.Model.Transition = parsed;
+        _session.MarkDirtyOnly();
+    }
+
+    [RelayCommand]
+    public void AlignElement(string edge) => MutateSelected($"Align {edge}", e =>
+    {
+        switch (edge)
+        {
+            case "Left": e.X = 0.06; break;
+            case "CenterH": e.X = Math.Clamp((1.0 - e.Width) / 2.0, 0, 1.0 - e.Width); break;
+            case "Right": e.X = Math.Max(0, 0.94 - e.Width); break;
+            case "Top": e.Y = 0.08; break;
+            case "CenterV": e.Y = Math.Clamp((1.0 - e.Height) / 2.0, 0, 1.0 - e.Height); break;
+            case "Bottom": e.Y = Math.Max(0, 0.92 - e.Height); break;
+        }
+    });
+
+    [RelayCommand]
+    public void AddTable()
+    {
+        var theme = SlideThemePalette.Get(_session.Model.ThemeName);
+        var idx = ActiveSlideIndex;
+        var el = new SlideElement
+        {
+            Kind = SlideElementKind.Table,
+            X = 0.10,
+            Y = 0.30,
+            Width = 0.80,
+            Height = 0.42,
+            FontSize = 14,
+            TextColorHex = theme.TitleHex,
+            FillColorHex = theme.SurfaceHex,
+            StrokeColorHex = theme.AccentHex,
+            TableRows =
+            [
+                ["Metric", "Q1", "Q2", "Target"],
+                ["Performance", "92%", "96%", "99%"],
+                ["Coverage", "84%", "91%", "95%"],
+                ["Cost Saved", "$12K", "$28K", "$45K"]
+            ]
+        };
+        _session.ExecuteEdit("Insert Table", () => _session.Model.Slides[idx].Elements.Add(el));
+        SelectedElementId = el.Id;
+        RefreshFromSession();
+    }
+
+    [RelayCommand]
+    public void AddSlideWithLayout(string layout)
+    {
+        var theme = SlideThemePalette.Get(_session.Model.ThemeName);
+        var insertAt = ActiveSlideIndex + 1;
+        var page = SlideLayoutFactory.Create(layout, theme);
+        _session.ExecuteEdit($"Add {layout} Slide", () => _session.Model.Slides.Insert(insertAt, page));
+        ActiveSlideIndex = insertAt;
+        SelectedElementId = null;
+        RefreshFromSession();
     }
 
     [RelayCommand] public void ToggleBold() => MutateSelected("Toggle Bold", e => e.Bold = !e.Bold);
@@ -442,6 +509,7 @@ public sealed partial class SlidesViewModel : ObservableObject, ISessionCommandC
         new("slides.add", "Slides: New Slide", "Slides", null, _ => { AddSlide(); return Task.CompletedTask; }),
         new("slides.text", "Slides: Insert Text Box", "Slides", null, _ => { AddText(); return Task.CompletedTask; }),
         new("slides.box", "Slides: Insert Card / Shape", "Slides", null, _ => { AddRectangle(); return Task.CompletedTask; }),
+        new("slides.table", "Slides: Insert Table", "Slides", null, _ => { AddTable(); return Task.CompletedTask; }),
         new("slides.bringForward", "Slides: Bring Element Forward", "Slides", null, _ => { BringForward(); return Task.CompletedTask; }),
         new("slides.sendBackward", "Slides: Send Element Backward", "Slides", null, _ => { SendBackward(); return Task.CompletedTask; }),
         new("slides.exportPdf", "Export Presentation to PDF...", "Slides", null, _ => ExportPdfAsync())
