@@ -160,6 +160,30 @@ public readonly record struct CellValue
     };
 }
 
+public enum ConditionalFormatKind
+{
+    LessThan,
+    GreaterThan,
+    ColorScale
+}
+
+public sealed record ConditionalFormatRule(
+    CellRange Range,
+    ConditionalFormatKind Kind,
+    double Threshold,
+    string FillHex,
+    string? TextHex = null)
+{
+    public bool Contains(CellAddress addr)
+    {
+        var r0 = Math.Min(Range.Start.Row, Range.End.Row);
+        var r1 = Math.Max(Range.Start.Row, Range.End.Row);
+        var c0 = Math.Min(Range.Start.Column, Range.End.Column);
+        var c1 = Math.Max(Range.Start.Column, Range.End.Column);
+        return addr.Row >= r0 && addr.Row <= r1 && addr.Column >= c0 && addr.Column <= c1;
+    }
+}
+
 public sealed record CellStyle(
     bool Bold = false,
     bool Italic = false,

@@ -88,6 +88,20 @@
               </Flyout>
             </Button.Flyout>
           </Button>
+          <Button Classes="toolbar" Content="Rules" FontSize="11" Padding="6,4" ToolTip.Tip="Conditional Formatting Rules">
+            <Button.Flyout>
+              <Flyout Placement="BottomEdgeAlignedLeft" FlyoutPresenterClasses="folio-popover">
+                <StackPanel Width="182" Spacing="2">
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding ApplyConditionalRuleCommand}" CommandParameter="lt0" Content="Highlight &lt; 0 (Red)" FontSize="11.5" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding ApplyConditionalRuleCommand}" CommandParameter="gt1000" Content="Highlight &gt; 1,000 (Green)" FontSize="11.5" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding ApplyConditionalRuleCommand}" CommandParameter="heatmap" Content="Heatmap Color Scale" FontSize="11.5" />
+                  <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" Margin="2,3" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding ApplyConditionalRuleCommand}" CommandParameter="clear" Content="Clear Conditional Rules" FontSize="11.5" />
+                </StackPanel>
+              </Flyout>
+            </Button.Flyout>
+          </Button>
+          <Button Classes="toolbar" Classes.active="{Binding FreezeTopRow}" Command="{Binding ToggleFreezeTopRowCommand}" Content="Freeze" FontSize="11" Padding="6,4" ToolTip.Tip="Freeze Top Header Row" />
           <Button Classes="toolbar" Classes.active="{Binding IsChartVisible}" Command="{Binding ToggleChartCommand}" Padding="7,4" ToolTip.Tip="Toggle Live Chart">
             <StackPanel Orientation="Horizontal" Spacing="4">
               <uiControls:FolioIcon Data="{StaticResource IconBarChart}" Size="13" />
@@ -155,6 +169,7 @@
           SelectedCell="{Binding SelectedCell}"
           SelectionEnd="{Binding SelectionEnd}"
           GridVersion="{Binding GridVersion}"
+          FreezeTopRow="{Binding FreezeTopRow}"
           CanvasBackground="{DynamicResource FolioWindowBg}"
           HeaderBackground="{DynamicResource FolioChromeBg}"
           HeaderActiveBackground="{DynamicResource FolioAccentSubtleBg}"

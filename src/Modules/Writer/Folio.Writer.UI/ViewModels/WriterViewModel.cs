@@ -53,6 +53,15 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
     private double _selectedLineSpacing = 1.45;
 
     [ObservableProperty]
+    private string _headerText = string.Empty;
+
+    [ObservableProperty]
+    private string _footerText = string.Empty;
+
+    [ObservableProperty]
+    private bool _showPageNumbers = true;
+
+    [ObservableProperty]
     private bool _isFindOpen;
 
     [ObservableProperty]
@@ -119,6 +128,9 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
         _session.StateChanged += OnSessionStateChanged;
         _session.BlocksReplaced += OnSessionBlocksReplaced;
         _selectedLineSpacing = session.Model.LineSpacing;
+        _headerText = session.Model.HeaderText;
+        _footerText = session.Model.FooterText;
+        _showPageNumbers = session.Model.ShowPageNumbers;
 
         RebuildBlocks();
         if (Blocks.Count > 0)
@@ -142,6 +154,87 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
             _session.Model.LineSpacing = value;
             foreach (var b in Blocks) b.LineSpacing = value;
         });
+    }
+
+    partial void OnHeaderTextChanged(string value)
+    {
+        if (_syncingRibbon) return;
+        _session.Model.HeaderText = value ?? string.Empty;
+        OnDocumentMutated();
+    }
+
+    partial void OnFooterTextChanged(string value)
+    {
+        if (_syncingRibbon) return;
+        _session.Model.FooterText = value ?? string.Empty;
+        OnDocumentMutated();
+    }
+
+    partial void OnShowPageNumbersChanged(bool value)
+    {
+        if (_syncingRibbon) return;
+        _session.Model.ShowPageNumbers = value;
+        OnDocumentMutated();
+    }
+
+    [RelayCommand]
+    public void InsertToc()
+    {
+        var headings = _session.Model.Blocks
+            .Where(b => b.Kind is WriterBlockKind.Heading1 or WriterBlockKind.Heading2 or WriterBlockKind.Heading3
+                        && !string.IsNullOrWhiteSpace(b.Text)
+                        && !string.Equals(b.Text.Trim(), "Table of Contents", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        if (headings.Count == 0) return;
+
+        var insertAt = 0;
+        while (insertAt < _session.Model.Blocks.Count &&
+               _session.Model.Blocks[insertAt].Kind is WriterBlockKind.Title or WriterBlockKind.Subtitle or WriterBlockKind.Divider)
+        {
+            insertAt++;
+        }
+
+        var tocBlocks = new List<WriterBlock>
+        {
+            WriterBlock.Create(WriterBlockKind.Heading2, "Table of Contents")
+        };
+        var h1 = 0;
+        var h2 = 0;
+        foreach (var h in headings)
+        {
+            string entryText;
+            if (h.Kind == WriterBlockKind.Heading1)
+            {
+                h1++;
+                h2 = 0;
+                entryText = string.Create(CultureInfo.InvariantCulture, $"{h1}. {h.Text.Trim()}");
+            }
+            else if (h.Kind == WriterBlockKind.Heading2)
+            {
+                h2++;
+                var prefix = h1 > 0 ? $"{h1}.{h2}" : $"{h2}";
+                entryText = string.Create(CultureInfo.InvariantCulture, $"    {prefix}  {h.Text.Trim()}");
+            }
+            else
+            {
+                entryText = $"        · {h.Text.Trim()}";
+            }
+
+            var line = WriterBlock.Create(WriterBlockKind.Paragraph, entryText);
+            line.FontSize = 10.5;
+            line.TextColorHex = "#334155";
+            tocBlocks.Add(line);
+        }
+        tocBlocks.Add(WriterBlock.Create(WriterBlockKind.Divider));
+
+        _session.ExecuteSnapshotCommand("Insert Table of Contents", () =>
+        {
+            for (var i = 0; i < tocBlocks.Count; i++)
+                _session.Model.Blocks.Insert(insertAt + i, tocBlocks[i]);
+        });
+        RebuildBlocks();
+        if (insertAt < Blocks.Count) SelectBlock(Blocks[insertAt]);
+        UpdateTelemetry();
     }
 
     [RelayCommand] public void Undo() => _session.Undo();
@@ -185,12 +278,17 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
         for (var step = 1; step <= Blocks.Count; step++)
         {
             var i = (_findBlockIndex + step) % Blocks.Count;
-            if (Blocks[i].IsTextBlock && Blocks[i].Text.Contains(FindQuery, StringComparison.OrdinalIgnoreCase))
+            var block = Blocks[i];
+            var matched = (block.IsTextBlock && block.Text.Contains(FindQuery, StringComparison.OrdinalIgnoreCase)) ||
+                          (block.IsTable && block.Model.TableRows.Any(r => r.Any(c => c.Contains(FindQuery, StringComparison.OrdinalIgnoreCase))));
+            if (matched)
             {
                 _findBlockIndex = i;
-                SelectBlock(Blocks[i]);
-                FocusBlockRequested?.Invoke(this, Blocks[i]);
-                FindStatus = $"Block {i + 1}";
+                SelectBlock(block);
+                FocusBlockRequested?.Invoke(this, block);
+                FindStatus = block.IsTable
+                    ? string.Create(CultureInfo.InvariantCulture, $"Table #{i + 1}")
+                    : string.Create(CultureInfo.InvariantCulture, $"Block {i + 1}");
                 return;
             }
         }
@@ -202,18 +300,37 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
     {
         if (string.IsNullOrEmpty(FindQuery)) return;
         var count = 0;
+        var replacement = ReplaceQuery ?? string.Empty;
         _session.ExecuteSnapshotCommand("Replace All", () =>
         {
             foreach (var b in Blocks)
             {
-                if (!b.IsTextBlock || !b.Text.Contains(FindQuery, StringComparison.OrdinalIgnoreCase)) continue;
-                var updated = b.Text.Replace(FindQuery, ReplaceQuery ?? string.Empty, StringComparison.OrdinalIgnoreCase);
-                b.SetTextSilently(updated);
-                count++;
+                if (b.IsTextBlock && b.Text.Contains(FindQuery, StringComparison.OrdinalIgnoreCase))
+                {
+                    b.SetTextSilently(b.Text.Replace(FindQuery, replacement, StringComparison.OrdinalIgnoreCase));
+                    count++;
+                }
+                else if (b.IsTable)
+                {
+                    var tableChanged = false;
+                    for (var r = 0; r < b.Model.TableRows.Count; r++)
+                    {
+                        for (var c = 0; c < b.Model.TableRows[r].Count; c++)
+                        {
+                            if (b.Model.TableRows[r][c].Contains(FindQuery, StringComparison.OrdinalIgnoreCase))
+                            {
+                                b.Model.TableRows[r][c] = b.Model.TableRows[r][c].Replace(FindQuery, replacement, StringComparison.OrdinalIgnoreCase);
+                                tableChanged = true;
+                                count++;
+                            }
+                        }
+                    }
+                    if (tableChanged) b.RebuildTableCells();
+                }
             }
         });
         UpdateTelemetry();
-        FindStatus = string.Create(CultureInfo.InvariantCulture, $"{count} blocks");
+        FindStatus = string.Create(CultureInfo.InvariantCulture, $"{count} matches");
     }
 
     private void OnSessionBlocksReplaced(object? sender, EventArgs e)
@@ -580,6 +697,7 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
     public IReadOnlyList<SuiteCommand> GetContextualCommands() =>
     [
         new("writer.heading", "Writer: Insert Heading", "Writer", null, _ => { InsertHeading(); return Task.CompletedTask; }),
+        new("writer.toc", "Writer: Insert Table of Contents", "Writer", null, _ => { InsertToc(); return Task.CompletedTask; }),
         new("writer.table", "Writer: Insert Table", "Writer", null, _ => { InsertTable(); return Task.CompletedTask; }),
         new("writer.divider", "Writer: Insert Divider", "Writer", null, _ => { InsertDivider(); return Task.CompletedTask; }),
         new("writer.quote", "Writer: Insert Quote", "Writer", null, _ => { InsertQuote(); return Task.CompletedTask; }),

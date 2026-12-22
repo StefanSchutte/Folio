@@ -3,6 +3,7 @@ using Folio.Pdf.Core.Models;
 using Folio.Pdf.Core.Rendering;
 using PdfSharp.Drawing;
 using PdfSharp.Pdf;
+using PdfSharp.Pdf.AcroForms;
 using PdfSharp.Pdf.IO;
 using SkiaSharp;
 
@@ -19,6 +20,11 @@ public interface IPdfDocumentWriter
     Task ExtractPagesAsync(
         PdfDocumentModel model,
         IReadOnlyList<int> logicalPageIndices,
+        string destinationPath,
+        CancellationToken cancellationToken = default);
+
+    Task<(long BeforeBytes, long AfterBytes)> OptimizeAsync(
+        string sourcePath,
         string destinationPath,
         CancellationToken cancellationToken = default);
 }
@@ -59,6 +65,56 @@ public sealed class PdfDocumentWriter(IPdfRenderScheduler renderScheduler) : IPd
         }, cancellationToken);
     }
 
+    public Task<(long BeforeBytes, long AfterBytes)> OptimizeAsync(
+        string sourcePath,
+        string destinationPath,
+        CancellationToken cancellationToken = default)
+    {
+        return Task.Run(() =>
+        {
+            var fullSrc = Path.GetFullPath(sourcePath);
+            var fullDest = Path.GetFullPath(destinationPath);
+            var beforeBytes = new FileInfo(fullSrc).Length;
+            var destDir = Path.GetDirectoryName(fullDest) ?? ".";
+            Directory.CreateDirectory(destDir);
+            var tempPath = Path.Combine(destDir, $".{Path.GetFileName(fullDest)}.{Guid.NewGuid():N}.folio.tmp");
+
+            try
+            {
+                using (var srcDoc = PdfReader.Open(fullSrc, PdfDocumentOpenMode.Import))
+                using (var output = new PdfDocument())
+                {
+                    output.Options.FlateEncodeMode = PdfFlateEncodeMode.BestCompression;
+                    output.Options.CompressContentStreams = true;
+                    output.Options.UseFlateDecoderForJpegImages = PdfUseFlateDecoderForJpegImages.Automatic;
+                    output.Info.Title = srcDoc.Info.Title;
+                    output.Info.Author = srcDoc.Info.Author;
+                    output.Info.Subject = srcDoc.Info.Subject;
+                    output.Info.Creator = "Folio Document Suite";
+
+                    for (var i = 0; i < srcDoc.PageCount; i++)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        output.AddPage(srcDoc.Pages[i]);
+                    }
+                    output.Save(tempPath);
+                }
+
+                File.Move(tempPath, fullDest, overwrite: true);
+                var afterBytes = new FileInfo(fullDest).Length;
+                return (beforeBytes, afterBytes);
+            }
+            catch
+            {
+                if (File.Exists(tempPath))
+                {
+                    try { File.Delete(tempPath); } catch { /* best-effort */ }
+                }
+                throw;
+            }
+        }, cancellationToken);
+    }
+
     private void WritePages(
         PdfDocumentModel model,
         List<PdfPageInfo> pages,
@@ -82,6 +138,60 @@ public sealed class PdfDocumentWriter(IPdfRenderScheduler renderScheduler) : IPd
 
         try
         {
+            var canModifyInPlaceForForms =
+                model.FormFields.Any(f => f.IsModified) &&
+                !pages.Any(p => p.HasRedactions) &&
+                pages.All(p => p.SourceFilePath is null) &&
+                pages.Count == model.Metadata.PageCount &&
+                Enumerable.Range(0, pages.Count).All(i => pages[i].SourcePageIndex == i);
+
+            if (canModifyInPlaceForForms)
+            {
+                using (var modDoc = PdfReader.Open(model.FilePath, PdfDocumentOpenMode.Modify))
+                {
+                    modDoc.Options.FlateEncodeMode = PdfFlateEncodeMode.BestCompression;
+                    modDoc.Info.Title = model.Metadata.Title ?? string.Empty;
+                    modDoc.Info.Author = model.Metadata.Author ?? string.Empty;
+                    modDoc.Info.Subject = model.Metadata.Subject ?? string.Empty;
+
+                    if (modDoc.AcroForm is { } acro)
+                    {
+                        if (acro.Elements.ContainsKey("/NeedAppearances"))
+                            acro.Elements["/NeedAppearances"] = new PdfBoolean(true);
+                        else
+                            acro.Elements.Add("/NeedAppearances", new PdfBoolean(true));
+
+                        foreach (var f in model.FormFields.Where(x => x.IsModified))
+                        {
+                            var target = acro.Fields[f.Name];
+                            if (target is PdfTextField tf)
+                                tf.Value = new PdfString(f.Value ?? string.Empty);
+                            else if (target is PdfCheckBoxField cb)
+                                cb.Checked = f.IsChecked;
+                        }
+                    }
+
+                    for (var i = 0; i < Math.Min(pages.Count, modDoc.PageCount); i++)
+                    {
+                        var pageInfo = pages[i];
+                        var outPage = modDoc.Pages[i];
+                        if (pageInfo.RotationDegrees != 0)
+                            outPage.Rotate = PdfPageInfo.NormalizeRotation(outPage.Rotate + pageInfo.RotationDegrees);
+                        ApplyCropBox(outPage, pageInfo.CropBox);
+                        var pageLabel = model.AddPageNumbers
+                            ? string.Create(CultureInfo.InvariantCulture, $"Page {i + 1} of {pages.Count}")
+                            : null;
+                        if (model.Watermark is not null || pageInfo.Annotations.Count > 0 || pageLabel is not null)
+                            DrawOverlays(outPage, pageInfo, model.Watermark, pageLabel, includeRedactions: false, pageRotation: outPage.Rotate);
+                    }
+
+                    modDoc.Save(tempPath);
+                }
+
+                File.Move(tempPath, fullDest, overwrite: true);
+                return;
+            }
+
             using (var output = new PdfDocument())
             {
                 output.Options.FlateEncodeMode = PdfFlateEncodeMode.BestCompression;
@@ -102,6 +212,7 @@ public sealed class PdfDocumentWriter(IPdfRenderScheduler renderScheduler) : IPd
                     if (pageInfo.HasRedactions)
                     {
                         var outPage = BuildRedactedPage(output, sourcePath, pageInfo, redactionDpi, disposables);
+                        ApplyCropBox(outPage, pageInfo.CropBox);
                         DrawOverlays(outPage, pageInfo, model.Watermark, pageLabel, includeRedactions: false, pageRotation: 0);
                     }
                     else
@@ -117,6 +228,7 @@ public sealed class PdfDocumentWriter(IPdfRenderScheduler renderScheduler) : IPd
                         {
                             outPage.Rotate = PdfPageInfo.NormalizeRotation(outPage.Rotate + pageInfo.RotationDegrees);
                         }
+                        ApplyCropBox(outPage, pageInfo.CropBox);
 
                         if (model.Watermark is not null || pageInfo.Annotations.Count > 0 || pageLabel is not null)
                         {
@@ -385,6 +497,18 @@ public sealed class PdfDocumentWriter(IPdfRenderScheduler renderScheduler) : IPd
         }
 
         gfx.Restore(state);
+    }
+
+    private static void ApplyCropBox(PdfPage page, NormalizedRect? crop)
+    {
+        if (crop is not { Width: > 0.05, Height: > 0.05 } c) return;
+        var w = page.Width.Point;
+        var h = page.Height.Point;
+        var x1 = Math.Clamp(c.X * w, 0, w - 10);
+        var x2 = Math.Clamp(c.Right * w, x1 + 10, w);
+        var y1 = Math.Clamp((1.0 - c.Bottom) * h, 0, h - 10);
+        var y2 = Math.Clamp((1.0 - c.Y) * h, y1 + 10, h);
+        page.CropBox = new PdfRectangle(new XPoint(x1, y1), new XPoint(x2, y2));
     }
 
     private static XColor ParseColor(string hex, double opacity)

@@ -321,12 +321,43 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
         CommitCellEdit(SelectedCell, $"=SUM({colLetter}{startRow + 1}:{colLetter}{endRow + 1})");
     }
 
+    [ObservableProperty]
+    private bool _freezeTopRow = true;
+
+    [RelayCommand]
+    public void ToggleFreezeTopRow() => FreezeTopRow = !FreezeTopRow;
+
+    [RelayCommand]
+    public void ApplyConditionalRule(string preset)
+    {
+        var range = _selection.Start == _selection.End
+            ? new CellRange(new CellAddress(1, SelectedCell.Column), new CellAddress(Math.Max(1, Model.GetUsedBounds().MaxRow), SelectedCell.Column))
+            : _selection;
+        switch (preset)
+        {
+            case "lt0":
+                _session.AddConditionalFormat(new ConditionalFormatRule(range, ConditionalFormatKind.LessThan, 0, "#EF4444", "#F87171"));
+                break;
+            case "gt1000":
+                _session.AddConditionalFormat(new ConditionalFormatRule(range, ConditionalFormatKind.GreaterThan, 1000, "#10B981", "#34D399"));
+                break;
+            case "heatmap":
+                _session.AddConditionalFormat(new ConditionalFormatRule(range, ConditionalFormatKind.ColorScale, 0, "#10B981"));
+                break;
+            case "clear":
+                _session.ClearConditionalFormats();
+                break;
+        }
+        GridVersion++;
+    }
+
     [RelayCommand] public void AddSheet() => _session.AddSheet();
     [RelayCommand] public void DeleteActiveSheet() => _session.DeleteActiveSheet();
 
     public void SelectSheetTab(int index)
     {
         _session.SetActiveSheet(index);
+        _session.Model.RecalculateAll();
         OnPropertyChanged(nameof(Model));
         SelectCell(new CellAddress(0, 0));
     }

@@ -269,16 +269,34 @@ public sealed class WriterToPdfConverter : IDocumentConverter
                 gfx.Dispose();
             }
 
-            // Subtle page footer when multi-page
-            if (doc.PageCount > 1)
+            // Running header, footer, and page numbering
+            var hasHeader = !string.IsNullOrWhiteSpace(model.HeaderText);
+            var hasFooterText = !string.IsNullOrWhiteSpace(model.FooterText);
+            var showNums = model.ShowPageNumbers && (doc.PageCount > 1 || hasFooterText || hasHeader);
+            if (hasHeader || hasFooterText || showNums)
             {
-                var footerFont = new XFont("FolioSans", 8.5, XFontStyleEx.Regular);
-                var footerBrush = new XSolidBrush(XColor.FromArgb(148, 163, 184));
+                var metaFont = new XFont("FolioSans", 8.5, XFontStyleEx.Regular);
+                var metaBrush = new XSolidBrush(XColor.FromArgb(148, 163, 184));
+                var rulePen = new XPen(XColor.FromArgb(226, 232, 240), 0.5);
                 for (var i = 0; i < doc.PageCount; i++)
                 {
                     using var fg = XGraphics.FromPdfPage(doc.Pages[i], XGraphicsPdfPageOptions.Append);
-                    var label = string.Create(CultureInfo.InvariantCulture, $"Page {i + 1} of {doc.PageCount}");
-                    fg.DrawString(label, footerFont, footerBrush, new XRect(marginX, pageH - 34, contentW, 18), XStringFormats.Center);
+                    if (hasHeader)
+                    {
+                        fg.DrawString(model.HeaderText, metaFont, metaBrush, new XRect(marginX, 22, contentW, 16), XStringFormats.CenterRight);
+                        fg.DrawLine(rulePen, marginX, 40, pageW - marginX, 40);
+                    }
+                    if (hasFooterText || showNums)
+                    {
+                        fg.DrawLine(rulePen, marginX, pageH - 42, pageW - marginX, pageH - 42);
+                        if (hasFooterText)
+                            fg.DrawString(model.FooterText, metaFont, metaBrush, new XRect(marginX, pageH - 36, contentW, 18), showNums ? XStringFormats.CenterLeft : XStringFormats.Center);
+                        if (showNums)
+                        {
+                            var label = string.Create(CultureInfo.InvariantCulture, $"Page {i + 1} of {doc.PageCount}");
+                            fg.DrawString(label, metaFont, metaBrush, new XRect(marginX, pageH - 36, contentW, 18), hasFooterText ? XStringFormats.CenterRight : XStringFormats.Center);
+                        }
+                    }
                 }
             }
 

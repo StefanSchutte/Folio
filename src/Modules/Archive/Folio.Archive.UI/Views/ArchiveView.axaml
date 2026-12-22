@@ -29,6 +29,11 @@
           <Button Classes="toolbar" IsVisible="{Binding CanModify}" IsEnabled="{Binding HasSelection}" Command="{Binding DeleteSelectedCommand}" Width="26" Padding="0" ToolTip.Tip="Delete Entry">
             <uiControls:FolioIcon Data="{StaticResource IconTrash}" Size="12" />
           </Button>
+
+          <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" Margin="4,0" />
+          <Button Classes="toolbar" Command="{Binding VerifyIntegrityCommand}" Content="Verify" FontSize="11.5" Padding="8,4" ToolTip.Tip="Verify CRC32 &amp; Decompression Integrity" />
+          <Button Classes="toolbar" Command="{Binding PackFolderCommand}" Content="Pack Folder" FontSize="11.5" Padding="8,4" ToolTip.Tip="Compress a Folder into a New .zip or .tar.gz" />
+          <Button Classes="toolbar" Classes.active="{Binding IsPreviewOpen}" Command="{Binding TogglePreviewCommand}" Content="Preview" FontSize="11.5" Padding="8,4" ToolTip.Tip="Toggle Inline Quick-Preview Pane" />
         </StackPanel>
 
         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
@@ -70,38 +75,65 @@
 
     <Border Grid.Row="3" Background="{DynamicResource FolioBorderBrush}" />
 
-    <!-- Row 4: Entry Table -->
-    <Grid Grid.Row="4" RowDefinitions="30,1,*" Background="{DynamicResource FolioWindowBg}">
-      <Border Grid.Row="0" Background="{DynamicResource FolioChromeBg}" Padding="18,0">
-        <Grid ColumnDefinitions="*,80,90,90,72,140">
-          <TextBlock Grid.Column="0" Text="NAME" FontSize="10" FontWeight="SemiBold" LetterSpacing="0.7" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
-          <TextBlock Grid.Column="1" Text="TYPE" FontSize="10" FontWeight="SemiBold" LetterSpacing="0.7" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
-          <TextBlock Grid.Column="2" Text="SIZE" FontSize="10" FontWeight="SemiBold" LetterSpacing="0.7" VerticalAlignment="Center" HorizontalAlignment="Right" Foreground="{DynamicResource FolioTextMuted}" />
-          <TextBlock Grid.Column="3" Text="PACKED" FontSize="10" FontWeight="SemiBold" LetterSpacing="0.7" VerticalAlignment="Center" HorizontalAlignment="Right" Foreground="{DynamicResource FolioTextMuted}" />
-          <TextBlock Grid.Column="4" Text="SAVED" FontSize="10" FontWeight="SemiBold" LetterSpacing="0.7" VerticalAlignment="Center" HorizontalAlignment="Right" Foreground="{DynamicResource FolioTextMuted}" />
-          <TextBlock Grid.Column="5" Text="MODIFIED" FontSize="10" FontWeight="SemiBold" LetterSpacing="0.7" VerticalAlignment="Center" HorizontalAlignment="Right" Foreground="{DynamicResource FolioTextMuted}" />
+    <!-- Row 4: Entry Table + Collapsible Quick-Preview Pane -->
+    <Grid Grid.Row="4" ColumnDefinitions="*,Auto" Background="{DynamicResource FolioWindowBg}">
+      <Grid Grid.Column="0" RowDefinitions="30,1,*">
+        <Border Grid.Row="0" Background="{DynamicResource FolioChromeBg}" Padding="18,0">
+          <Grid ColumnDefinitions="*,72,82,82,66,130">
+            <TextBlock Grid.Column="0" Text="NAME" FontSize="10" FontWeight="SemiBold" LetterSpacing="0.7" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
+            <TextBlock Grid.Column="1" Text="TYPE" FontSize="10" FontWeight="SemiBold" LetterSpacing="0.7" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
+            <TextBlock Grid.Column="2" Text="SIZE" FontSize="10" FontWeight="SemiBold" LetterSpacing="0.7" VerticalAlignment="Center" HorizontalAlignment="Right" Foreground="{DynamicResource FolioTextMuted}" />
+            <TextBlock Grid.Column="3" Text="PACKED" FontSize="10" FontWeight="SemiBold" LetterSpacing="0.7" VerticalAlignment="Center" HorizontalAlignment="Right" Foreground="{DynamicResource FolioTextMuted}" />
+            <TextBlock Grid.Column="4" Text="SAVED" FontSize="10" FontWeight="SemiBold" LetterSpacing="0.7" VerticalAlignment="Center" HorizontalAlignment="Right" Foreground="{DynamicResource FolioTextMuted}" />
+            <TextBlock Grid.Column="5" Text="MODIFIED" FontSize="10" FontWeight="SemiBold" LetterSpacing="0.7" VerticalAlignment="Center" HorizontalAlignment="Right" Foreground="{DynamicResource FolioTextMuted}" />
+          </Grid>
+        </Border>
+        <Border Grid.Row="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
+        <ListBox Grid.Row="2" ItemsSource="{Binding VisibleEntries}" SelectedItem="{Binding SelectedEntry}"
+                 Background="Transparent" Padding="6,4" DoubleTapped="OnEntryDoubleTapped">
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="models:ArchiveEntryInfo">
+              <Grid ColumnDefinitions="*,72,82,82,66,130" Margin="6,2">
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+                  <uiControls:FolioIcon Data="{StaticResource IconFolder}" Size="14" IsVisible="{Binding IsDirectory}" Stroke="{DynamicResource FolioBadgeArchiveFg}" />
+                  <uiControls:FolioIcon Data="{StaticResource IconFile}" Size="14" IsVisible="{Binding !IsDirectory}" Stroke="{DynamicResource FolioTextSecondary}" />
+                  <TextBlock Text="{Binding Name}" FontSize="12.5" Foreground="{DynamicResource FolioTextPrimary}" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+                <TextBlock Grid.Column="1" Text="{Binding TypeLabel}" FontSize="11.5" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
+                <TextBlock Grid.Column="2" Text="{Binding SizeLabel}" FontSize="11.5" VerticalAlignment="Center" HorizontalAlignment="Right" Foreground="{DynamicResource FolioTextSecondary}" />
+                <TextBlock Grid.Column="3" Text="{Binding CompressedLabel}" FontSize="11.5" VerticalAlignment="Center" HorizontalAlignment="Right" Foreground="{DynamicResource FolioTextSecondary}" />
+                <TextBlock Grid.Column="4" Text="{Binding RatioLabel}" FontSize="11.5" VerticalAlignment="Center" HorizontalAlignment="Right" Foreground="{DynamicResource FolioBadgeSheetsFg}" />
+                <TextBlock Grid.Column="5" Text="{Binding ModifiedLabel}" FontSize="11" VerticalAlignment="Center" HorizontalAlignment="Right" Foreground="{DynamicResource FolioTextMuted}" />
+              </Grid>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </Grid>
+
+      <!-- Inline Quick-Preview Inspector -->
+      <Border Grid.Column="1" Width="360" IsVisible="{Binding IsPreviewOpen}"
+              Background="{DynamicResource FolioSurfaceBg}"
+              BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1,0,0,0">
+        <Grid RowDefinitions="30,1,*">
+          <Border Grid.Row="0" Background="{DynamicResource FolioChromeBg}" Padding="12,0">
+            <TextBlock Text="{Binding PreviewTitle}" FontSize="11" FontWeight="SemiBold"
+                       VerticalAlignment="Center" Foreground="{DynamicResource FolioTextSecondary}"
+                       TextTrimming="CharacterEllipsis" />
+          </Border>
+          <Border Grid.Row="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
+          <ScrollViewer Grid.Row="2" Padding="12">
+            <StackPanel Spacing="10">
+              <Image Source="{Binding PreviewImage}" IsVisible="{Binding HasPreviewImage}"
+                     Stretch="Uniform" MaxHeight="280" />
+              <TextBlock Text="{Binding PreviewText}"
+                         FontFamily="Cascadia Mono, Consolas, Liberation Mono, Menlo, monospace"
+                         FontSize="11.5"
+                         TextWrapping="Wrap"
+                         Foreground="{DynamicResource FolioTextSecondary}" />
+            </StackPanel>
+          </ScrollViewer>
         </Grid>
       </Border>
-      <Border Grid.Row="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
-      <ListBox Grid.Row="2" ItemsSource="{Binding VisibleEntries}" SelectedItem="{Binding SelectedEntry}"
-               Background="Transparent" Padding="6,4" DoubleTapped="OnEntryDoubleTapped">
-        <ListBox.ItemTemplate>
-          <DataTemplate x:DataType="models:ArchiveEntryInfo">
-            <Grid ColumnDefinitions="*,80,90,90,72,140" Margin="6,2">
-              <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
-                <uiControls:FolioIcon Data="{StaticResource IconFolder}" Size="14" IsVisible="{Binding IsDirectory}" Stroke="{DynamicResource FolioBadgeArchiveFg}" />
-                <uiControls:FolioIcon Data="{StaticResource IconFile}" Size="14" IsVisible="{Binding !IsDirectory}" Stroke="{DynamicResource FolioTextSecondary}" />
-                <TextBlock Text="{Binding Name}" FontSize="12.5" Foreground="{DynamicResource FolioTextPrimary}" TextTrimming="CharacterEllipsis" />
-              </StackPanel>
-              <TextBlock Grid.Column="1" Text="{Binding TypeLabel}" FontSize="11.5" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
-              <TextBlock Grid.Column="2" Text="{Binding SizeLabel}" FontSize="11.5" VerticalAlignment="Center" HorizontalAlignment="Right" Foreground="{DynamicResource FolioTextSecondary}" />
-              <TextBlock Grid.Column="3" Text="{Binding CompressedLabel}" FontSize="11.5" VerticalAlignment="Center" HorizontalAlignment="Right" Foreground="{DynamicResource FolioTextSecondary}" />
-              <TextBlock Grid.Column="4" Text="{Binding RatioLabel}" FontSize="11.5" VerticalAlignment="Center" HorizontalAlignment="Right" Foreground="{DynamicResource FolioBadgeSheetsFg}" />
-              <TextBlock Grid.Column="5" Text="{Binding ModifiedLabel}" FontSize="11" VerticalAlignment="Center" HorizontalAlignment="Right" Foreground="{DynamicResource FolioTextMuted}" />
-            </Grid>
-          </DataTemplate>
-        </ListBox.ItemTemplate>
-      </ListBox>
     </Grid>
 
     <Border Grid.Row="5" Background="{DynamicResource FolioBorderSubtleBrush}" />

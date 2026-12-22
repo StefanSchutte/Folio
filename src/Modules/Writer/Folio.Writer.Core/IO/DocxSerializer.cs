@@ -34,6 +34,18 @@ public static class DocxSerializer
         if (!string.IsNullOrWhiteSpace(doc.PackageProperties.Title))
             model.Title = doc.PackageProperties.Title;
 
+        var headerText = doc.MainDocumentPart?.HeaderParts
+            .Select(hp => string.Join(" ", hp.Header?.Descendants<Paragraph>().Select(ExtractParagraphText) ?? []))
+            .FirstOrDefault(t => !string.IsNullOrWhiteSpace(t));
+        if (!string.IsNullOrWhiteSpace(headerText))
+            model.HeaderText = headerText.Trim();
+
+        var footerText = doc.MainDocumentPart?.FooterParts
+            .Select(fp => string.Join(" ", fp.Footer?.Descendants<Paragraph>().Select(ExtractParagraphText) ?? []))
+            .FirstOrDefault(t => !string.IsNullOrWhiteSpace(t));
+        if (!string.IsNullOrWhiteSpace(footerText))
+            model.FooterText = footerText.Trim();
+
         foreach (var child in body.ChildElements)
         {
             switch (child)
@@ -99,9 +111,37 @@ public static class DocxSerializer
                 }
 
                 // A4 page dimensions in twips (1 pt = 20 twips; 595 x 842 pt)
-                body.AppendChild(new SectionProperties(
+                var sectPr = new SectionProperties(
                     new PageSize { Width = 11906U, Height = 16838U },
-                    new PageMargin { Top = 1134, Bottom = 1134, Left = 1134U, Right = 1134U }));
+                    new PageMargin { Top = 1134, Bottom = 1134, Left = 1134U, Right = 1134U });
+
+                if (!string.IsNullOrWhiteSpace(model.HeaderText))
+                {
+                    var headerPart = mainPart.AddNewPart<HeaderPart>();
+                    headerPart.Header = new Header(
+                        new Paragraph(
+                            new ParagraphProperties(new Justification { Val = JustificationValues.Right }),
+                            new Run(
+                                new RunProperties(new Color { Val = "64748B" }, new FontSize { Val = "18" }),
+                                new Text(model.HeaderText) { Space = SpaceProcessingModeValues.Preserve })));
+                    headerPart.Header.Save();
+                    sectPr.PrependChild(new HeaderReference { Type = HeaderFooterValues.Default, Id = mainPart.GetIdOfPart(headerPart) });
+                }
+
+                if (!string.IsNullOrWhiteSpace(model.FooterText))
+                {
+                    var footerPart = mainPart.AddNewPart<FooterPart>();
+                    footerPart.Footer = new Footer(
+                        new Paragraph(
+                            new ParagraphProperties(new Justification { Val = JustificationValues.Center }),
+                            new Run(
+                                new RunProperties(new Color { Val = "64748B" }, new FontSize { Val = "18" }),
+                                new Text(model.FooterText) { Space = SpaceProcessingModeValues.Preserve })));
+                    footerPart.Footer.Save();
+                    sectPr.PrependChild(new FooterReference { Type = HeaderFooterValues.Default, Id = mainPart.GetIdOfPart(footerPart) });
+                }
+
+                body.AppendChild(sectPr);
 
                 mainPart.Document = new Document(body);
                 mainPart.Document.Save();

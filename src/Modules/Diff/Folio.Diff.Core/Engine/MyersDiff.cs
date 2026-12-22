@@ -83,7 +83,7 @@ public static class MyersDiff
             unified.Add(new(DiffLineKind.Unchanged, li + 1, ri + 1, left[li], right[ri]));
         }
 
-        return BuildResult(unified);
+        return BuildResult(unified, opts);
     }
 
     private static List<UnifiedDiffLine> ComputeMyersCore(
@@ -213,7 +213,7 @@ public static class MyersDiff
         return list;
     }
 
-    private static DiffResult BuildResult(List<UnifiedDiffLine> unified)
+    private static DiffResult BuildResult(List<UnifiedDiffLine> unified, DiffOptions opts)
     {
         var sideBySide = new List<SideBySideDiffRow>(unified.Count);
         var hunkRows = new List<int>();
@@ -257,17 +257,113 @@ public static class MyersDiff
             {
                 var hasL = p < removedRun.Count;
                 var hasR = p < addedRun.Count;
+                IReadOnlyList<InlineDiffSpan>? leftSpans = null;
+                IReadOnlyList<InlineDiffSpan>? rightSpans = null;
+                if (hasL && hasR)
+                    (leftSpans, rightSpans) = ComputeInlineSpans(removedRun[p].Text, addedRun[p].Text, opts);
+
                 sideBySide.Add(new(
                     hasL ? removedRun[p].LeftLine : null,
                     hasL ? removedRun[p].Text : string.Empty,
                     hasL ? DiffLineKind.Removed : DiffLineKind.Empty,
                     hasR ? addedRun[p].RightLine : null,
                     hasR ? addedRun[p].Text : string.Empty,
-                    hasR ? DiffLineKind.Added : DiffLineKind.Empty));
+                    hasR ? DiffLineKind.Added : DiffLineKind.Empty,
+                    leftSpans,
+                    rightSpans));
             }
         }
 
         return new DiffResult(unified, sideBySide, hunkRows, added, removed, unchanged);
+    }
+
+    /// <summary>
+    /// Computes word/token-level inline highlights for a paired modified line (like GitHub / VS Code).
+    /// </summary>
+    public static (IReadOnlyList<InlineDiffSpan> Left, IReadOnlyList<InlineDiffSpan> Right) ComputeInlineSpans(
+        string leftLine,
+        string rightLine,
+        DiffOptions? options = null)
+    {
+        var opts = options ?? new DiffOptions();
+        var a = TokenizeLine(leftLine);
+        var b = TokenizeLine(rightLine);
+        if (a.Count == 0 || b.Count == 0 || a.Count > 180 || b.Count > 180)
+            return ([new InlineDiffSpan(leftLine, true)], [new InlineDiffSpan(rightLine, true)]);
+
+        var cmp = opts.IgnoreCase ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        var n = a.Count;
+        var m = b.Count;
+        var dp = new int[n + 1, m + 1];
+        for (var i = n - 1; i >= 0; i--)
+        {
+            for (var j = m - 1; j >= 0; j--)
+            {
+                if (cmp.Equals(a[i], b[j]))
+                    dp[i, j] = dp[i + 1, j + 1] + 1;
+                else
+                    dp[i, j] = Math.Max(dp[i + 1, j], dp[i, j + 1]);
+            }
+        }
+
+        var leftSpans = new List<InlineDiffSpan>();
+        var rightSpans = new List<InlineDiffSpan>();
+        void Append(List<InlineDiffSpan> list, string text, bool changed)
+        {
+            if (list.Count > 0 && list[^1].IsChanged == changed)
+                list[^1] = new InlineDiffSpan(list[^1].Text + text, changed);
+            else
+                list.Add(new InlineDiffSpan(text, changed));
+        }
+
+        int x = 0, y = 0;
+        while (x < n && y < m)
+        {
+            if (cmp.Equals(a[x], b[y]))
+            {
+                Append(leftSpans, a[x], false);
+                Append(rightSpans, b[y], false);
+                x++;
+                y++;
+            }
+            else if (dp[x + 1, y] >= dp[x, y + 1])
+            {
+                Append(leftSpans, a[x++], true);
+            }
+            else
+            {
+                Append(rightSpans, b[y++], true);
+            }
+        }
+        while (x < n) Append(leftSpans, a[x++], true);
+        while (y < m) Append(rightSpans, b[y++], true);
+
+        return (leftSpans, rightSpans);
+    }
+
+    private static List<string> TokenizeLine(string line)
+    {
+        var tokens = new List<string>();
+        var i = 0;
+        while (i < line.Length)
+        {
+            var start = i;
+            var ch = line[i];
+            if (char.IsLetterOrDigit(ch) || ch == '_')
+            {
+                while (i < line.Length && (char.IsLetterOrDigit(line[i]) || line[i] == '_')) i++;
+            }
+            else if (char.IsWhiteSpace(ch))
+            {
+                while (i < line.Length && char.IsWhiteSpace(line[i])) i++;
+            }
+            else
+            {
+                i++;
+            }
+            tokens.Add(line[start..i]);
+        }
+        return tokens;
     }
 
     public static string FormatUnifiedPatch(string leftName, string rightName, DiffResult result, int contextLines = 3)

@@ -1,6 +1,8 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:Folio.Diff.UI.ViewModels"
+             xmlns:models="using:Folio.Diff.Core.Models"
+             xmlns:diffControls="using:Folio.Diff.UI.Controls"
              xmlns:uiControls="using:Folio.UI.Controls"
              x:Class="Folio.Diff.UI.Views.DiffView"
              x:DataType="vm:DiffViewModel">
@@ -28,6 +30,12 @@
           <Button Classes="toolbar" Command="{Binding SwapSidesCommand}" Width="28" Padding="0" ToolTip.Tip="Swap Left &amp; Right">
             <uiControls:FolioIcon Data="{StaticResource IconSwap}" Size="13" />
           </Button>
+          <Button Classes="toolbar" Classes.active="{Binding IsFoldersMode}" Command="{Binding CompareFoldersCommand}" Padding="7,4" ToolTip.Tip="Compare Two Folders Recursively">
+            <StackPanel Orientation="Horizontal" Spacing="4">
+              <uiControls:FolioIcon Data="{StaticResource IconFolder}" Size="12" />
+              <TextBlock Text="Folders" FontSize="11.5" />
+            </StackPanel>
+          </Button>
 
           <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" Margin="4,0" />
 
@@ -53,7 +61,10 @@
         </StackPanel>
 
         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-          <!-- Hunk navigation -->
+          <!-- Hunk navigation & 2-way merge -->
+          <Button Classes="toolbar" Command="{Binding TakeRightHunkCommand}" IsEnabled="{Binding HasHunks}" Content="← Take" FontSize="11" MinHeight="24" Padding="6,2" ToolTip.Tip="Merge Active Hunk Right → Left" />
+          <Button Classes="toolbar" Command="{Binding TakeLeftHunkCommand}" IsEnabled="{Binding HasHunks}" Content="Take →" FontSize="11" MinHeight="24" Padding="6,2" ToolTip.Tip="Merge Active Hunk Left → Right" />
+          <Border Width="1" Height="14" Background="{DynamicResource FolioBorderBrush}" Margin="1,0" />
           <Button Classes="toolbar" Command="{Binding PrevHunkCommand}" IsEnabled="{Binding HasHunks}" Width="24" MinHeight="24" Padding="0" ToolTip.Tip="Previous Change">
             <uiControls:FolioIcon Data="{StaticResource IconChevronUp}" Size="12" />
           </Button>
@@ -138,9 +149,14 @@
                 </Border>
                 <TextBlock Grid.Column="1" Text="{Binding LeftSign}" FontFamily="{StaticResource DiffMonoFont}" FontSize="12"
                            FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{Binding LeftSignFg}" />
-                <TextBlock Grid.Column="2" Text="{Binding LeftText}" FontFamily="{StaticResource DiffMonoFont}" FontSize="12"
-                           VerticalAlignment="Center" Margin="2,2,10,2" Foreground="{DynamicResource FolioTextPrimary}"
-                           TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                <diffControls:DiffHighlightBlock Grid.Column="2"
+                                                 Spans="{Binding LeftSpans}"
+                                                 FallbackText="{Binding LeftText}"
+                                                 IsAddedSide="False"
+                                                 FontFamily="{StaticResource DiffMonoFont}" FontSize="12"
+                                                 VerticalAlignment="Center" Margin="2,2,10,2" Foreground="{DynamicResource FolioTextPrimary}"
+                                                 TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
+                                                 ToolTip.Tip="{Binding LeftText}" />
               </Grid>
 
               <Border Grid.Column="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
@@ -153,9 +169,14 @@
                 </Border>
                 <TextBlock Grid.Column="1" Text="{Binding RightSign}" FontFamily="{StaticResource DiffMonoFont}" FontSize="12"
                            FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{Binding RightSignFg}" />
-                <TextBlock Grid.Column="2" Text="{Binding RightText}" FontFamily="{StaticResource DiffMonoFont}" FontSize="12"
-                           VerticalAlignment="Center" Margin="2,2,10,2" Foreground="{DynamicResource FolioTextPrimary}"
-                           TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                <diffControls:DiffHighlightBlock Grid.Column="2"
+                                                 Spans="{Binding RightSpans}"
+                                                 FallbackText="{Binding RightText}"
+                                                 IsAddedSide="True"
+                                                 FontFamily="{StaticResource DiffMonoFont}" FontSize="12"
+                                                 VerticalAlignment="Center" Margin="2,2,10,2" Foreground="{DynamicResource FolioTextPrimary}"
+                                                 TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
+                                                 ToolTip.Tip="{Binding RightText}" />
               </Grid>
             </Grid>
           </DataTemplate>
@@ -226,6 +247,32 @@
                  Padding="14"
                  TextWrapping="NoWrap"
                  Watermark="Paste or type modified text here..." />
+      </Grid>
+
+      <!-- Recursive Folder Diff View -->
+      <Grid IsVisible="{Binding IsFoldersMode}" RowDefinitions="32,1,*">
+        <Border Grid.Row="0" Background="{DynamicResource FolioChromeBg}" Padding="14,0">
+          <TextBlock Text="{Binding FolderSummaryText}" FontSize="11.5" FontWeight="SemiBold"
+                     VerticalAlignment="Center" Foreground="{DynamicResource FolioTextSecondary}" />
+        </Border>
+        <Border Grid.Row="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
+        <ListBox Grid.Row="2" ItemsSource="{Binding FolderEntries}" SelectedItem="{Binding SelectedFolderEntry}"
+                 Background="Transparent" Padding="6,4" DoubleTapped="OnFolderEntryDoubleTapped">
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="models:FolderDiffEntry">
+              <Grid ColumnDefinitions="90,*,140" Margin="8,3">
+                <Border Grid.Column="0" HorizontalAlignment="Left" Padding="6,2" CornerRadius="4"
+                        Background="{DynamicResource FolioSurfaceBg}" BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1">
+                  <TextBlock Text="{Binding StatusLabel}" FontSize="9.5" FontWeight="Bold" Foreground="{DynamicResource FolioBadgeDiffFg}" />
+                </Border>
+                <TextBlock Grid.Column="1" Text="{Binding RelativePath}" FontFamily="{StaticResource DiffMonoFont}" FontSize="12"
+                           VerticalAlignment="Center" Foreground="{DynamicResource FolioTextPrimary}" TextTrimming="CharacterEllipsis" />
+                <TextBlock Grid.Column="2" Text="{Binding SizeSummary}" FontSize="11" HorizontalAlignment="Right"
+                           VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
+              </Grid>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
       </Grid>
     </Grid>
 

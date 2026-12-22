@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Threading;
 using Folio.Diff.UI.ViewModels;
 
@@ -49,5 +50,13 @@ public partial class DiffView : UserControl
             else if (_vm.IsUnified && index < UnifiedList.ItemCount)
                 UnifiedList.ScrollIntoView(index);
         }, DispatcherPriority.Loaded);
+    }
+
+    private async void OnFolderEntryDoubleTapped(object? sender, TappedEventArgs e)
+    {
+        if (_vm is not null)
+        {
+            try { await _vm.OpenSelectedFolderEntryAsync(); } catch { /* handled in VM */ }
+        }
     }
 }

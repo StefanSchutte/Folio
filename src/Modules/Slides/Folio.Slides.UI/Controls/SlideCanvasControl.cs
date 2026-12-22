@@ -24,6 +24,7 @@ public sealed class SlideCanvasControl : Control, ICustomHitTest
         AvaloniaProperty.Register<SlideCanvasControl, bool>(nameof(IsInteractive), true);
 
     private static readonly IPen SelectionPen = new Pen(new SolidColorBrush(Color.Parse("#2DD4BF")), 1.6, new DashStyle([4, 2], 0));
+    private static readonly IPen SnapGuidePen = new Pen(new SolidColorBrush(Color.Parse("#EC4899")), 1.1, new DashStyle([4, 3], 0));
     private static readonly IBrush HandleBrush = new SolidColorBrush(Color.Parse("#2DD4BF"));
 
     private readonly Dictionary<string, (int Length, Bitmap Bitmap)> _bitmapCache = [];
@@ -31,6 +32,8 @@ public sealed class SlideCanvasControl : Control, ICustomHitTest
     private bool _isResizing;
     private Point _dragStartPtr;
     private (double X, double Y, double W, double H) _dragStartRect;
+    private double? _snapLineX;
+    private double? _snapLineY;
     private DateTime _lastClickUtc;
     private string? _lastClickId;
 
@@ -144,6 +147,14 @@ public sealed class SlideCanvasControl : Control, ICustomHitTest
                 ctx.DrawRectangle(HandleBrush, null, new Rect(r.Right - hs / 2, r.Bottom - hs / 2, hs, hs), 2, 2);
             }
         }
+
+        if (IsInteractive && _dragElement is not null && !_isResizing)
+        {
+            if (_snapLineX is { } sx)
+                ctx.DrawLine(SnapGuidePen, new Point(sx * w, 0), new Point(sx * w, h));
+            if (_snapLineY is { } sy)
+                ctx.DrawLine(SnapGuidePen, new Point(0, sy * h), new Point(w, sy * h));
+        }
     }
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
@@ -225,14 +236,57 @@ public sealed class SlideCanvasControl : Control, ICustomHitTest
         {
             _dragElement.Width = Math.Clamp(_dragStartRect.W + dx, 0.04, 1.0 - _dragStartRect.X);
             _dragElement.Height = Math.Clamp(_dragStartRect.H + dy, 0.03, 1.0 - _dragStartRect.Y);
+            _snapLineX = null;
+            _snapLineY = null;
         }
         else
         {
-            _dragElement.X = Math.Clamp(_dragStartRect.X + dx, 0, Math.Max(0, 1.0 - _dragStartRect.W));
-            _dragElement.Y = Math.Clamp(_dragStartRect.Y + dy, 0, Math.Max(0, 1.0 - _dragStartRect.H));
+            var rawX = Math.Clamp(_dragStartRect.X + dx, 0, Math.Max(0, 1.0 - _dragStartRect.W));
+            var rawY = Math.Clamp(_dragStartRect.Y + dy, 0, Math.Max(0, 1.0 - _dragStartRect.H));
+            (_dragElement.X, _snapLineX) = ComputeMagneticSnap(rawX, _dragElement.Width, isVerticalAxis: false);
+            (_dragElement.Y, _snapLineY) = ComputeMagneticSnap(rawY, _dragElement.Height, isVerticalAxis: true);
         }
         InvalidateVisual();
         e.Handled = true;
+    }
+
+    private (double SnappedPos, double? GuideLine) ComputeMagneticSnap(double pos, double size, bool isVerticalAxis)
+    {
+        const double threshold = 0.012;
+        var targets = new List<double> { 0.5 }; // Always snap to slide center
+        if (Slide is not null)
+        {
+            foreach (var other in Slide.Elements)
+            {
+                if (ReferenceEquals(other, _dragElement)) continue;
+                var oPos = isVerticalAxis ? other.Y : other.X;
+                var oSize = isVerticalAxis ? other.Height : other.Width;
+                targets.Add(oPos);
+                targets.Add(oPos + oSize / 2.0);
+                targets.Add(oPos + oSize);
+            }
+        }
+
+        double bestDelta = threshold;
+        double? bestPos = null;
+        double? bestGuide = null;
+
+        ReadOnlySpan<double> offsets = [0.0, size / 2.0, size];
+        foreach (var target in targets)
+        {
+            foreach (var off in offsets)
+            {
+                var delta = Math.Abs((pos + off) - target);
+                if (delta < bestDelta)
+                {
+                    bestDelta = delta;
+                    bestPos = Math.Clamp(target - off, 0, Math.Max(0, 1.0 - size));
+                    bestGuide = target;
+                }
+            }
+        }
+
+        return (bestPos ?? pos, bestGuide);
     }
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
@@ -247,7 +301,10 @@ public sealed class SlideCanvasControl : Control, ICustomHitTest
         el.Width = _dragStartRect.W;
         el.Height = _dragStartRect.H;
         _dragElement = null;
+        _snapLineX = null;
+        _snapLineY = null;
         e.Pointer.Capture(null);
+        InvalidateVisual();
 
         if (Math.Abs(nx - _dragStartRect.X) > 1e-4 || Math.Abs(ny - _dragStartRect.Y) > 1e-4 ||
             Math.Abs(nw - _dragStartRect.W) > 1e-4 || Math.Abs(nh - _dragStartRect.H) > 1e-4)

@@ -1,5 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
+using System.Text;
+using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -33,7 +35,24 @@ public sealed partial class ArchiveViewModel : ObservableObject, ISessionCommand
     private string _telemetryText = string.Empty;
 
     [ObservableProperty]
-    private string _statusNote = "Double-click a folder to enter, or a file to open it directly in Folio.";
+    private string _statusNote = "Select any file for instant quick-preview, or double-click to open it in Folio.";
+
+    [ObservableProperty]
+    private bool _isPreviewOpen = true;
+
+    [ObservableProperty]
+    private string _previewTitle = "Quick Preview";
+
+    [ObservableProperty]
+    private string _previewText = "Select a text, code, CSV, Markdown, JSON, or image file to preview it inline.";
+
+    [ObservableProperty]
+    private Bitmap? _previewImage;
+
+    [ObservableProperty]
+    private bool _hasPreviewImage;
+
+    private CancellationTokenSource? _previewCts;
 
     public ArchiveViewModel(
         ArchiveDocumentSession session,
@@ -61,6 +80,132 @@ public sealed partial class ArchiveViewModel : ObservableObject, ISessionCommand
     }
 
     partial void OnSearchQueryChanged(string value) => RefreshView();
+
+    partial void OnSelectedEntryChanged(ArchiveEntryInfo? value)
+    {
+        if (IsPreviewOpen)
+            _ = LoadInlinePreviewAsync(value);
+    }
+
+    partial void OnIsPreviewOpenChanged(bool value)
+    {
+        if (value)
+            _ = LoadInlinePreviewAsync(SelectedEntry);
+    }
+
+    [RelayCommand]
+    private void TogglePreview() => IsPreviewOpen = !IsPreviewOpen;
+
+    private async Task LoadInlinePreviewAsync(ArchiveEntryInfo? entry)
+    {
+        _previewCts?.Cancel();
+        _previewCts?.Dispose();
+        _previewCts = new CancellationTokenSource();
+        var ct = _previewCts.Token;
+
+        void ClearImage()
+        {
+            var old = PreviewImage;
+            PreviewImage = null;
+            HasPreviewImage = false;
+            old?.Dispose();
+        }
+
+        if (entry is null)
+        {
+            ClearImage();
+            PreviewTitle = "Quick Preview";
+            PreviewText = "Select any file in the archive to inspect its contents inline.";
+            return;
+        }
+
+        PreviewTitle = entry.Name;
+        if (entry.IsDirectory)
+        {
+            ClearImage();
+            var children = _session.Entries.Count(e => !e.IsDirectory && e.FullName.StartsWith(entry.FullName, StringComparison.Ordinal));
+            PreviewText = string.Create(CultureInfo.InvariantCulture, $"Folder: {entry.FullName}\nContains {children} file(s).\nDouble-click to open folder.");
+            return;
+        }
+
+        try
+        {
+            var ext = entry.Extension;
+            var isImage = ext is ".png" or ".jpg" or ".jpeg" or ".bmp" or ".gif" or ".webp";
+            var maxBytes = isImage ? 4 * 1024 * 1024 : 32768;
+            var bytes = await _session.ReadEntryPreviewAsync(entry, maxBytes, ct);
+            if (ct.IsCancellationRequested) return;
+
+            if (isImage)
+            {
+                using var ms = new MemoryStream(bytes);
+                var bmp = new Bitmap(ms);
+                var old = PreviewImage;
+                PreviewImage = bmp;
+                HasPreviewImage = true;
+                PreviewText = string.Create(CultureInfo.InvariantCulture, $"{bmp.PixelSize.Width} × {bmp.PixelSize.Height} px · {entry.SizeLabel}");
+                old?.Dispose();
+                return;
+            }
+
+            ClearImage();
+            if (Array.IndexOf(bytes, (byte)0) >= 0)
+            {
+                PreviewText = $"Binary file ({entry.TypeLabel}, {entry.SizeLabel}).\nDouble-click to open in Folio or click Extract File.";
+                return;
+            }
+
+            var text = Encoding.UTF8.GetString(bytes);
+            PreviewText = entry.SizeBytes > maxBytes
+                ? text + "\n\n— Preview truncated at 32 KB —"
+                : text;
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            ClearImage();
+            PreviewText = $"Preview unavailable: {ex.Message}";
+        }
+    }
+
+    [RelayCommand]
+    public async Task VerifyIntegrityAsync()
+    {
+        StatusNote = "Verifying archive integrity (CRC32 & stream check)...";
+        try
+        {
+            var res = await _session.VerifyIntegrityAsync();
+            StatusNote = res.IsValid
+                ? string.Create(CultureInfo.InvariantCulture, $"Integrity OK — {res.VerifiedEntries}/{res.TotalEntries} files verified cleanly.")
+                : string.Create(CultureInfo.InvariantCulture, $"Integrity WARNING — {res.FailedEntries.Count} corrupted entry(s): {string.Join(", ", res.FailedEntries.Take(3))}");
+        }
+        catch (Exception ex)
+        {
+            StatusNote = $"Verification failed: {ex.Message}";
+        }
+    }
+
+    [RelayCommand]
+    public async Task PackFolderAsync()
+    {
+        var folder = await _fileDialogService.ShowOpenFolderAsync("Select Folder to Compress");
+        if (string.IsNullOrWhiteSpace(folder)) return;
+        var defaultName = Path.GetFileName(folder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)) + ".zip";
+        var dest = await _fileDialogService.ShowSaveFileAsync(defaultName, ".zip");
+        if (string.IsNullOrWhiteSpace(dest)) return;
+        try
+        {
+            StatusNote = $"Packing {Path.GetFileName(dest)}...";
+            await Task.Run(() => ArchiveService.CreateArchiveFromFolder(folder, dest));
+            StatusNote = $"Created {Path.GetFileName(dest)}";
+            if (_openFileInShell is not null)
+                await _openFileInShell(dest);
+        }
+        catch (Exception ex)
+        {
+            StatusNote = $"Pack failed: {ex.Message}";
+        }
+    }
 
     private void RefreshView()
     {
@@ -227,8 +372,18 @@ public sealed partial class ArchiveViewModel : ObservableObject, ISessionCommand
     public IReadOnlyList<SuiteCommand> GetContextualCommands() =>
     [
         new("archive.extractAll", "Archive: Extract All...", "Archive", null, _ => ExtractAllAsync()),
+        new("archive.verify", "Archive: Verify Integrity (CRC Check)", "Archive", null, _ => VerifyIntegrityAsync()),
+        new("archive.pack", "Archive: Compress Folder to .zip / .tar.gz...", "Archive", null, _ => PackFolderAsync()),
         new("archive.add", "Archive: Add File to ZIP...", "Archive", null, _ => AddFileAsync(), () => CanModify)
     ];
 
-    public void Dispose() => _session.EntriesChanged -= OnEntriesChanged;
+    public void Dispose()
+    {
+        _session.EntriesChanged -= OnEntriesChanged;
+        _previewCts?.Cancel();
+        _previewCts?.Dispose();
+        var old = PreviewImage;
+        PreviewImage = null;
+        old?.Dispose();
+    }
 }

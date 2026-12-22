@@ -9,7 +9,13 @@ public static class SampleWriterFactory
 {
     public static WriterDocumentModel CreateSampleProposal()
     {
-        var model = new WriterDocumentModel { Title = "Project Proposal" };
+        var model = new WriterDocumentModel
+        {
+            Title = "Project Proposal",
+            HeaderText = "Folio Suite · Q3 Modernization Proposal",
+            FooterText = "Confidential · Internal Architecture Review",
+            ShowPageNumbers = true
+        };
         model.Blocks.Add(WriterBlock.Create(WriterBlockKind.Title, "Q3 Platform Modernization Proposal"));
         model.Blocks.Add(WriterBlock.Create(WriterBlockKind.Subtitle, "Prepared with Folio Writer  ·  Standard OpenXML (.docx)  ·  Draft v1.0"));
         model.Blocks.Add(WriterBlock.Create(WriterBlockKind.Divider));
@@ -148,6 +154,9 @@ public sealed class WriterDocumentSession : IDocumentSession
         var snapshot = new WriterDocumentModel
         {
             Title = Path.GetFileNameWithoutExtension(fullDest),
+            HeaderText = Model.HeaderText,
+            FooterText = Model.FooterText,
+            ShowPageNumbers = Model.ShowPageNumbers,
             LineSpacing = Model.LineSpacing
         };
         snapshot.Blocks.AddRange(Model.Blocks.Select(b => b.Clone()));
@@ -167,6 +176,9 @@ public sealed class WriterDocumentSession : IDocumentSession
         var snapshot = new WriterDocumentModel
         {
             Title = Model.Title,
+            HeaderText = Model.HeaderText,
+            FooterText = Model.FooterText,
+            ShowPageNumbers = Model.ShowPageNumbers,
             LineSpacing = Model.LineSpacing
         };
         snapshot.Blocks.AddRange(Model.Blocks.Select(b => b.Clone()));

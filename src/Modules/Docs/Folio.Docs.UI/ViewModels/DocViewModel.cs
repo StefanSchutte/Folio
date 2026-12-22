@@ -62,6 +62,7 @@ public sealed partial class DocViewModel : ObservableObject, ISessionCommandCont
     }
 
     public bool IsDirty => _session.IsDirty;
+    public string? BaseDirectory => string.IsNullOrWhiteSpace(_session.FilePath) ? null : Path.GetDirectoryName(_session.FilePath);
     public bool IsEditorOnly => ViewMode == DocViewMode.Editor;
     public bool IsSplitMode => ViewMode == DocViewMode.Split;
     public bool IsPreviewOnly => ViewMode == DocViewMode.Preview;

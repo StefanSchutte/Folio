@@ -194,6 +194,13 @@ public sealed class DocToPdfConverter(string sourceExtension) : IDocumentConvert
                         y += 6;
                         break;
 
+                    case ImageBlock img:
+                        EnsureSpace(20);
+                        var caption = string.IsNullOrWhiteSpace(img.AltText) ? img.Source : $"{img.AltText} ({img.Source})";
+                        DrawWrappedText($"[Image: {caption}]", new XFont("FolioSans", 9.5, XFontStyleEx.Italic), mutedBrush, margin, contentW, 14);
+                        y += 6;
+                        break;
+
                     case TableBlock tb:
                     {
                         var cols = Math.Max(1, tb.Headers.Count);

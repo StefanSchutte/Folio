@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -183,14 +184,52 @@ public partial class DocView : UserControl
     {
         if (sender is not Button { Tag: int lineIndex }) return;
         var text = EditorBox.Text ?? string.Empty;
-        var pos = 0;
-        var curLine = 0;
-        while (pos < text.Length && curLine < lineIndex)
+        var totalLines = Math.Max(1, text.Split('\n').Length);
+        if (ViewModel?.ShowEditor == true)
         {
-            if (text[pos] == '\n') curLine++;
-            pos++;
+            var pos = 0;
+            var curLine = 0;
+            while (pos < text.Length && curLine < lineIndex)
+            {
+                if (text[pos] == '\n') curLine++;
+                pos++;
+            }
+            EditorBox.CaretIndex = pos;
+            EditorBox.Focus();
         }
-        EditorBox.CaretIndex = pos;
-        EditorBox.Focus();
+        if (ViewModel?.ShowPreview == true && PreviewScroller.ScrollBarMaximum.Y > 0)
+        {
+            var frac = Math.Clamp(lineIndex / (double)totalLines, 0, 1);
+            PreviewScroller.Offset = new Vector(PreviewScroller.Offset.X, frac * PreviewScroller.ScrollBarMaximum.Y);
+        }
+    }
+
+    private void OnPreviewTaskToggled(object? sender, int taskIndex)
+    {
+        if (ViewModel is null) return;
+        var lines = (ViewModel.Content ?? string.Empty).Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+        var seen = 0;
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var trimmed = lines[i].TrimStart();
+            if (trimmed.StartsWith("- [ ] ", StringComparison.Ordinal) ||
+                trimmed.StartsWith("- [x] ", StringComparison.OrdinalIgnoreCase) ||
+                trimmed.StartsWith("* [ ] ", StringComparison.Ordinal) ||
+                trimmed.StartsWith("* [x] ", StringComparison.OrdinalIgnoreCase))
+            {
+                if (seen == taskIndex)
+                {
+                    var bracketIdx = lines[i].IndexOf('[', StringComparison.Ordinal);
+                    if (bracketIdx >= 0 && bracketIdx + 2 < lines[i].Length)
+                    {
+                        var isChecked = lines[i][bracketIdx + 1] is 'x' or 'X';
+                        lines[i] = lines[i][..(bracketIdx + 1)] + (isChecked ? ' ' : 'x') + lines[i][(bracketIdx + 2)..];
+                        ViewModel.Content = string.Join(Environment.NewLine, lines);
+                    }
+                    return;
+                }
+                seen++;
+            }
+        }
     }
 }

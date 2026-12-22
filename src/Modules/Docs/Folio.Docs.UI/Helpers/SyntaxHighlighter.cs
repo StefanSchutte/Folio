@@ -10,11 +10,17 @@ namespace Folio.Docs.UI.Helpers;
 /// </summary>
 public static partial class SyntaxHighlighter
 {
-    private static readonly IBrush KeywordBrush = new SolidColorBrush(Color.Parse("#C084FC"));
-    private static readonly IBrush StringBrush = new SolidColorBrush(Color.Parse("#86EFAC"));
-    private static readonly IBrush CommentBrush = new SolidColorBrush(Color.Parse("#64748B"));
-    private static readonly IBrush NumberBrush = new SolidColorBrush(Color.Parse("#FBBF24"));
-    private static readonly IBrush TypeBrush = new SolidColorBrush(Color.Parse("#67E8F9"));
+    private static readonly IBrush DarkKeywordBrush = new SolidColorBrush(Color.Parse("#C084FC"));
+    private static readonly IBrush DarkStringBrush = new SolidColorBrush(Color.Parse("#86EFAC"));
+    private static readonly IBrush DarkCommentBrush = new SolidColorBrush(Color.Parse("#64748B"));
+    private static readonly IBrush DarkNumberBrush = new SolidColorBrush(Color.Parse("#FBBF24"));
+    private static readonly IBrush DarkTypeBrush = new SolidColorBrush(Color.Parse("#67E8F9"));
+
+    private static readonly IBrush LightKeywordBrush = new SolidColorBrush(Color.Parse("#7C3AED"));
+    private static readonly IBrush LightStringBrush = new SolidColorBrush(Color.Parse("#15803D"));
+    private static readonly IBrush LightCommentBrush = new SolidColorBrush(Color.Parse("#64748B"));
+    private static readonly IBrush LightNumberBrush = new SolidColorBrush(Color.Parse("#B45309"));
+    private static readonly IBrush LightTypeBrush = new SolidColorBrush(Color.Parse("#0E7490"));
 
     private static readonly HashSet<string> CSharpKeywords = new(StringComparer.Ordinal)
     {
@@ -55,8 +61,14 @@ public static partial class SyntaxHighlighter
         "export","echo","cd","ls","mkdir","rm","cp","mv","grep","sed","awk","cat","exit","true","false"
     };
 
-    public static void PopulateInlines(InlineCollection inlines, string code, string? language, IBrush defaultBrush)
+    public static void PopulateInlines(InlineCollection inlines, string code, string? language, IBrush defaultBrush, bool isLightTheme = false)
     {
+        var keywordBrush = isLightTheme ? LightKeywordBrush : DarkKeywordBrush;
+        var stringBrush = isLightTheme ? LightStringBrush : DarkStringBrush;
+        var commentBrush = isLightTheme ? LightCommentBrush : DarkCommentBrush;
+        var numberBrush = isLightTheme ? LightNumberBrush : DarkNumberBrush;
+        var typeBrush = isLightTheme ? LightTypeBrush : DarkTypeBrush;
+
         var lang = (language ?? string.Empty).Trim().ToLowerInvariant();
         if (string.IsNullOrEmpty(code)) return;
 
@@ -95,29 +107,29 @@ public static partial class SyntaxHighlighter
                 if (m.Groups["str"].Success)
                 {
                     var after = code.AsSpan(m.Index + m.Length).TrimStart();
-                    brush = after.Length > 0 && after[0] == ':' ? TypeBrush : StringBrush;
+                    brush = after.Length > 0 && after[0] == ':' ? typeBrush : stringBrush;
                 }
-                else if (m.Groups["num"].Success) brush = NumberBrush;
-                else if (m.Groups["kw"].Success) brush = KeywordBrush;
+                else if (m.Groups["num"].Success) brush = numberBrush;
+                else if (m.Groups["kw"].Success) brush = keywordBrush;
             }
             else if (m.Groups["cmt"].Success)
             {
-                brush = CommentBrush;
+                brush = commentBrush;
             }
             else if (m.Groups["str"].Success)
             {
-                brush = StringBrush;
+                brush = stringBrush;
             }
             else if (m.Groups["num"].Success)
             {
-                brush = NumberBrush;
+                brush = numberBrush;
             }
             else if (m.Groups["id"].Success)
             {
                 if (keywords!.Contains(tok))
-                    brush = KeywordBrush;
+                    brush = keywordBrush;
                 else if (lang is "csharp" or "cs" or "c#" or "ts" or "typescript" && tok.Length > 1 && char.IsUpper(tok[0]))
-                    brush = TypeBrush;
+                    brush = typeBrush;
             }
 
             inlines.Add(new Run(tok) { Foreground = brush });

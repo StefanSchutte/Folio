@@ -73,6 +73,12 @@
               <TextBlock Text="Fit Page" VerticalAlignment="Center" />
             </StackPanel>
           </Button>
+          <Button Classes="toolbar" Classes.active="{Binding IsTwoUpMode}" Command="{Binding ToggleTwoUpCommand}" Padding="7,4" ToolTip.Tip="Two-Up Facing Pages View">
+            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+              <uiControls:FolioIcon Data="{StaticResource IconColumns}" Size="13" />
+              <TextBlock Text="2-Up" FontSize="11.5" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
           <Button Classes="toolbar" Classes.active="{Binding InvertColors}" Command="{Binding ToggleInvertColorsCommand}" Width="28" Padding="0" ToolTip.Tip="Night Reading Mode (Invert Colors)">
             <uiControls:FolioIcon Data="{StaticResource IconContrast}" Size="13" />
           </Button>
@@ -105,6 +111,9 @@
                           Command="{Binding ExportAllPagesPngCommand}" Content="All Pages as PNGs..." />
                   <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
                           Command="{Binding ExtractAllTextCommand}" Content="Extract All Text (.txt)..." />
+                  <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" Margin="2,3" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                          Command="{Binding OptimizePdfCommand}" Content="Optimize / Compress PDF..." />
                 </StackPanel>
               </Flyout>
             </Button.Flyout>
@@ -271,6 +280,36 @@
           </Button>
           <Button Classes="toolbar" Command="{Binding RotateRightCommand}" Width="26" Padding="0" ToolTip.Tip="Rotate Page Right">
             <uiControls:FolioIcon Data="{StaticResource IconRotateCw}" Size="13" />
+          </Button>
+          <Button Classes="toolbar" Command="{Binding TrimPageMarginsCommand}" Width="26" Padding="0" ToolTip.Tip="Trim / Reset 6% Page Margins (CropBox)">
+            <uiControls:FolioIcon Data="{StaticResource IconCrop}" Size="13" />
+          </Button>
+          <Button Classes="toolbar" Classes.active="{Binding HasFormFields}" Padding="7,4" ToolTip.Tip="AcroForm Field Filler">
+            <TextBlock Text="Forms" FontSize="11" />
+            <Button.Flyout>
+              <Flyout Placement="BottomEdgeAlignedRight" FlyoutPresenterClasses="folio-popover">
+                <StackPanel Width="260" Spacing="8">
+                  <TextBlock Text="ACROFORM FIELDS" FontSize="10" FontWeight="Bold" LetterSpacing="0.9" Foreground="{DynamicResource FolioTextMuted}" />
+                  <TextBlock IsVisible="{Binding NoFormFields}"
+                             Text="No interactive AcroForm fields detected in this PDF."
+                             FontSize="11.5" TextWrapping="Wrap" Foreground="{DynamicResource FolioTextMuted}" />
+                  <ScrollViewer IsVisible="{Binding HasFormFields}" MaxHeight="260" VerticalScrollBarVisibility="Auto">
+                    <ItemsControl ItemsSource="{Binding FormFields}">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:PdfFormFieldItem">
+                          <StackPanel Spacing="3" Margin="0,0,0,8">
+                            <TextBlock Text="{Binding Name}" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource FolioTextSecondary}" />
+                            <TextBox IsVisible="{Binding IsTextField}" Classes="compact" Text="{Binding Value}" HorizontalContentAlignment="Left" />
+                            <CheckBox IsVisible="{Binding IsCheckBox}" IsChecked="{Binding IsChecked}" Content="Checked" FontSize="11.5" />
+                          </StackPanel>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </ScrollViewer>
+                  <TextBlock IsVisible="{Binding HasFormFields}" Text="Press Save (Ctrl+S) to commit filled form values." FontSize="10.5" Foreground="{DynamicResource FolioTextMuted}" />
+                </StackPanel>
+              </Flyout>
+            </Button.Flyout>
           </Button>
           <Button Classes="toolbar" Command="{Binding InsertImageStampCommand}" Width="26" Padding="0" ToolTip.Tip="Insert Signature / Image Stamp">
             <uiControls:FolioIcon Data="{StaticResource IconImage}" Size="13" />
@@ -451,16 +490,17 @@
                       HorizontalScrollBarVisibility="Auto"
                       VerticalScrollBarVisibility="Auto"
                       ScrollChanged="OnScrollChanged">
-          <ItemsControl ItemsSource="{Binding Pages}" Margin="0,24,0,48">
+          <ItemsControl ItemsSource="{Binding Pages}" Margin="0,16,0,48" HorizontalAlignment="Center">
             <ItemsControl.ItemsPanel>
               <ItemsPanelTemplate>
-                <StackPanel Spacing="20" HorizontalAlignment="Center" />
+                <WrapPanel Orientation="Horizontal" HorizontalAlignment="Center" MaxWidth="{Binding SpreadMaxWidth}" />
               </ItemsPanelTemplate>
             </ItemsControl.ItemsPanel>
             <ItemsControl.ItemTemplate>
               <DataTemplate x:DataType="vm:PdfPageViewModel">
                 <Border Width="{Binding DisplayWidth}"
                         Height="{Binding DisplayHeight}"
+                        Margin="10,10"
                         Background="White"
                         CornerRadius="2"
                         BoxShadow="0 10 32 0 #55000000"

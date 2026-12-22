@@ -16,7 +16,8 @@ public enum DiffViewMode
 {
     SideBySide,
     Unified,
-    Edit
+    Edit,
+    Folders
 }
 
 public static class DiffBrushes
@@ -69,12 +70,14 @@ public sealed record SideBySideRowItem(
     IBrush LeftBg,
     IBrush LeftGutterBg,
     IBrush LeftSignFg,
+    IReadOnlyList<InlineDiffSpan>? LeftSpans,
     string RightLineLabel,
     string RightSign,
     string RightText,
     IBrush RightBg,
     IBrush RightGutterBg,
-    IBrush RightSignFg)
+    IBrush RightSignFg,
+    IReadOnlyList<InlineDiffSpan>? RightSpans)
 {
     public static SideBySideRowItem From(SideBySideDiffRow row) => new(
         row.LeftLineLabel,
@@ -83,12 +86,14 @@ public sealed record SideBySideRowItem(
         DiffBrushes.BackgroundFor(row.LeftKind),
         DiffBrushes.GutterFor(row.LeftKind),
         DiffBrushes.SignBrushFor(row.LeftKind),
+        row.LeftSpans,
         row.RightLineLabel,
         DiffBrushes.SignFor(row.RightKind),
         row.RightText,
         DiffBrushes.BackgroundFor(row.RightKind),
         DiffBrushes.GutterFor(row.RightKind),
-        DiffBrushes.SignBrushFor(row.RightKind));
+        DiffBrushes.SignBrushFor(row.RightKind),
+        row.RightSpans);
 }
 
 public sealed record UnifiedLineItem(
@@ -133,7 +138,14 @@ public sealed partial class DiffViewModel : ObservableObject, ISessionCommandCon
     [NotifyPropertyChangedFor(nameof(IsSideBySide))]
     [NotifyPropertyChangedFor(nameof(IsUnified))]
     [NotifyPropertyChangedFor(nameof(IsEditMode))]
+    [NotifyPropertyChangedFor(nameof(IsFoldersMode))]
     private DiffViewMode _viewMode = DiffViewMode.SideBySide;
+
+    [ObservableProperty]
+    private FolderDiffEntry? _selectedFolderEntry;
+
+    [ObservableProperty]
+    private string _folderSummaryText = "Pick two folders to compare files recursively.";
 
     [ObservableProperty]
     private bool _ignoreWhitespace;
@@ -174,10 +186,12 @@ public sealed partial class DiffViewModel : ObservableObject, ISessionCommandCon
 
     public ObservableCollection<SideBySideRowItem> SideBySideRows { get; } = [];
     public ObservableCollection<UnifiedLineItem> UnifiedLines { get; } = [];
+    public ObservableCollection<FolderDiffEntry> FolderEntries { get; } = [];
 
     public bool IsSideBySide => ViewMode == DiffViewMode.SideBySide;
     public bool IsUnified => ViewMode == DiffViewMode.Unified;
     public bool IsEditMode => ViewMode == DiffViewMode.Edit;
+    public bool IsFoldersMode => ViewMode == DiffViewMode.Folders;
     public bool HasHunks => _session.Result.HunkRowIndices.Count > 0;
 
     public event EventHandler<int>? ScrollToRowRequested;
@@ -264,6 +278,74 @@ public sealed partial class DiffViewModel : ObservableObject, ISessionCommandCon
 
     [RelayCommand]
     private void SetEditMode() => ViewMode = DiffViewMode.Edit;
+
+    [RelayCommand]
+    private void TakeLeftHunk()
+    {
+        if (!HasHunks) return;
+        var idx = _currentHunkIndex < 0 ? 0 : _currentHunkIndex;
+        if (_session.MergeHunk(idx, leftToRight: true))
+            StatusNote = string.Create(CultureInfo.InvariantCulture, $"Merged hunk {idx + 1} Left → Right (Ctrl+Z to undo).");
+    }
+
+    [RelayCommand]
+    private void TakeRightHunk()
+    {
+        if (!HasHunks) return;
+        var idx = _currentHunkIndex < 0 ? 0 : _currentHunkIndex;
+        if (_session.MergeHunk(idx, leftToRight: false))
+            StatusNote = string.Create(CultureInfo.InvariantCulture, $"Merged hunk {idx + 1} Right → Left (Ctrl+Z to undo).");
+    }
+
+    [RelayCommand]
+    private async Task CompareFoldersAsync()
+    {
+        var leftDir = await _fileDialogService.ShowOpenFolderAsync("Select Left (Original) Folder");
+        if (string.IsNullOrWhiteSpace(leftDir)) return;
+        var rightDir = await _fileDialogService.ShowOpenFolderAsync("Select Right (Modified) Folder");
+        if (string.IsNullOrWhiteSpace(rightDir)) return;
+
+        try
+        {
+            StatusNote = "Comparing folders...";
+            var items = await Task.Run(() => FolderDiffService.Compare(leftDir, rightDir));
+            FolderEntries.Clear();
+            foreach (var it in items)
+                FolderEntries.Add(it);
+
+            var mod = items.Count(i => i.Status == FolderDiffStatus.Modified);
+            var add = items.Count(i => i.Status == FolderDiffStatus.Added);
+            var rem = items.Count(i => i.Status == FolderDiffStatus.Removed);
+            FolderSummaryText = string.Create(CultureInfo.InvariantCulture,
+                $"{Path.GetFileName(leftDir)} ↔ {Path.GetFileName(rightDir)}  ·  {mod} modified · +{add} added · −{rem} removed ({items.Count} total)");
+            ViewMode = DiffViewMode.Folders;
+            StatusNote = "Double-click any file row to inspect its side-by-side diff.";
+        }
+        catch (Exception ex)
+        {
+            StatusNote = $"Folder diff failed: {ex.Message}";
+        }
+    }
+
+    [RelayCommand]
+    public async Task OpenSelectedFolderEntryAsync()
+    {
+        var entry = SelectedFolderEntry;
+        if (entry is null) return;
+        try
+        {
+            var leftText = entry.LeftFullPath is not null ? await Task.Run(() => DiffTextLoader.LoadFileText(entry.LeftFullPath)) : string.Empty;
+            var rightText = entry.RightFullPath is not null ? await Task.Run(() => DiffTextLoader.LoadFileText(entry.RightFullPath)) : string.Empty;
+            _session.SetLeft(entry.RelativePath + " (Left)", leftText, markDirty: false);
+            _session.SetRight(entry.RelativePath + " (Right)", rightText, markDirty: false);
+            ViewMode = DiffViewMode.SideBySide;
+            StatusNote = $"Comparing {entry.RelativePath}";
+        }
+        catch (Exception ex)
+        {
+            StatusNote = $"Could not compare {entry.RelativePath}: {ex.Message}";
+        }
+    }
 
     [RelayCommand]
     private void ToggleIgnoreWhitespace() => IgnoreWhitespace = !IgnoreWhitespace;
@@ -401,6 +483,9 @@ public sealed partial class DiffViewModel : ObservableObject, ISessionCommandCon
     [
         new("diff.openLeft", "Diff: Open Left File...", "Diff", null, _ => OpenLeftFileAsync()),
         new("diff.openRight", "Diff: Open Right File...", "Diff", null, _ => OpenRightFileAsync()),
+        new("diff.folders", "Diff: Compare Two Folders...", "Diff", null, _ => CompareFoldersAsync()),
+        new("diff.mergeRight", "Diff: Merge Current Hunk Left → Right", "Diff", null, _ => { TakeLeftHunk(); return Task.CompletedTask; }, () => HasHunks),
+        new("diff.mergeLeft", "Diff: Merge Current Hunk Right → Left", "Diff", null, _ => { TakeRightHunk(); return Task.CompletedTask; }, () => HasHunks),
         new("diff.swap", "Diff: Swap Left and Right", "Diff", null, _ => { SwapSides(); return Task.CompletedTask; }),
         new("diff.savePatch", "Diff: Export Unified .patch...", "Diff", null, _ => SavePatchAsync())
     ];

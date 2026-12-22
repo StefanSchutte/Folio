@@ -76,6 +76,34 @@ public sealed class PdfDocumentSession : IDocumentSession
         ExecuteEdit(new RotatePageCommand(Model, logicalPageIndex, deltaDegrees), notifyPages: true);
     }
 
+    public void SetPageCrop(int logicalPageIndex, NormalizedRect? cropBox)
+    {
+        if (logicalPageIndex < 0 || logicalPageIndex >= Model.Pages.Count) return;
+        ExecuteEdit(new CropPageCommand(Model, logicalPageIndex, cropBox), notifyPages: true);
+    }
+
+    public void UpdateFormField(string name, string value, bool isChecked)
+    {
+        var field = Model.FormFields.FirstOrDefault(f => string.Equals(f.Name, name, StringComparison.Ordinal));
+        if (field is null) return;
+        if (field.IsCheckBox)
+        {
+            if (field.IsChecked == isChecked) return;
+            field.IsChecked = isChecked;
+        }
+        else
+        {
+            if (string.Equals(field.Value, value, StringComparison.Ordinal)) return;
+            field.Value = value;
+        }
+        field.IsModified = true;
+        _mutationVersion++;
+        StateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public Task<(long BeforeBytes, long AfterBytes)> OptimizeToAsync(string destinationPath, CancellationToken cancellationToken = default)
+        => _writer.OptimizeAsync(Model.FilePath, destinationPath, cancellationToken);
+
     public bool DeletePage(int logicalPageIndex)
     {
         if (Model.Pages.Count <= 1 || logicalPageIndex < 0 || logicalPageIndex >= Model.Pages.Count)
@@ -321,6 +349,8 @@ public sealed class PdfDocumentSession : IDocumentSession
         Model.OwnerPassword = null;
         Model.Bookmarks.Clear();
         Model.Bookmarks.AddRange(reloaded.Bookmarks);
+        Model.FormFields.Clear();
+        Model.FormFields.AddRange(reloaded.FormFields);
         Model.Pages.Clear();
         Model.Pages.AddRange(reloaded.Pages);
 

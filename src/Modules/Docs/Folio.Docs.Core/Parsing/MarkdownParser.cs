@@ -118,6 +118,19 @@ public static class MarkdownParser
                 continue;
             }
 
+            // Standalone image: ![alt](src)
+            if (trimmed.StartsWith("![", StringComparison.Ordinal))
+            {
+                var closeB = trimmed.IndexOf("](", 2, StringComparison.Ordinal);
+                var closeP = closeB > 0 ? trimmed.LastIndexOf(')') : -1;
+                if (closeB > 0 && closeP == trimmed.Length - 1)
+                {
+                    blocks.Add(new ImageBlock(trimmed[2..closeB], trimmed[(closeB + 2)..closeP].Trim()));
+                    i++;
+                    continue;
+                }
+            }
+
             // Bullet list
             if (IsBulletLine(trimmed))
             {

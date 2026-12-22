@@ -160,7 +160,7 @@
                      VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
         </Border>
         <Border Grid.Row="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
-        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <ScrollViewer x:Name="PreviewScroller" Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
           <Border MaxWidth="720"
                   Margin="28,24,28,44"
                   Padding="38,34"
@@ -171,7 +171,10 @@
                   BoxShadow="0 8 28 0 #33000000"
                   HorizontalAlignment="Stretch"
                   VerticalAlignment="Top">
-            <docControls:MarkdownPreviewControl Markdown="{Binding PreviewMarkdown}" />
+            <docControls:MarkdownPreviewControl x:Name="PreviewControl"
+                                                Markdown="{Binding PreviewMarkdown}"
+                                                BaseDirectory="{Binding BaseDirectory}"
+                                                TaskToggled="OnPreviewTaskToggled" />
           </Border>
         </ScrollViewer>
       </Grid>

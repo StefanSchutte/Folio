@@ -53,6 +53,7 @@ public static class DocToHtmlExporter
                     sb.AppendLine("</tbody></table>");
                     break;
                 case CodeBlock cb: sb.AppendLine(inv, $"<pre><code>{WebUtility.HtmlEncode(cb.Code)}</code></pre>"); break;
+                case ImageBlock img: sb.AppendLine(inv, $"<p><img src=\"{WebUtility.HtmlEncode(SanitizeHref(img.Source))}\" alt=\"{WebUtility.HtmlEncode(img.AltText)}\" style=\"max-width:100%;border-radius:8px\"></p>"); break;
                 case HorizontalRuleBlock: sb.AppendLine("<hr>"); break;
             }
         }

@@ -10,6 +10,7 @@ internal enum TokenKind
     Identifier,
     CellRef,
     Colon,
+    Bang,
     Comma,
     LParen,
     RParen,
@@ -111,6 +112,18 @@ internal static class FormulaLexer
                 continue;
             }
 
+            if (ch == '\'')
+            {
+                i++;
+                var start = i;
+                while (i < len && input[i] != '\'') i++;
+                if (i >= len) throw new FormatException("Unterminated sheet name.");
+                var sheetName = input[start..i];
+                i++; // closing '
+                tokens.Add(new Token(TokenKind.Identifier, sheetName));
+                continue;
+            }
+
             if (char.IsAsciiLetter(ch) || ch == '_' || ch == '$')
             {
                 var start = i;
@@ -143,6 +156,7 @@ internal static class FormulaLexer
                 case '^': tokens.Add(new Token(TokenKind.Caret, "^")); i++; break;
                 case '&': tokens.Add(new Token(TokenKind.Amp, "&")); i++; break;
                 case ':': tokens.Add(new Token(TokenKind.Colon, ":")); i++; break;
+                case '!': tokens.Add(new Token(TokenKind.Bang, "!")); i++; break;
                 case ',': tokens.Add(new Token(TokenKind.Comma, ",")); i++; break;
                 case '(': tokens.Add(new Token(TokenKind.LParen, "(")); i++; break;
                 case ')': tokens.Add(new Token(TokenKind.RParen, ")")); i++; break;
@@ -172,6 +186,8 @@ public sealed record StringExpr(string Value) : FormulaExpr;
 public sealed record BoolExpr(bool Value) : FormulaExpr;
 public sealed record CellRefExpr(CellAddress Address) : FormulaExpr;
 public sealed record RangeExpr(CellRange Range) : FormulaExpr;
+public sealed record SheetCellRefExpr(string SheetName, CellAddress Address) : FormulaExpr;
+public sealed record SheetRangeExpr(string SheetName, CellRange Range) : FormulaExpr;
 public sealed record UnaryExpr(string Operator, FormulaExpr Operand) : FormulaExpr;
 public sealed record BinaryExpr(string Operator, FormulaExpr Left, FormulaExpr Right) : FormulaExpr;
 public sealed record CallExpr(string FunctionName, IReadOnlyList<FormulaExpr> Arguments) : FormulaExpr;
@@ -321,6 +337,8 @@ public sealed class FormulaParser
 
             case TokenKind.CellRef:
                 Advance();
+                if (Current.Kind == TokenKind.Bang)
+                    return ParseSheetRef(tok.Text);
                 if (!CellAddress.TryParse(tok.Text, out var start))
                     throw new FormatException($"Invalid cell reference '{tok.Text}'.");
                 if (Current.Kind == TokenKind.Colon)
@@ -337,6 +355,8 @@ public sealed class FormulaParser
 
             case TokenKind.Identifier:
                 Advance();
+                if (Current.Kind == TokenKind.Bang)
+                    return ParseSheetRef(tok.Text);
                 if (tok.Text == "TRUE") return new BoolExpr(true);
                 if (tok.Text == "FALSE") return new BoolExpr(false);
                 if (Current.Kind != TokenKind.LParen)
@@ -368,6 +388,27 @@ public sealed class FormulaParser
             default:
                 throw new FormatException($"Unexpected token '{tok.Text}'.");
         }
+    }
+
+    private FormulaExpr ParseSheetRef(string sheetName)
+    {
+        Advance(); // '!'
+        if (Current.Kind != TokenKind.CellRef)
+            throw new FormatException($"Expected cell reference after '{sheetName}!'.");
+        var startTok = Advance();
+        if (!CellAddress.TryParse(startTok.Text, out var start))
+            throw new FormatException($"Invalid cell reference '{startTok.Text}'.");
+        if (Current.Kind == TokenKind.Colon)
+        {
+            Advance();
+            if (Current.Kind != TokenKind.CellRef)
+                throw new FormatException("Expected cell reference after ':'.");
+            var endTok = Advance();
+            if (!CellAddress.TryParse(endTok.Text, out var end))
+                throw new FormatException($"Invalid cell reference '{endTok.Text}'.");
+            return new SheetRangeExpr(sheetName, new CellRange(start, end));
+        }
+        return new SheetCellRefExpr(sheetName, start);
     }
 
     private Token Advance() => _tokens[_pos++];

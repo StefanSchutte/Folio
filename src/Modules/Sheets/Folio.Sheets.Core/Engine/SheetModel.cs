@@ -18,9 +18,24 @@ public sealed class SheetModel
     private readonly DependencyGraph _graph = new();
 
     public string Name { get; set; } = "Sheet1";
+    public Func<string, CellAddress, CellValue>? ExternalSheetLookup { get; set; }
+    public List<ConditionalFormatRule> ConditionalFormats { get; } = [];
     public int PopulatedCellCount => _raw.Count;
     public double LastRecalcMilliseconds { get; private set; }
     public int LastRecalcCellCount { get; private set; }
+
+    public void RecalculateAll()
+    {
+        var sw = Stopwatch.StartNew();
+        var plan = _graph.BuildRecalcPlan(_raw.Keys);
+        foreach (var cell in plan.OrderedCells)
+            EvaluateSingle(cell);
+        foreach (var cyclicCell in plan.CyclicCells)
+            _values[cyclicCell] = CellValue.FromError("#CYCLE!");
+        sw.Stop();
+        LastRecalcMilliseconds = sw.Elapsed.TotalMilliseconds;
+        LastRecalcCellCount = plan.OrderedCells.Count + plan.CyclicCells.Count;
+    }
 
     public string GetRaw(CellAddress address)
         => _raw.TryGetValue(address, out var raw) ? raw : string.Empty;
@@ -348,7 +363,7 @@ public sealed class SheetModel
 
         if (_asts.TryGetValue(address, out var ast) && ast is not null)
         {
-            _values[address] = FormulaEvaluator.Evaluate(ast, GetValue);
+            _values[address] = FormulaEvaluator.Evaluate(ast, GetValue, ExternalSheetLookup);
             return;
         }
 

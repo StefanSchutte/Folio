@@ -20,6 +20,7 @@ public sealed record TaskListBlock(IReadOnlyList<TaskListItem> Items) : Markdown
 public sealed record TableBlock(IReadOnlyList<string> Headers, IReadOnlyList<IReadOnlyList<string>> Rows) : MarkdownBlock;
 public sealed record CodeBlock(string Language, string Code) : MarkdownBlock;
 public sealed record QuoteBlock(IReadOnlyList<MarkdownInline> Inlines) : MarkdownBlock;
+public sealed record ImageBlock(string AltText, string Source) : MarkdownBlock;
 public sealed record HorizontalRuleBlock : MarkdownBlock;
 
 public sealed record DocumentStats(int Words, int Characters, int Lines, int ReadingMinutes);

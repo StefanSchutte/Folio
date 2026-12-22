@@ -1,4 +1,6 @@
 using Folio.Pdf.Core.Models;
+using PdfSharp.Pdf.AcroForms;
+using PdfSharp.Pdf.IO;
 using UglyToad.PdfPig;
 using UglyToad.PdfPig.Outline;
 
@@ -52,8 +54,49 @@ public sealed class PdfDocumentLoader : IPdfDocumentLoader
                 CollectBookmarks(bookmarks.Roots, 0, model.Bookmarks);
             }
 
+            TryReadAcroFormFields(fullPath, model.FormFields);
+
             return model;
         }, cancellationToken);
+    }
+
+    private static void TryReadAcroFormFields(string fullPath, List<PdfFormFieldInfo> target)
+    {
+        try
+        {
+            using var sharpDoc = PdfReader.Open(fullPath, PdfDocumentOpenMode.Import);
+            var acro = sharpDoc.AcroForm;
+            if (acro is null) return;
+            for (var i = 0; i < acro.Fields.Count; i++)
+            {
+                var field = acro.Fields[i];
+                if (field is null || string.IsNullOrWhiteSpace(field.Name)) continue;
+                if (field is PdfTextField tf)
+                {
+                    target.Add(new PdfFormFieldInfo
+                    {
+                        Name = field.Name,
+                        FieldType = "Text",
+                        Value = tf.Text ?? string.Empty,
+                        IsCheckBox = false
+                    });
+                }
+                else if (field is PdfCheckBoxField cb)
+                {
+                    target.Add(new PdfFormFieldInfo
+                    {
+                        Name = field.Name,
+                        FieldType = "Checkbox",
+                        IsChecked = cb.Checked,
+                        IsCheckBox = true
+                    });
+                }
+            }
+        }
+        catch
+        {
+            // Non-fatal: encrypted or non-AcroForm PDFs still open normally.
+        }
     }
 
     private static void CollectBookmarks(IEnumerable<BookmarkNode> nodes, int level, List<PdfBookmarkItem> acc)

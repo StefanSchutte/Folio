@@ -41,3 +41,11 @@ public sealed record ArchiveStats(
     long TotalSizeBytes,
     long TotalCompressedBytes,
     double SavedPercent);
+
+public sealed record ArchiveVerifyResult(
+    int TotalEntries,
+    int VerifiedEntries,
+    IReadOnlyList<string> FailedEntries)
+{
+    public bool IsValid => FailedEntries.Count == 0;
+}

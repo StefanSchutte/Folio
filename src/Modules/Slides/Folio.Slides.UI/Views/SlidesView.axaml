@@ -224,6 +224,18 @@
                 </StackPanel>
               </StackPanel>
 
+              <TextBlock Text="LAYER ORDER" FontSize="9.5" FontWeight="SemiBold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+              <UniformGrid Columns="2">
+                <Button Classes="toolbar" Command="{Binding BringForwardCommand}" Content="Front ↑"
+                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Margin="0,0,3,0"
+                        BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1" FontSize="11" Padding="6,4"
+                        ToolTip.Tip="Bring Element Forward in Z-Order" />
+                <Button Classes="toolbar" Command="{Binding SendBackwardCommand}" Content="Back ↓"
+                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Margin="3,0,0,0"
+                        BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1" FontSize="11" Padding="6,4"
+                        ToolTip.Tip="Send Element Backward in Z-Order" />
+              </UniformGrid>
+
               <Button Classes="toolbar" Command="{Binding DeleteSelectedElementCommand}" Content="Delete Element"
                       HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
                       BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1" FontSize="11" Padding="6,4" />

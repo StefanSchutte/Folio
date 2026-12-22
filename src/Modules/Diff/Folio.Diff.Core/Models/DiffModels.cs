@@ -39,13 +39,17 @@ public sealed record UnifiedDiffLine(
         : string.Empty;
 }
 
+public sealed record InlineDiffSpan(string Text, bool IsChanged);
+
 public sealed record SideBySideDiffRow(
     int? LeftLine,
     string LeftText,
     DiffLineKind LeftKind,
     int? RightLine,
     string RightText,
-    DiffLineKind RightKind)
+    DiffLineKind RightKind,
+    IReadOnlyList<InlineDiffSpan>? LeftSpans = null,
+    IReadOnlyList<InlineDiffSpan>? RightSpans = null)
 {
     public string LeftLineLabel => LeftLine.HasValue
         ? LeftLine.Value.ToString(CultureInfo.InvariantCulture)
@@ -74,3 +78,40 @@ public sealed record ParsedPatch(
     string RightTitle,
     string LeftText,
     string RightText);
+
+public enum FolderDiffStatus
+{
+    Modified,
+    Added,
+    Removed,
+    Identical
+}
+
+public sealed record FolderDiffEntry(
+    string RelativePath,
+    FolderDiffStatus Status,
+    string? LeftFullPath,
+    string? RightFullPath,
+    long LeftSizeBytes,
+    long RightSizeBytes)
+{
+    public string StatusLabel => Status switch
+    {
+        FolderDiffStatus.Added => "ADDED",
+        FolderDiffStatus.Removed => "REMOVED",
+        FolderDiffStatus.Modified => "MODIFIED",
+        _ => "SAME"
+    };
+
+    public string SizeSummary => Status switch
+    {
+        FolderDiffStatus.Added => $"+{FormatSize(RightSizeBytes)}",
+        FolderDiffStatus.Removed => $"−{FormatSize(LeftSizeBytes)}",
+        FolderDiffStatus.Modified => $"{FormatSize(LeftSizeBytes)} → {FormatSize(RightSizeBytes)}",
+        _ => FormatSize(LeftSizeBytes)
+    };
+
+    private static string FormatSize(long b) => b < 1024
+        ? string.Create(CultureInfo.InvariantCulture, $"{b} B")
+        : string.Create(CultureInfo.InvariantCulture, $"{b / 1024.0:0.0} KB");
+}

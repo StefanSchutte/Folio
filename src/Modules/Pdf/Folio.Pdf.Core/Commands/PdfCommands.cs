@@ -227,3 +227,22 @@ public sealed class UpdateMetadataCommand(PdfDocumentModel model, string? title,
             model.Metadata = _previous;
     }
 }
+
+public sealed class CropPageCommand(PdfDocumentModel model, int pageIndex, NormalizedRect? cropBox) : IUndoableCommand
+{
+    private PdfPageInfo? _previous;
+
+    public string Description => cropBox is null ? $"Reset crop on page {pageIndex + 1}" : $"Crop page {pageIndex + 1}";
+
+    public void Execute()
+    {
+        _previous = model.Pages[pageIndex];
+        model.Pages[pageIndex] = _previous with { CropBox = cropBox };
+    }
+
+    public void Undo()
+    {
+        if (_previous is not null)
+            model.Pages[pageIndex] = _previous;
+    }
+}

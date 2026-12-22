@@ -150,7 +150,8 @@ public sealed record PdfPageInfo(
     double HeightPoints,
     int RotationDegrees = 0,
     string? SourceFilePath = null,
-    string? PageId = null)
+    string? PageId = null,
+    NormalizedRect? CropBox = null)
 {
     public string Id { get; init; } = PageId ?? Guid.NewGuid().ToString("N");
 
@@ -214,6 +215,16 @@ public sealed record PdfSearchMatch(
     string Snippet,
     IReadOnlyList<NormalizedRect> Rects);
 
+public sealed class PdfFormFieldInfo
+{
+    public required string Name { get; init; }
+    public required string FieldType { get; init; }
+    public string Value { get; set; } = string.Empty;
+    public bool IsChecked { get; set; }
+    public bool IsCheckBox { get; init; }
+    public bool IsModified { get; set; }
+}
+
 /// <summary>
 /// Non-destructive in-memory representation of a PDF document.
 /// Reordering, rotating, deleting, inserting, watermarking, annotating, and marking redactions
@@ -238,6 +249,7 @@ public sealed class PdfDocumentModel
     public PdfDocumentMetadata Metadata { get; set; }
     public List<PdfPageInfo> Pages { get; }
     public List<PdfBookmarkItem> Bookmarks { get; } = [];
+    public List<PdfFormFieldInfo> FormFields { get; } = [];
     public PdfWatermarkOptions? Watermark { get; set; }
     public bool AddPageNumbers { get; set; }
     public string? UserPassword { get; set; }

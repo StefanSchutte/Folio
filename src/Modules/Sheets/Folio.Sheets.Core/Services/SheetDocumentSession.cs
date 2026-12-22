@@ -52,9 +52,19 @@ public sealed class SheetDocumentSession : IDocumentSession
     public SheetDocumentSession(IReadOnlyList<SheetModel> sheets, string? filePath = null)
     {
         _sheets = sheets.Count > 0 ? sheets.ToList() : [new SheetModel { Name = "Sheet1" }];
+        foreach (var s in _sheets)
+            s.ExternalSheetLookup = ResolveExternalCell;
+        foreach (var s in _sheets)
+            s.RecalculateAll();
         _filePath = filePath;
         SessionId = Guid.NewGuid().ToString("N");
         CommandHistory = new CommandHistory();
+    }
+
+    private CellValue ResolveExternalCell(string sheetName, CellAddress address)
+    {
+        var target = _sheets.FirstOrDefault(s => string.Equals(s.Name, sheetName, StringComparison.OrdinalIgnoreCase));
+        return target is not null ? target.GetValue(address) : CellValue.FromError("#REF!");
     }
 
     public IReadOnlyList<SheetModel> Sheets => _sheets;
@@ -99,11 +109,25 @@ public sealed class SheetDocumentSession : IDocumentSession
         var nextNum = _sheets.Count + 1;
         while (_sheets.Any(s => string.Equals(s.Name, $"Sheet{nextNum}", StringComparison.OrdinalIgnoreCase)))
             nextNum++;
-        _sheets.Add(new SheetModel { Name = $"Sheet{nextNum}" });
+        var added = new SheetModel { Name = $"Sheet{nextNum}", ExternalSheetLookup = ResolveExternalCell };
+        _sheets.Add(added);
         _activeSheetIndex = _sheets.Count - 1;
         _mutationVersion++;
         CellsChanged?.Invoke(this, EventArgs.Empty);
         StateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void AddConditionalFormat(ConditionalFormatRule rule)
+    {
+        Model.ConditionalFormats.Add(rule);
+        CellsChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void ClearConditionalFormats()
+    {
+        if (Model.ConditionalFormats.Count == 0) return;
+        Model.ConditionalFormats.Clear();
+        CellsChanged?.Invoke(this, EventArgs.Empty);
     }
 
     public bool DeleteActiveSheet()

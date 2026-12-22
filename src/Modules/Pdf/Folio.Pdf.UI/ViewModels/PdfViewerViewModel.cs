@@ -11,6 +11,33 @@ using Folio.UI.Abstractions;
 
 namespace Folio.Pdf.UI.ViewModels;
 
+public sealed partial class PdfFormFieldItem : ObservableObject
+{
+    private readonly Action<string, string, bool> _onChanged;
+
+    [ObservableProperty]
+    private string _value;
+
+    [ObservableProperty]
+    private bool _isChecked;
+
+    public PdfFormFieldItem(PdfFormFieldInfo info, Action<string, string, bool> onChanged)
+    {
+        Name = info.Name;
+        IsCheckBox = info.IsCheckBox;
+        _value = info.Value;
+        _isChecked = info.IsChecked;
+        _onChanged = onChanged;
+    }
+
+    public string Name { get; }
+    public bool IsCheckBox { get; }
+    public bool IsTextField => !IsCheckBox;
+
+    partial void OnValueChanged(string value) => _onChanged(Name, value ?? string.Empty, IsChecked);
+    partial void OnIsCheckedChanged(bool value) => _onChanged(Name, Value ?? string.Empty, value);
+}
+
 public sealed partial class PdfViewerViewModel : ObservableObject, ISessionCommandContributor, IDisposable
 {
     private const double MinZoom = 0.25;
@@ -80,6 +107,10 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
     private bool _invertColors;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SpreadMaxWidth))]
+    private bool _isTwoUpMode;
+
+    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowThumbnailsTab))]
     [NotifyPropertyChangedFor(nameof(ShowOutlineTab))]
     private bool _isOutlineMode;
@@ -144,6 +175,7 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
 
         SyncMetadataFields();
         SyncBookmarks();
+        SyncFormFields();
         RebuildOrSyncPages();
         UpdateTelemetry();
     }
@@ -154,8 +186,19 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
 
     public ObservableCollection<PdfPageViewModel> Pages { get; } = [];
     public ObservableCollection<PdfBookmarkItem> Bookmarks { get; } = [];
+    public ObservableCollection<PdfFormFieldItem> FormFields { get; } = [];
     public bool HasBookmarks => Bookmarks.Count > 0;
     public bool NoBookmarks => Bookmarks.Count == 0;
+    public bool HasFormFields => FormFields.Count > 0;
+    public bool NoFormFields => FormFields.Count == 0;
+    public double SpreadMaxWidth
+    {
+        get
+        {
+            var maxW = Pages.Count > 0 ? Pages.Max(p => p.DisplayWidth) : 800;
+            return IsTwoUpMode ? (maxW * 2.0 + 60.0) : (maxW + 30.0);
+        }
+    }
     public bool ShowThumbnailsTab => !IsOutlineMode;
     public bool ShowOutlineTab => IsOutlineMode;
     public int PageCount => Pages.Count;
@@ -202,6 +245,12 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
     {
         foreach (var page in Pages)
             page.UpdateZoom(value);
+        OnPropertyChanged(nameof(SpreadMaxWidth));
+        ScheduleVisibleRenders(forceCurrentViewport: true);
+    }
+
+    partial void OnIsTwoUpModeChanged(bool value)
+    {
         ScheduleVisibleRenders(forceCurrentViewport: true);
     }
 
@@ -252,6 +301,35 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
     {
         InvertColors = !InvertColors;
         ScheduleVisibleRenders(forceCurrentViewport: true);
+    }
+
+    [RelayCommand]
+    public void ToggleTwoUp() => IsTwoUpMode = !IsTwoUpMode;
+
+    [RelayCommand]
+    public void TrimPageMargins()
+    {
+        if (CurrentPage < 1 || CurrentPage > _session.PageCount) return;
+        var idx = CurrentPage - 1;
+        var existing = _session.Model.Pages[idx].CropBox;
+        var next = existing is null ? new NormalizedRect(0.06, 0.06, 0.88, 0.88) : (NormalizedRect?)null;
+        _session.SetPageCrop(idx, next);
+        TelemetryText = next is not null
+            ? string.Create(CultureInfo.InvariantCulture, $"Cropped 6% margins on page {CurrentPage} (Save to commit)")
+            : string.Create(CultureInfo.InvariantCulture, $"Reset crop on page {CurrentPage}");
+    }
+
+    [RelayCommand]
+    public async Task OptimizePdfAsync()
+    {
+        var baseName = Path.GetFileNameWithoutExtension(FileName);
+        var dest = await _fileDialogService.ShowSaveFileAsync($"{baseName}_optimized.pdf", ".pdf");
+        if (string.IsNullOrWhiteSpace(dest)) return;
+        var (before, after) = await _session.OptimizeToAsync(dest);
+        var savedPct = before > 0 ? Math.Round((before - after) * 100.0 / before) : 0;
+        TelemetryText = string.Create(CultureInfo.InvariantCulture, $"Optimized: {FormatBytes(before)} → {FormatBytes(after)} ({savedPct:0}% saved)");
+        if (_openFileInShell is not null)
+            await _openFileInShell(dest);
     }
 
     [RelayCommand]
@@ -778,8 +856,19 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
         NotifySessionState();
         SyncMetadataFields();
         SyncBookmarks();
+        SyncFormFields();
+        OnPropertyChanged(nameof(SpreadMaxWidth));
         UpdatePageNumberFooters();
         ScheduleVisibleRenders(forceCurrentViewport: true);
+    }
+
+    private void SyncFormFields()
+    {
+        FormFields.Clear();
+        foreach (var f in _session.Model.FormFields)
+            FormFields.Add(new PdfFormFieldItem(f, (name, val, chk) => _session.UpdateFormField(name, val, chk)));
+        OnPropertyChanged(nameof(HasFormFields));
+        OnPropertyChanged(nameof(NoFormFields));
     }
 
     private void SyncMetadataFields()
@@ -822,25 +911,51 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
         var centerPage = CurrentPage;
         var bestOverlap = -1.0;
 
-        for (var i = 0; i < Pages.Count; i++)
+        if (IsTwoUpMode)
         {
-            var page = Pages[i];
-            var pageTop = y;
-            var pageBottom = y + page.DisplayHeight;
-
-            var overlap = Math.Min(viewBottom, pageBottom) - Math.Max(viewTop, pageTop);
-            if (overlap > 0)
+            for (var i = 0; i < Pages.Count; i += 2)
             {
-                if (i < first) first = i;
-                if (i > last) last = i;
-                if (overlap > bestOverlap)
+                var rowH = Pages[i].DisplayHeight;
+                if (i + 1 < Pages.Count) rowH = Math.Max(rowH, Pages[i + 1].DisplayHeight);
+                var rowTop = y;
+                var rowBottom = y + rowH;
+                var overlap = Math.Min(viewBottom, rowBottom) - Math.Max(viewTop, rowTop);
+                if (overlap > 0)
                 {
-                    bestOverlap = overlap;
-                    centerPage = i + 1;
+                    if (i < first) first = i;
+                    var endIdx = Math.Min(i + 1, Pages.Count - 1);
+                    if (endIdx > last) last = endIdx;
+                    if (overlap > bestOverlap)
+                    {
+                        bestOverlap = overlap;
+                        centerPage = i + 1;
+                    }
                 }
+                y = rowBottom + PageVerticalSpacing;
             }
+        }
+        else
+        {
+            for (var i = 0; i < Pages.Count; i++)
+            {
+                var page = Pages[i];
+                var pageTop = y;
+                var pageBottom = y + page.DisplayHeight;
 
-            y = pageBottom + PageVerticalSpacing;
+                var overlap = Math.Min(viewBottom, pageBottom) - Math.Max(viewTop, pageTop);
+                if (overlap > 0)
+                {
+                    if (i < first) first = i;
+                    if (i > last) last = i;
+                    if (overlap > bestOverlap)
+                    {
+                        bestOverlap = overlap;
+                        centerPage = i + 1;
+                    }
+                }
+
+                y = pageBottom + PageVerticalSpacing;
+            }
         }
 
         if (last < first)
@@ -919,7 +1034,10 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
         new("pdf.zoomOut", "Zoom Out", "PDF", "Ctrl+-", _ => { ZoomOut(); return Task.CompletedTask; }),
         new("pdf.zoomReset", "Reset Zoom (100%)", "PDF", "Ctrl+0", _ => { ResetZoom(); return Task.CompletedTask; }),
         new("pdf.fitWidth", "Fit Page Width", "PDF", null, _ => { FitWidth(); return Task.CompletedTask; }),
-        new("pdf.fitPage", "Fit Whole Page", "PDF", null, _ => { FitPage(); return Task.CompletedTask; })
+        new("pdf.fitPage", "Fit Whole Page", "PDF", null, _ => { FitPage(); return Task.CompletedTask; }),
+        new("pdf.twoUp", "PDF: Toggle 2-Up Facing Pages", "PDF", null, _ => { ToggleTwoUp(); return Task.CompletedTask; }),
+        new("pdf.trimMargins", "PDF: Trim / Reset Current Page Margins", "PDF", null, _ => { TrimPageMargins(); return Task.CompletedTask; }),
+        new("pdf.optimize", "PDF: Optimize & Compress Copy...", "PDF", null, _ => OptimizePdfAsync())
     ];
 
     private static string DescribePaperSize(double w, double h)

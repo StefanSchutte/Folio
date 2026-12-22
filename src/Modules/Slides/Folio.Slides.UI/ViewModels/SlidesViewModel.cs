@@ -283,6 +283,42 @@ public sealed partial class SlidesViewModel : ObservableObject, ISessionCommandC
     }
 
     [RelayCommand]
+    public void BringForward()
+    {
+        var id = SelectedElementId;
+        if (string.IsNullOrEmpty(id)) return;
+        var slideIdx = ActiveSlideIndex;
+        var list = _session.Model.Slides[slideIdx].Elements;
+        var i = list.FindIndex(e => e.Id == id);
+        if (i < 0 || i >= list.Count - 1) return;
+        _session.ExecuteEdit("Bring Forward", () =>
+        {
+            var els = _session.Model.Slides[slideIdx].Elements;
+            var cur = els.FindIndex(e => e.Id == id);
+            if (cur >= 0 && cur < els.Count - 1)
+                (els[cur], els[cur + 1]) = (els[cur + 1], els[cur]);
+        });
+    }
+
+    [RelayCommand]
+    public void SendBackward()
+    {
+        var id = SelectedElementId;
+        if (string.IsNullOrEmpty(id)) return;
+        var slideIdx = ActiveSlideIndex;
+        var list = _session.Model.Slides[slideIdx].Elements;
+        var i = list.FindIndex(e => e.Id == id);
+        if (i <= 0) return;
+        _session.ExecuteEdit("Send Backward", () =>
+        {
+            var els = _session.Model.Slides[slideIdx].Elements;
+            var cur = els.FindIndex(e => e.Id == id);
+            if (cur > 0)
+                (els[cur], els[cur - 1]) = (els[cur - 1], els[cur]);
+        });
+    }
+
+    [RelayCommand]
     public void DeleteSelectedElement()
     {
         var id = SelectedElementId;
@@ -406,6 +442,8 @@ public sealed partial class SlidesViewModel : ObservableObject, ISessionCommandC
         new("slides.add", "Slides: New Slide", "Slides", null, _ => { AddSlide(); return Task.CompletedTask; }),
         new("slides.text", "Slides: Insert Text Box", "Slides", null, _ => { AddText(); return Task.CompletedTask; }),
         new("slides.box", "Slides: Insert Card / Shape", "Slides", null, _ => { AddRectangle(); return Task.CompletedTask; }),
+        new("slides.bringForward", "Slides: Bring Element Forward", "Slides", null, _ => { BringForward(); return Task.CompletedTask; }),
+        new("slides.sendBackward", "Slides: Send Element Backward", "Slides", null, _ => { SendBackward(); return Task.CompletedTask; }),
         new("slides.exportPdf", "Export Presentation to PDF...", "Slides", null, _ => ExportPdfAsync())
     ];
 

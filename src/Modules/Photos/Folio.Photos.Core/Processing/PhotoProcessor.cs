@@ -62,7 +62,9 @@ public static class PhotoProcessor
 
             using var paint = new SKPaint { IsAntialias = true };
             SKColorFilter? colorFilter = null;
-            SKImageFilter? imageFilter = null;
+            SKImageFilter? blurFilter = null;
+            SKImageFilter? sharpenFilter = null;
+            SKImageFilter? composedFilter = null;
             try
             {
                 if (!adjustments.IsIdentity)
@@ -70,21 +72,62 @@ public static class PhotoProcessor
                     var matrix = BuildColorMatrix(adjustments);
                     colorFilter = SKColorFilter.CreateColorMatrix(matrix);
                     paint.ColorFilter = colorFilter;
+                    if (adjustments.Sharpen >= 0.01f)
+                    {
+                        var s = adjustments.Sharpen * 1.25f;
+                        float[] kernel =
+                        [
+                            0f, -s, 0f,
+                            -s, 1f + 4f * s, -s,
+                            0f, -s, 0f
+                        ];
+                        sharpenFilter = SKImageFilter.CreateMatrixConvolution(
+                            new SKSizeI(3, 3), kernel, 1f, 0f, new SKPointI(1, 1), SKShaderTileMode.Clamp, false);
+                    }
                     if (adjustments.BlurSigma >= 0.05f)
                     {
-                        imageFilter = SKImageFilter.CreateBlur(adjustments.BlurSigma, adjustments.BlurSigma, SKShaderTileMode.Clamp);
-                        paint.ImageFilter = imageFilter;
+                        blurFilter = SKImageFilter.CreateBlur(adjustments.BlurSigma, adjustments.BlurSigma, SKShaderTileMode.Clamp);
+                    }
+
+                    if (blurFilter is not null && sharpenFilter is not null)
+                    {
+                        composedFilter = SKImageFilter.CreateCompose(blurFilter, sharpenFilter);
+                        paint.ImageFilter = composedFilter;
+                    }
+                    else
+                    {
+                        paint.ImageFilter = blurFilter ?? sharpenFilter;
                     }
                 }
 
                 using var img = SKImage.FromBitmap(source);
                 canvas.DrawImage(img, 0, 0, new SKSamplingOptions(SKFilterMode.Linear), paint);
+
+                if (adjustments.Vignette >= 0.01f)
+                {
+                    canvas.ResetMatrix();
+                    var cx = outW / 2f;
+                    var cy = outH / 2f;
+                    var radius = MathF.Sqrt(cx * cx + cy * cy);
+                    var alpha = (byte)Math.Clamp((int)MathF.Round(adjustments.Vignette * 215f), 0, 235);
+                    using var vigShader = SKShader.CreateRadialGradient(
+                        new SKPoint(cx, cy),
+                        MathF.Max(1f, radius),
+                        [SKColors.Transparent, new SKColor(0, 0, 0, alpha)],
+                        [0.42f, 1.0f],
+                        SKShaderTileMode.Clamp);
+                    using var vigPaint = new SKPaint { Shader = vigShader, IsAntialias = true };
+                    canvas.DrawRect(0, 0, outW, outH, vigPaint);
+                }
+
                 canvas.Flush();
             }
             finally
             {
                 colorFilter?.Dispose();
-                imageFilter?.Dispose();
+                composedFilter?.Dispose();
+                blurFilter?.Dispose();
+                sharpenFilter?.Dispose();
             }
             return result;
         }
@@ -120,6 +163,118 @@ public static class PhotoProcessor
         using var img = SKImage.FromBitmap(source);
         canvas.DrawImage(img, new SKRect(0, 0, w, h), new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
         return resized;
+    }
+
+    public static PhotoAdjustments AutoEnhance(SKBitmap bitmap)
+    {
+        var hist = new int[256];
+        var w = bitmap.Width;
+        var h = bitmap.Height;
+        var step = Math.Max(1, (int)Math.Sqrt((w * (double)h) / 30000.0));
+        var ptr = bitmap.GetPixels();
+        var stride = bitmap.RowBytes;
+        var rowBuf = new byte[w * 4];
+        var total = 0;
+
+        for (var y = 0; y < h; y += step)
+        {
+            Marshal.Copy(ptr + y * stride, rowBuf, 0, rowBuf.Length);
+            for (var x = 0; x < w; x += step)
+            {
+                var off = x * 4;
+                if (rowBuf[off + 3] < 16) continue;
+                var lum = Math.Clamp((int)(0.2126 * rowBuf[off + 2] + 0.7152 * rowBuf[off + 1] + 0.0722 * rowBuf[off]), 0, 255);
+                hist[lum]++;
+                total++;
+            }
+        }
+
+        if (total == 0) return PhotoAdjustments.Identity;
+
+        var lowCut = (int)(total * 0.02);
+        var highCut = (int)(total * 0.98);
+        int acc = 0, pLow = 0, pHigh = 255;
+        for (var i = 0; i < 256; i++)
+        {
+            acc += hist[i];
+            if (acc >= lowCut) { pLow = i; break; }
+        }
+        acc = 0;
+        for (var i = 0; i < 256; i++)
+        {
+            acc += hist[i];
+            if (acc >= highCut) { pHigh = i; break; }
+        }
+
+        var span = Math.Max(20, pHigh - pLow);
+        var mid = (pLow + pHigh) / 2.0f;
+        var brightness = Math.Clamp((128f - mid) / 255f * 0.55f, -0.35f, 0.35f);
+        var contrast = Math.Clamp((220f - span) / 255f * 0.65f, 0.06f, 0.42f);
+        return new PhotoAdjustments(
+            Brightness: MathF.Round(brightness, 2),
+            Contrast: MathF.Round(contrast, 2),
+            Saturation: 0.12f,
+            Sharpen: 0.18f);
+    }
+
+    public static SKBitmap ApplyPrivacyBlurRect(SKBitmap source, PhotoCropRect rect)
+    {
+        var copy = CloneBitmap(source);
+        var x = Math.Clamp((int)Math.Round(rect.X * source.Width), 0, source.Width - 1);
+        var y = Math.Clamp((int)Math.Round(rect.Y * source.Height), 0, source.Height - 1);
+        var w = Math.Clamp((int)Math.Round(rect.Width * source.Width), 1, source.Width - x);
+        var h = Math.Clamp((int)Math.Round(rect.Height * source.Height), 1, source.Height - y);
+
+        var blockSize = Math.Max(10, Math.Min(w, h) / 10);
+        var tinyW = Math.Max(2, w / blockSize);
+        var tinyH = Math.Max(2, h / blockSize);
+
+        using var region = Crop(source, rect);
+        using var tiny = Resize(region, tinyW, tinyH);
+        using var canvas = new SKCanvas(copy);
+        using var tinyImg = SKImage.FromBitmap(tiny);
+        canvas.DrawImage(tinyImg, new SKRect(x, y, x + w, y + h), new SKSamplingOptions(SKFilterMode.Nearest));
+        canvas.Flush();
+        return copy;
+    }
+
+    public static int BatchConvertFolder(string sourceFolder, string destFolder, string targetExt, int? maxWidth = null, CancellationToken cancellationToken = default)
+    {
+        if (!Directory.Exists(sourceFolder))
+            throw new DirectoryNotFoundException($"Source folder not found: {sourceFolder}");
+
+        Directory.CreateDirectory(destFolder);
+        var ext = "." + targetExt.TrimStart('.').ToLowerInvariant();
+        var supported = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".png", ".jpg", ".jpeg", ".webp", ".bmp" };
+        var count = 0;
+
+        foreach (var file in Directory.EnumerateFiles(sourceFolder))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!supported.Contains(Path.GetExtension(file))) continue;
+
+            using var bmp = LoadBitmap(file);
+            SKBitmap output = bmp;
+            var disposeOutput = false;
+            if (maxWidth is > 0 && bmp.Width > maxWidth.Value)
+            {
+                var targetH = Math.Max(1, (int)Math.Round(bmp.Height * (maxWidth.Value / (double)bmp.Width)));
+                output = Resize(bmp, maxWidth.Value, targetH);
+                disposeOutput = true;
+            }
+            try
+            {
+                var outPath = Path.Combine(destFolder, Path.GetFileNameWithoutExtension(file) + ext);
+                EncodeToFile(output, outPath);
+                count++;
+            }
+            finally
+            {
+                if (disposeOutput) output.Dispose();
+            }
+        }
+
+        return count;
     }
 
     public static PhotoFrame ToFrame(SKBitmap bitmap)

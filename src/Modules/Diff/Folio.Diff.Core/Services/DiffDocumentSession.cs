@@ -95,6 +95,78 @@ public sealed class DiffDocumentSession : IDocumentSession
         StateChanged?.Invoke(this, EventArgs.Empty);
     }
 
+    /// <summary>
+    /// 2-way merges a single change hunk from Left->Right or Right->Left with full Undo/Redo support.
+    /// </summary>
+    public bool MergeHunk(int hunkIndex, bool leftToRight)
+    {
+        var hunks = Result.HunkRowIndices;
+        if (hunkIndex < 0 || hunkIndex >= hunks.Count)
+            return false;
+
+        var startRow = hunks[hunkIndex];
+        var rows = Result.SideBySide;
+        var endRow = startRow;
+        while (endRow < rows.Count && rows[endRow].IsChange)
+            endRow++;
+
+        var beforeLeft = LeftText;
+        var beforeRight = RightText;
+
+        var rebuilt = new List<string>(rows.Count);
+        for (var i = 0; i < rows.Count; i++)
+        {
+            var r = rows[i];
+            var inTargetHunk = i >= startRow && i < endRow;
+            if (leftToRight)
+            {
+                if (inTargetHunk)
+                {
+                    if (r.LeftKind != DiffLineKind.Empty)
+                        rebuilt.Add(r.LeftText);
+                }
+                else if (r.RightKind != DiffLineKind.Empty)
+                {
+                    rebuilt.Add(r.RightText);
+                }
+            }
+            else
+            {
+                if (inTargetHunk)
+                {
+                    if (r.RightKind != DiffLineKind.Empty)
+                        rebuilt.Add(r.RightText);
+                }
+                else if (r.LeftKind != DiffLineKind.Empty)
+                {
+                    rebuilt.Add(r.LeftText);
+                }
+            }
+        }
+
+        var targetOriginal = leftToRight ? beforeRight : beforeLeft;
+        var eol = targetOriginal.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+        var merged = string.Join(eol, rebuilt);
+        var afterLeft = leftToRight ? beforeLeft : merged;
+        var afterRight = leftToRight ? merged : beforeRight;
+
+        CommandHistory.Execute(new DiffMergeCommand(
+            leftToRight ? "Merge hunk Left → Right" : "Merge hunk Right → Left",
+            () => { LeftText = afterLeft; RightText = afterRight; Recompute(markDirty: true); },
+            () => { LeftText = beforeLeft; RightText = beforeRight; Recompute(markDirty: true); }));
+        return true;
+    }
+
+    public bool Undo() => CommandHistory.Undo();
+    public bool Redo() => CommandHistory.Redo();
+
+    private sealed class DiffMergeCommand(string description, Action exec, Action undo) : IUndoableCommand
+    {
+        public string Description { get; } = description;
+        public void Execute() => exec();
+        public void Undo() => undo();
+    }
+
     public string ToUnifiedPatch() => MyersDiff.FormatUnifiedPatch(LeftTitle, RightTitle, Result);
 
     public async Task SaveAsync(CancellationToken cancellationToken = default)

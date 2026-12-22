@@ -231,6 +231,7 @@
             </StackPanel>
           </Button>
           <Button Classes="toolbar" Command="{Binding InsertDividerCommand}" Content="Divider" FontSize="11" MinHeight="24" Padding="8,2" />
+          <Button Classes="toolbar" Command="{Binding InsertTocCommand}" Content="TOC" FontSize="11" MinHeight="24" Padding="8,2" ToolTip.Tip="Generate Table of Contents from Headings" />
 
           <StackPanel Orientation="Horizontal" Spacing="3" IsVisible="{Binding IsActiveTable}" Margin="8,0,0,0">
             <Border Width="1" Height="14" Background="{DynamicResource FolioBorderBrush}" Margin="0,0,5,0" />
@@ -266,13 +267,25 @@
       <Border Width="794"
               MinHeight="1040"
               Margin="36,28,36,48"
-              Padding="62,56"
+              Padding="62,36,62,36"
               Background="#FFFFFF"
               CornerRadius="2"
               BoxShadow="0 10 36 0 #44000000"
               HorizontalAlignment="Center"
               VerticalAlignment="Top">
-        <ItemsControl x:Name="BlocksHost" ItemsSource="{Binding Blocks}">
+        <Grid RowDefinitions="Auto,*,Auto">
+          <!-- Running Page Header -->
+          <Border Grid.Row="0" BorderBrush="#E2E8F0" BorderThickness="0,0,0,1" Padding="0,0,0,6" Margin="0,0,0,20">
+            <TextBox Classes="writer-block"
+                     Text="{Binding HeaderText}"
+                     Watermark="Running header (exported to .docx &amp; PDF)..."
+                     AcceptsReturn="False"
+                     FontSize="10.5"
+                     Foreground="#64748B"
+                     TextAlignment="Right" />
+          </Border>
+
+          <ItemsControl Grid.Row="1" x:Name="BlocksHost" ItemsSource="{Binding Blocks}">
           <ItemsControl.ItemTemplate>
             <DataTemplate x:DataType="vm:WriterBlockViewModel">
               <Border Classes="block-host"
@@ -353,6 +366,22 @@
             </DataTemplate>
           </ItemsControl.ItemTemplate>
         </ItemsControl>
+
+          <!-- Running Page Footer & Page Number Toggle -->
+          <Border Grid.Row="2" BorderBrush="#E2E8F0" BorderThickness="0,1,0,0" Padding="0,8,0,0" Margin="0,28,0,0">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+              <TextBox Grid.Column="0" Classes="writer-block"
+                       Text="{Binding FooterText}"
+                       Watermark="Running footer..."
+                       AcceptsReturn="False"
+                       FontSize="10.5"
+                       Foreground="#64748B" />
+              <CheckBox Grid.Column="1" IsChecked="{Binding ShowPageNumbers}"
+                        Content="Page #" FontSize="10.5" Foreground="#64748B" VerticalAlignment="Center"
+                        ToolTip.Tip="Include Page X of Y numbering in exported PDF" />
+            </Grid>
+          </Border>
+        </Grid>
       </Border>
     </ScrollViewer>
     <!-- Floating Find & Replace Bar (Ctrl+F) -->

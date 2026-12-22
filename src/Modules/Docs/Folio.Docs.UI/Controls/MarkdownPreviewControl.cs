@@ -2,28 +2,39 @@ using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
+using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Styling;
 using Folio.Docs.Core.Models;
 using Folio.Docs.Core.Parsing;
 
 namespace Folio.Docs.UI.Controls;
 
 /// <summary>
-/// Renders a parsed Markdown AST into crisp, theme-aware Avalonia typography controls.
+/// Renders a parsed Markdown AST into crisp, theme-aware Avalonia typography controls
+/// with interactive checkboxes, theme-adaptive syntax highlighting, and local images.
 /// </summary>
 public sealed class MarkdownPreviewControl : StackPanel
 {
     public static readonly StyledProperty<string> MarkdownProperty =
         AvaloniaProperty.Register<MarkdownPreviewControl, string>(nameof(Markdown), string.Empty);
 
+    public static readonly StyledProperty<string?> BaseDirectoryProperty =
+        AvaloniaProperty.Register<MarkdownPreviewControl, string?>(nameof(BaseDirectory));
+
     private static readonly FontFamily MonoFont = new("Cascadia Code, Consolas, Menlo, DejaVu Sans Mono, monospace");
+    private readonly List<Bitmap> _loadedImages = [];
 
     public MarkdownPreviewControl()
     {
         Spacing = 12;
         ActualThemeVariantChanged += (_, _) => Rebuild();
+        DetachedFromVisualTree += (_, _) => DisposeImages();
     }
+
+    public event EventHandler<int>? TaskToggled;
 
     public string Markdown
     {
@@ -31,16 +42,31 @@ public sealed class MarkdownPreviewControl : StackPanel
         set => SetValue(MarkdownProperty, value);
     }
 
+    public string? BaseDirectory
+    {
+        get => GetValue(BaseDirectoryProperty);
+        set => SetValue(BaseDirectoryProperty, value);
+    }
+
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
-        if (change.Property == MarkdownProperty)
+        if (change.Property == MarkdownProperty || change.Property == BaseDirectoryProperty)
             Rebuild();
+    }
+
+    private void DisposeImages()
+    {
+        foreach (var bmp in _loadedImages) bmp.Dispose();
+        _loadedImages.Clear();
     }
 
     private void Rebuild()
     {
+        DisposeImages();
         Children.Clear();
+        var isLight = ActualThemeVariant == ThemeVariant.Light;
+        var globalTaskIndex = 0;
         var blocks = MarkdownParser.Parse(Markdown ?? string.Empty);
         if (blocks.Count == 0)
         {
@@ -183,7 +209,7 @@ public sealed class MarkdownPreviewControl : StackPanel
                         Foreground = textPrimary,
                         Inlines = new InlineCollection()
                     };
-                    Folio.Docs.UI.Helpers.SyntaxHighlighter.PopulateInlines(codeTb.Inlines, cb.Code, cb.Language, textPrimary);
+                    Folio.Docs.UI.Helpers.SyntaxHighlighter.PopulateInlines(codeTb.Inlines, cb.Code, cb.Language, textPrimary, isLight);
                     container.Children.Add(codeTb);
                     Children.Add(new Border
                     {
@@ -213,24 +239,67 @@ public sealed class MarkdownPreviewControl : StackPanel
                     break;
                 }
 
+                case ImageBlock imgBlock:
+                {
+                    var resolved = Path.IsPathRooted(imgBlock.Source)
+                        ? imgBlock.Source
+                        : (!string.IsNullOrEmpty(BaseDirectory) ? Path.Combine(BaseDirectory, imgBlock.Source) : imgBlock.Source);
+                    if (File.Exists(resolved))
+                    {
+                        try
+                        {
+                            var bmp = new Bitmap(resolved);
+                            _loadedImages.Add(bmp);
+                            Children.Add(new Border
+                            {
+                                CornerRadius = new CornerRadius(8),
+                                ClipToBounds = true,
+                                BorderBrush = border,
+                                BorderThickness = new Thickness(1),
+                                Child = new Image { Source = bmp, Stretch = Stretch.Uniform, MaxHeight = 360 }
+                            });
+                            break;
+                        }
+                        catch { /* fall through to caption */ }
+                    }
+                    Children.Add(new Border
+                    {
+                        Background = surface,
+                        BorderBrush = border,
+                        BorderThickness = new Thickness(1),
+                        CornerRadius = new CornerRadius(6),
+                        Padding = new Thickness(12, 8),
+                        Child = new TextBlock { Text = $"Image: {imgBlock.AltText} ({imgBlock.Source})", FontSize = 12, Foreground = textMuted }
+                    });
+                    break;
+                }
+
                 case TaskListBlock tl:
                 {
                     var list = new StackPanel { Spacing = 6 };
                     foreach (var item in tl.Items)
                     {
-                        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("22,*") };
-                        var box = new Border
+                        var taskIdx = globalTaskIndex++;
+                        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("24,*") };
+                        var box = new Button
                         {
-                            Width = 14,
-                            Height = 14,
+                            Width = 16,
+                            Height = 16,
+                            MinWidth = 16,
+                            MinHeight = 16,
+                            Padding = new Thickness(0),
                             CornerRadius = new CornerRadius(3),
-                            Margin = new Thickness(0, 4, 0, 0),
+                            Margin = new Thickness(0, 3, 0, 0),
                             VerticalAlignment = VerticalAlignment.Top,
+                            HorizontalContentAlignment = HorizontalAlignment.Center,
+                            VerticalContentAlignment = VerticalAlignment.Center,
+                            Cursor = new Cursor(StandardCursorType.Hand),
                             BorderBrush = item.IsChecked ? accent : border,
                             BorderThickness = new Thickness(1.4),
                             Background = item.IsChecked ? accent : Brushes.Transparent,
-                            Child = item.IsChecked ? new TextBlock { Text = "✓", FontSize = 9.5, FontWeight = FontWeight.Bold, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } : null
+                            Content = item.IsChecked ? new TextBlock { Text = "✓", FontSize = 9.5, FontWeight = FontWeight.Bold, Foreground = Brushes.White } : null
                         };
+                        box.Click += (_, _) => TaskToggled?.Invoke(this, taskIdx);
                         var tb = BuildInlineTextBlock(item.Inlines, 14, FontWeight.Normal, item.IsChecked ? textMuted : textSecondary, accent, accentSubtle);
                         if (item.IsChecked) tb.TextDecorations = TextDecorations.Strikethrough;
                         tb.LineHeight = 22;

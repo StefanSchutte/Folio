@@ -79,6 +79,12 @@ public sealed class ArchiveDocumentSession : IDocumentSession
         Reload();
     }
 
+    public Task<ArchiveVerifyResult> VerifyIntegrityAsync(CancellationToken ct = default)
+        => Task.Run(() => ArchiveService.VerifyIntegrity(FilePath, ct), ct);
+
+    public Task<byte[]> ReadEntryPreviewAsync(ArchiveEntryInfo entry, int maxBytes = 65536, CancellationToken ct = default)
+        => Task.Run(() => ArchiveService.ReadEntryPreviewBytes(FilePath, entry.FullName, maxBytes), ct);
+
     public Task SaveAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
     public Task SaveAsAsync(string destinationPath, CancellationToken cancellationToken = default) => Task.CompletedTask;
 

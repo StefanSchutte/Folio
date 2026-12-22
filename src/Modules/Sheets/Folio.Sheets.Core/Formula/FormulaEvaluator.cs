@@ -8,7 +8,10 @@ namespace Folio.Sheets.Core.Formula;
 /// </summary>
 public static class FormulaEvaluator
 {
-    public static CellValue Evaluate(FormulaExpr expr, Func<CellAddress, CellValue> lookup)
+    public static CellValue Evaluate(
+        FormulaExpr expr,
+        Func<CellAddress, CellValue> lookup,
+        Func<string, CellAddress, CellValue>? sheetLookup = null)
     {
         return expr switch
         {
@@ -16,27 +19,28 @@ public static class FormulaEvaluator
             StringExpr s => CellValue.FromText(s.Value),
             BoolExpr b => CellValue.FromBoolean(b.Value),
             CellRefExpr c => lookup(c.Address),
-            RangeExpr => CellValue.FromError("#VALUE!"),
-            UnaryExpr u => EvalUnary(u, lookup),
-            BinaryExpr b => EvalBinary(b, lookup),
-            CallExpr call => EvalCall(call, lookup),
+            SheetCellRefExpr sc => sheetLookup is not null ? sheetLookup(sc.SheetName, sc.Address) : CellValue.FromError("#REF!"),
+            RangeExpr or SheetRangeExpr => CellValue.FromError("#VALUE!"),
+            UnaryExpr u => EvalUnary(u, lookup, sheetLookup),
+            BinaryExpr b => EvalBinary(b, lookup, sheetLookup),
+            CallExpr call => EvalCall(call, lookup, sheetLookup),
             _ => CellValue.FromError("#ERROR!")
         };
     }
 
-    private static CellValue EvalUnary(UnaryExpr u, Func<CellAddress, CellValue> lookup)
+    private static CellValue EvalUnary(UnaryExpr u, Func<CellAddress, CellValue> lookup, Func<string, CellAddress, CellValue>? sheetLookup)
     {
-        var val = Evaluate(u.Operand, lookup);
+        var val = Evaluate(u.Operand, lookup, sheetLookup);
         if (val.IsError) return val;
         if (!val.TryAsNumber(out var n)) return CellValue.FromError("#VALUE!");
         return u.Operator == "-" ? CellValue.FromNumber(-n) : CellValue.FromNumber(n);
     }
 
-    private static CellValue EvalBinary(BinaryExpr b, Func<CellAddress, CellValue> lookup)
+    private static CellValue EvalBinary(BinaryExpr b, Func<CellAddress, CellValue> lookup, Func<string, CellAddress, CellValue>? sheetLookup)
     {
-        var left = Evaluate(b.Left, lookup);
+        var left = Evaluate(b.Left, lookup, sheetLookup);
         if (left.IsError) return left;
-        var right = Evaluate(b.Right, lookup);
+        var right = Evaluate(b.Right, lookup, sheetLookup);
         if (right.IsError) return right;
 
         switch (b.Operator)
@@ -71,14 +75,14 @@ public static class FormulaEvaluator
         }
     }
 
-    private static CellValue EvalCall(CallExpr call, Func<CellAddress, CellValue> lookup)
+    private static CellValue EvalCall(CallExpr call, Func<CellAddress, CellValue> lookup, Func<string, CellAddress, CellValue>? sheetLookup)
     {
         var fn = call.FunctionName.ToUpperInvariant();
         if (fn == "IF")
         {
             if (call.Arguments.Count is < 2 or > 3)
                 return CellValue.FromError("#VALUE!");
-            var cond = Evaluate(call.Arguments[0], lookup);
+            var cond = Evaluate(call.Arguments[0], lookup, sheetLookup);
             if (cond.IsError) return cond;
             var isTrue = cond.Kind switch
             {
@@ -86,17 +90,34 @@ public static class FormulaEvaluator
                 CellValueKind.Number => Math.Abs(cond.Number) > 1e-15,
                 _ => false
             };
-            if (isTrue) return Evaluate(call.Arguments[1], lookup);
-            return call.Arguments.Count == 3 ? Evaluate(call.Arguments[2], lookup) : CellValue.FromBoolean(false);
+            if (isTrue) return Evaluate(call.Arguments[1], lookup, sheetLookup);
+            return call.Arguments.Count == 3 ? Evaluate(call.Arguments[2], lookup, sheetLookup) : CellValue.FromBoolean(false);
         }
 
         if (fn == "IFERROR")
         {
             if (call.Arguments.Count != 2) return CellValue.FromError("#VALUE!");
-            var primary = Evaluate(call.Arguments[0], lookup);
-            return primary.IsError ? Evaluate(call.Arguments[1], lookup) : primary;
+            var primary = Evaluate(call.Arguments[0], lookup, sheetLookup);
+            return primary.IsError ? Evaluate(call.Arguments[1], lookup, sheetLookup) : primary;
         }
 
+        // Bind sheetLookup into a scoped evaluator for aggregate/scalar helpers
+        _activeSheetLookup = sheetLookup;
+        try
+        {
+            return EvalCallCore(fn, call, lookup);
+        }
+        finally
+        {
+            _activeSheetLookup = null;
+        }
+    }
+
+    [ThreadStatic]
+    private static Func<string, CellAddress, CellValue>? _activeSheetLookup;
+
+    private static CellValue EvalCallCore(string fn, CallExpr call, Func<CellAddress, CellValue> lookup)
+    {
         return fn switch
         {
             "SUM" => EvalAggregate(call.Arguments, lookup, nums => nums.Sum()),
@@ -221,6 +242,7 @@ public static class FormulaEvaluator
 
     private static IEnumerable<CellValue> FlattenArgs(IReadOnlyList<FormulaExpr> args, Func<CellAddress, CellValue> lookup)
     {
+        var ext = _activeSheetLookup;
         foreach (var arg in args)
         {
             if (arg is RangeExpr range)
@@ -228,9 +250,21 @@ public static class FormulaEvaluator
                 foreach (var cell in range.Range.Expand())
                     yield return lookup(cell);
             }
+            else if (arg is SheetRangeExpr sr)
+            {
+                if (ext is null)
+                {
+                    yield return CellValue.FromError("#REF!");
+                }
+                else
+                {
+                    foreach (var cell in sr.Range.Expand())
+                        yield return ext(sr.SheetName, cell);
+                }
+            }
             else
             {
-                yield return Evaluate(arg, lookup);
+                yield return Evaluate(arg, lookup, ext);
             }
         }
     }

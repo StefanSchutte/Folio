@@ -584,7 +584,7 @@
                      VerticalAlignment="Center"
                      Foreground="{DynamicResource FolioTextSecondary}" />
           <TextBlock Grid.Column="1"
-                     Text="Folio v4.0 · .NET 10"
+                     Text="Folio v5.0 · .NET 10"
                      FontSize="11"
                      VerticalAlignment="Center"
                      Foreground="{DynamicResource FolioTextMuted}" />

@@ -294,11 +294,152 @@ public static class ArchiveService
         }
 
         WriteText("README.md", "# Folio Release Bundle\n\nDouble-click any file inside **Folio Archive** to open it directly in the matching Folio tab!\n\n- `docs/release-notes.md` — Markdown\n- `data/benchmarks.csv` — Folio Sheets\n- `config/appsettings.json` — JSON config\n");
-        WriteText("docs/release-notes.md", "# Folio v4.0 Release Notes\n\n## Highlights\n\n- **Folio Archive** — `.zip`, `.tar`, `.tar.gz` browser with Zip-Slip protection.\n- **Folio Diff** — Myers diff algorithm with side-by-side & unified views.\n- **Folio Slides** — `.pptx` studio with `F5` fullscreen presenter.\n");
+        WriteText("docs/release-notes.md", "# Folio v5.0 Release Notes\n\n## Highlights\n\n- **Folio Archive** — `.zip`, `.tar`, `.tar.gz` browser with inline preview, integrity verification & folder packing.\n- **Folio Diff** — Myers diff with inline word-level highlights, 2-way hunk merge & folder comparison.\n- **Folio Slides** — `.pptx` studio with magnetic snap guides & enhanced `F5` presenter.\n");
         WriteText("docs/license-summary.txt", "Folio Document Suite — MIT License\nAll dependencies are strictly MIT, Apache 2.0, or BSD licensed.\n");
         WriteText("data/benchmarks.csv", "Operation,AvgMs,MemoryMB\nPDF Render (150 DPI),14.2,28.4\nSheet DAG Recalc (1000 cells),1.8,4.1\nMyers Diff (2000 lines),3.6,6.2\nSkiaSharp Color Matrix (4K),11.5,32.0\n");
-        WriteText("config/appsettings.json", "{\n  \"suite\": \"Folio\",\n  \"version\": \"4.0.0\",\n  \"theme\": \"Dark\",\n  \"pdfCacheMb\": 192\n}\n");
+        WriteText("config/appsettings.json", "{\n  \"suite\": \"Folio\",\n  \"version\": \"5.0.0\",\n  \"theme\": \"Dark\",\n  \"pdfCacheMb\": 192\n}\n");
         return destinationPath;
+    }
+
+    public static void CreateArchiveFromFolder(string sourceFolder, string destinationPath)
+    {
+        var fullSrc = Path.GetFullPath(sourceFolder);
+        if (!Directory.Exists(fullSrc))
+            throw new DirectoryNotFoundException(fullSrc);
+
+        var fullDest = Path.GetFullPath(destinationPath);
+        var dir = Path.GetDirectoryName(fullDest) ?? ".";
+        Directory.CreateDirectory(dir);
+        var tempPath = Path.Combine(dir, $".{Path.GetFileName(fullDest)}.{Guid.NewGuid():N}.folio.tmp");
+        var kind = DetectKind(fullDest);
+
+        try
+        {
+            if (kind == ArchiveKind.Zip)
+            {
+                ZipFile.CreateFromDirectory(fullSrc, tempPath, CompressionLevel.Optimal, includeBaseDirectory: false);
+            }
+            else if (kind == ArchiveKind.Tar)
+            {
+                TarFile.CreateFromDirectory(fullSrc, tempPath, includeBaseDirectory: false);
+            }
+            else
+            {
+                using var fs = File.Create(tempPath);
+                using var gz = new GZipStream(fs, CompressionLevel.Optimal);
+                TarFile.CreateFromDirectory(fullSrc, gz, includeBaseDirectory: false);
+            }
+
+            File.Move(tempPath, fullDest, overwrite: true);
+        }
+        catch
+        {
+            if (File.Exists(tempPath)) { try { File.Delete(tempPath); } catch { /* ignore */ } }
+            throw;
+        }
+    }
+
+    public static ArchiveVerifyResult VerifyIntegrity(string archivePath, CancellationToken ct = default)
+    {
+        var kind = DetectKind(archivePath);
+        var failed = new List<string>();
+        var total = 0;
+        var ok = 0;
+        var buf = new byte[32768];
+
+        if (kind == ArchiveKind.Zip)
+        {
+            using var zip = ZipFile.OpenRead(archivePath);
+            foreach (var e in zip.Entries)
+            {
+                ct.ThrowIfCancellationRequested();
+                var norm = NormalizeArchivePath(e.FullName);
+                if (string.IsNullOrEmpty(norm) || norm.EndsWith('/')) continue;
+                total++;
+                try
+                {
+                    using var s = e.Open();
+                    while (s.Read(buf, 0, buf.Length) > 0) { }
+                    ok++;
+                }
+                catch
+                {
+                    failed.Add(norm);
+                }
+            }
+        }
+        else
+        {
+            using var fs = File.OpenRead(archivePath);
+            using Stream stream = kind == ArchiveKind.TarGz ? new GZipStream(fs, CompressionMode.Decompress) : fs;
+            using var reader = new TarReader(stream);
+            while (reader.GetNextEntry() is { } entry)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (entry.EntryType is not (TarEntryType.RegularFile or TarEntryType.V7RegularFile))
+                    continue;
+                total++;
+                try
+                {
+                    if (entry.DataStream is not null)
+                    {
+                        while (entry.DataStream.Read(buf, 0, buf.Length) > 0) { }
+                    }
+                    ok++;
+                }
+                catch
+                {
+                    failed.Add(NormalizeArchivePath(entry.Name));
+                }
+            }
+        }
+
+        return new ArchiveVerifyResult(total, ok, failed);
+    }
+
+    public static byte[] ReadEntryPreviewBytes(string archivePath, string entryFullName, int maxBytes = 65536)
+    {
+        var targetNorm = NormalizeArchivePath(entryFullName);
+        var kind = DetectKind(archivePath);
+        using var ms = new MemoryStream();
+        var buf = new byte[8192];
+
+        void CopyCapped(Stream? src)
+        {
+            if (src is null) return;
+            var remaining = maxBytes;
+            while (remaining > 0)
+            {
+                var n = src.Read(buf, 0, Math.Min(buf.Length, remaining));
+                if (n <= 0) break;
+                ms.Write(buf, 0, n);
+                remaining -= n;
+            }
+        }
+
+        if (kind == ArchiveKind.Zip)
+        {
+            using var zip = ZipFile.OpenRead(archivePath);
+            var match = zip.Entries.FirstOrDefault(e => string.Equals(NormalizeArchivePath(e.FullName), targetNorm, StringComparison.Ordinal))
+                ?? throw new FileNotFoundException($"Entry '{entryFullName}' not found.");
+            using var s = match.Open();
+            CopyCapped(s);
+            return ms.ToArray();
+        }
+
+        using var fs = File.OpenRead(archivePath);
+        using Stream stream = kind == ArchiveKind.TarGz ? new GZipStream(fs, CompressionMode.Decompress) : fs;
+        using var reader = new TarReader(stream);
+        while (reader.GetNextEntry() is { } entry)
+        {
+            if (string.Equals(NormalizeArchivePath(entry.Name), targetNorm, StringComparison.Ordinal) &&
+                entry.EntryType is TarEntryType.RegularFile or TarEntryType.V7RegularFile)
+            {
+                CopyCapped(entry.DataStream);
+                return ms.ToArray();
+            }
+        }
+        throw new FileNotFoundException($"Entry '{entryFullName}' not found.");
     }
 
     private static string ResolveSafePath(string fullRootWithSep, string entryName, bool isDirectory)

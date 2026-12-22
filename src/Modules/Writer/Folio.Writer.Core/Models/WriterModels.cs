@@ -142,6 +142,9 @@ public sealed class WriterBlock
 public sealed class WriterDocumentModel
 {
     public string Title { get; set; } = "Untitled Document";
+    public string HeaderText { get; set; } = string.Empty;
+    public string FooterText { get; set; } = string.Empty;
+    public bool ShowPageNumbers { get; set; } = true;
     public double LineSpacing { get; set; } = 1.45;
     public List<WriterBlock> Blocks { get; } = [];
 

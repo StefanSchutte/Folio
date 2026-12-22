@@ -11,7 +11,9 @@ public sealed record PhotoAdjustments(
     float BlurSigma = 0f,    // 0.0 .. 12.0
     bool Grayscale = false,
     bool Sepia = false,
-    bool Invert = false)
+    bool Invert = false,
+    float Vignette = 0f,     // 0.0 .. 1.0
+    float Sharpen = 0f)      // 0.0 .. 1.0
 {
     public static readonly PhotoAdjustments Identity = new();
 
@@ -21,6 +23,8 @@ public sealed record PhotoAdjustments(
         MathF.Abs(Saturation) < 0.001f &&
         MathF.Abs(Temperature) < 0.001f &&
         BlurSigma < 0.05f &&
+        Vignette < 0.01f &&
+        Sharpen < 0.01f &&
         !Grayscale &&
         !Sepia &&
         !Invert;

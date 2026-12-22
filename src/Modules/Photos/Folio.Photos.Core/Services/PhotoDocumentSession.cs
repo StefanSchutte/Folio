@@ -274,6 +274,64 @@ public sealed class PhotoDocumentSession : IDocumentSession
             () => { prevSource.Dispose(); nextSource.Dispose(); }));
     }
 
+    public void AutoEnhance()
+    {
+        PhotoAdjustments next;
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            next = PhotoProcessor.AutoEnhance(_source);
+        }
+        SetAdjustments(next, recordUndo: true);
+    }
+
+    public void ApplyPrivacyBlur(PhotoCropRect normalizedRect)
+    {
+        if (!normalizedRect.IsValid) return;
+
+        SKBitmap prevSource;
+        SKBitmap nextSource;
+        int prevRot;
+        bool prevFH, prevFV;
+
+        lock (_gate)
+        {
+            prevSource = PhotoProcessor.CloneBitmap(_source);
+            prevRot = _rotationDegrees;
+            prevFH = _flipH;
+            prevFV = _flipV;
+            using var oriented = PhotoProcessor.ApplyPipeline(_source, _rotationDegrees, _flipH, _flipV, PhotoAdjustments.Identity);
+            nextSource = PhotoProcessor.ApplyPrivacyBlurRect(oriented, normalizedRect);
+            _undoBitmaps.Add(prevSource);
+            _undoBitmaps.Add(nextSource);
+        }
+
+        ExecuteEdit(new DelegatePhotoCommand(
+            "Privacy Censor Region",
+            () =>
+            {
+                _source.Dispose();
+                _source = PhotoProcessor.CloneBitmap(nextSource);
+                _rotationDegrees = 0;
+                _flipH = false;
+                _flipV = false;
+                RebuildRendered();
+            },
+            () =>
+            {
+                _source.Dispose();
+                _source = PhotoProcessor.CloneBitmap(prevSource);
+                _rotationDegrees = prevRot;
+                _flipH = prevFH;
+                _flipV = prevFV;
+                RebuildRendered();
+            },
+            () => { prevSource.Dispose(); nextSource.Dispose(); }));
+    }
+
+    public static Task<int> BatchConvertFolderAsync(string sourceFolder, string destFolder, string targetExt, int? maxWidth = null, CancellationToken cancellationToken = default)
+        => Task.Run(() => PhotoProcessor.BatchConvertFolder(sourceFolder, destFolder, targetExt, maxWidth, cancellationToken), cancellationToken);
+
     public void ResetAdjustmentsAndTransforms()
     {
         var prevRot = _rotationDegrees;

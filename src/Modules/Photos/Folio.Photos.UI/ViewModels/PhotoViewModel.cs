@@ -82,6 +82,12 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
     private double _blur; // 0..12
 
     [ObservableProperty]
+    private double _vignette; // 0..100
+
+    [ObservableProperty]
+    private double _sharpen; // 0..100
+
+    [ObservableProperty]
     private bool _grayscale;
 
     [ObservableProperty]
@@ -178,6 +184,8 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
             Saturation = Math.Round(a.Saturation * 100);
             Temperature = Math.Round(a.Temperature * 100);
             Blur = Math.Round(a.BlurSigma, 1);
+            Vignette = Math.Round(a.Vignette * 100);
+            Sharpen = Math.Round(a.Sharpen * 100);
             Grayscale = a.Grayscale;
             Sepia = a.Sepia;
             Invert = a.Invert;
@@ -269,7 +277,9 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
             BlurSigma: (float)Blur,
             Grayscale: Grayscale,
             Sepia: Sepia,
-            Invert: Invert);
+            Invert: Invert,
+            Vignette: (float)(Vignette / 100.0),
+            Sharpen: (float)(Sharpen / 100.0));
         _session.SetAdjustments(next, recordUndo);
     }
 
@@ -278,6 +288,8 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
     partial void OnSaturationChanged(double value) => PushAdjustments(recordUndo: false);
     partial void OnTemperatureChanged(double value) => PushAdjustments(recordUndo: false);
     partial void OnBlurChanged(double value) => PushAdjustments(recordUndo: false);
+    partial void OnVignetteChanged(double value) => PushAdjustments(recordUndo: false);
+    partial void OnSharpenChanged(double value) => PushAdjustments(recordUndo: false);
     partial void OnGrayscaleChanged(bool value) => PushAdjustments(recordUndo: true);
     partial void OnSepiaChanged(bool value) => PushAdjustments(recordUndo: true);
     partial void OnInvertChanged(bool value) => PushAdjustments(recordUndo: true);
@@ -386,6 +398,37 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
     {
         IsCropMode = !IsCropMode;
         PendingCrop = IsCropMode ? new PhotoCropRect(0.1, 0.1, 0.8, 0.8) : null;
+    }
+
+    [RelayCommand]
+    public void AutoEnhance()
+    {
+        ActivePreset = "auto";
+        _session.AutoEnhance();
+    }
+
+    [RelayCommand]
+    public void ApplyCensorBlur()
+    {
+        if (PendingCrop is { IsValid: true } rect)
+            _session.ApplyPrivacyBlur(rect);
+        IsCropMode = false;
+        PendingCrop = null;
+    }
+
+    [RelayCommand]
+    public async Task BatchConvertFolderAsync(string format)
+    {
+        try
+        {
+            var src = await _fileDialogService.ShowOpenFolderAsync("Select Source Image Folder");
+            if (string.IsNullOrWhiteSpace(src)) return;
+            var dst = await _fileDialogService.ShowOpenFolderAsync("Select Output Folder");
+            if (string.IsNullOrWhiteSpace(dst)) return;
+            var count = await PhotoDocumentSession.BatchConvertFolderAsync(src, dst, format);
+            TelemetryText = string.Create(CultureInfo.InvariantCulture, $"Converted {count} images to .{format}");
+        }
+        catch { /* ignored */ }
     }
 
     [RelayCommand]
@@ -559,6 +602,8 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
         new("photos.rotRight", "Photos: Rotate 90° Clockwise", "Photos", null, _ => { RotateRight(); return Task.CompletedTask; }),
         new("photos.rotLeft", "Photos: Rotate 90° Counter-Clockwise", "Photos", null, _ => { RotateLeft(); return Task.CompletedTask; }),
         new("photos.crop", "Photos: Toggle Crop Mode", "Photos", null, _ => { ToggleCrop(); return Task.CompletedTask; }),
+        new("photos.autoEnhance", "Photos: Auto-Enhance Tone & Contrast", "Photos", null, _ => { AutoEnhance(); return Task.CompletedTask; }),
+        new("photos.batchWebp", "Photos: Batch Convert Folder to WebP...", "Photos", null, _ => BatchConvertFolderAsync("webp")),
         new("photos.reset", "Photos: Reset Adjustments", "Photos", null, _ => { ResetAll(); return Task.CompletedTask; }),
         new("photos.exportPng", "Export Image as PNG...", "Photos", null, _ => ExportFormatAsync("png")),
         new("photos.exportJpg", "Export Image as JPEG...", "Photos", null, _ => ExportFormatAsync("jpg")),
