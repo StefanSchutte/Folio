@@ -10,5 +10,6 @@
 
   <ItemGroup>
     <PackageReference Include="PDFsharp" />
+    <PackageReference Include="DocumentFormat.OpenXml" />
   </ItemGroup>
 </Project>

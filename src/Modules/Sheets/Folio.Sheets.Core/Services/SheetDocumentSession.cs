@@ -91,9 +91,90 @@ public sealed class SheetDocumentSession : IDocumentSession
             _cleanMutationVersion = int.MinValue;
 
         CommandHistory.Execute(new SetCellCommand(Model, address, rawInput));
+        RecalculateSiblingSheets();
         _mutationVersion++;
         CellsChanged?.Invoke(this, EventArgs.Empty);
         StateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void SetCellsBatch(string description, IReadOnlyDictionary<CellAddress, string> updates)
+    {
+        if (updates.Count == 0) return;
+        var model = Model;
+        var before = updates.Keys.ToDictionary(a => a, model.GetRaw);
+        var after = new Dictionary<CellAddress, string>(updates);
+        ExecuteSheetCommand(description,
+            () => { model.SetCellsBatch(after); RecalculateSiblingSheets(); },
+            () => { model.SetCellsBatch(before); RecalculateSiblingSheets(); });
+    }
+
+    public void ClearRange(CellRange range)
+    {
+        var updates = new Dictionary<CellAddress, string>();
+        foreach (var addr in range.Expand())
+        {
+            if (!string.IsNullOrEmpty(Model.GetRaw(addr)))
+                updates[addr] = string.Empty;
+        }
+        if (updates.Count > 0)
+            SetCellsBatch("Clear Cells", updates);
+    }
+
+    public int RemoveDuplicates(int keyColumn, bool hasHeader = true)
+    {
+        var removed = 0;
+        ExecuteSnapshotCommand("Remove Duplicates", m => removed = SheetDataTools.RemoveDuplicates(m, keyColumn, hasHeader));
+        return removed;
+    }
+
+    public void RenameActiveSheet(string newName)
+    {
+        if (string.IsNullOrWhiteSpace(newName)) return;
+        var trimmed = newName.Trim();
+        if (string.Equals(Model.Name, trimmed, StringComparison.Ordinal)) return;
+        Model.Name = trimmed;
+        _mutationVersion++;
+        CellsChanged?.Invoke(this, EventArgs.Empty);
+        StateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void DuplicateActiveSheet()
+    {
+        var snap = Model.CreateSnapshot();
+        var copy = new SheetModel { Name = $"{Model.Name} (Copy)", ExternalSheetLookup = ResolveExternalCell };
+        copy.LoadBulk(snap.Cells, snap.Styles);
+        copy.MergedRanges.AddRange(Model.MergedRanges);
+        copy.DataValidations.AddRange(Model.DataValidations);
+        copy.ConditionalFormats.AddRange(Model.ConditionalFormats);
+        _sheets.Insert(_activeSheetIndex + 1, copy);
+        _activeSheetIndex++;
+        _mutationVersion++;
+        CellsChanged?.Invoke(this, EventArgs.Empty);
+        StateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void MoveActiveSheet(int delta)
+    {
+        var target = _activeSheetIndex + delta;
+        if (target < 0 || target >= _sheets.Count) return;
+        var sheet = _sheets[_activeSheetIndex];
+        _sheets.RemoveAt(_activeSheetIndex);
+        _sheets.Insert(target, sheet);
+        _activeSheetIndex = target;
+        _mutationVersion++;
+        CellsChanged?.Invoke(this, EventArgs.Empty);
+        StateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void RecalculateSiblingSheets()
+    {
+        if (_sheets.Count <= 1) return;
+        var active = Model;
+        foreach (var s in _sheets)
+        {
+            if (!ReferenceEquals(s, active))
+                s.RecalculateAll();
+        }
     }
 
     public void SetActiveSheet(int index)
@@ -119,15 +200,20 @@ public sealed class SheetDocumentSession : IDocumentSession
 
     public void AddConditionalFormat(ConditionalFormatRule rule)
     {
-        Model.ConditionalFormats.Add(rule);
-        CellsChanged?.Invoke(this, EventArgs.Empty);
+        var model = Model;
+        ExecuteSheetCommand("Add Conditional Format",
+            () => model.ConditionalFormats.Add(rule),
+            () => model.ConditionalFormats.Remove(rule));
     }
 
     public void ClearConditionalFormats()
     {
         if (Model.ConditionalFormats.Count == 0) return;
-        Model.ConditionalFormats.Clear();
-        CellsChanged?.Invoke(this, EventArgs.Empty);
+        var model = Model;
+        var prev = model.ConditionalFormats.ToList();
+        ExecuteSheetCommand("Clear Conditional Formats",
+            () => model.ConditionalFormats.Clear(),
+            () => { model.ConditionalFormats.Clear(); model.ConditionalFormats.AddRange(prev); });
     }
 
     public bool DeleteActiveSheet()
@@ -163,26 +249,29 @@ public sealed class SheetDocumentSession : IDocumentSession
 
     public void MergeRange(CellRange range)
     {
-        Model.MergeRange(range);
-        _mutationVersion++;
-        CellsChanged?.Invoke(this, EventArgs.Empty);
-        StateChanged?.Invoke(this, EventArgs.Empty);
+        var model = Model;
+        var prev = model.MergedRanges.ToList();
+        ExecuteSheetCommand("Merge Cells",
+            () => model.MergeRange(range),
+            () => { model.MergedRanges.Clear(); model.MergedRanges.AddRange(prev); });
     }
 
     public void UnmergeRange(CellRange range)
     {
-        Model.UnmergeRange(range);
-        _mutationVersion++;
-        CellsChanged?.Invoke(this, EventArgs.Empty);
-        StateChanged?.Invoke(this, EventArgs.Empty);
+        var model = Model;
+        var prev = model.MergedRanges.ToList();
+        ExecuteSheetCommand("Unmerge Cells",
+            () => model.UnmergeRange(range),
+            () => { model.MergedRanges.Clear(); model.MergedRanges.AddRange(prev); });
     }
 
     public void SetDataValidation(CellRange range, IReadOnlyList<string> allowedValues)
     {
-        Model.SetDataValidation(range, allowedValues);
-        _mutationVersion++;
-        CellsChanged?.Invoke(this, EventArgs.Empty);
-        StateChanged?.Invoke(this, EventArgs.Empty);
+        var model = Model;
+        var prev = model.DataValidations.ToList();
+        ExecuteSheetCommand("Set Data Validation",
+            () => model.SetDataValidation(range, allowedValues),
+            () => { model.DataValidations.Clear(); model.DataValidations.AddRange(prev); });
     }
 
     public int AddSheetModel(SheetModel sheet)
@@ -270,6 +359,7 @@ public sealed class SheetDocumentSession : IDocumentSession
             copy.LoadBulk(snap.Cells, snap.Styles);
             copy.MergedRanges.AddRange(s.MergedRanges);
             copy.DataValidations.AddRange(s.DataValidations);
+            copy.ConditionalFormats.AddRange(s.ConditionalFormats);
             return copy;
         }).ToList();
 
@@ -288,6 +378,8 @@ public sealed class SheetDocumentSession : IDocumentSession
         var snap = Model.CreateSnapshot();
         var copy = new SheetModel { Name = Model.Name };
         copy.LoadBulk(snap.Cells, snap.Styles);
+        copy.MergedRanges.AddRange(Model.MergedRanges);
+        copy.ConditionalFormats.AddRange(Model.ConditionalFormats);
         return Task.Run(() => SheetToPdfConverter.ExportModelToPdf(copy, destinationPath, cancellationToken), cancellationToken);
     }
 

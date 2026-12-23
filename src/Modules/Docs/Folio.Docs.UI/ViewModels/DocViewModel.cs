@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
+using System.Text;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -18,11 +19,14 @@ public enum DocViewMode
     Preview
 }
 
+public sealed record VaultFileItem(string Name, string RelativePath, string FullPath);
+
 public sealed partial class DocViewModel : ObservableObject, ISessionCommandContributor, IDisposable
 {
     private readonly DocDocumentSession _session;
     private readonly IFileDialogService _fileDialogService;
     private readonly Func<string, Task>? _openFileInShell;
+    private bool _syncingContent;
 
     [ObservableProperty]
     private string _content;
@@ -44,7 +48,27 @@ public sealed partial class DocViewModel : ObservableObject, ISessionCommandCont
     [ObservableProperty]
     private bool _isTocVisible;
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowOutlineTab))]
+    [NotifyPropertyChangedFor(nameof(ShowVaultTab))]
+    private int _sidebarTabIndex;
+
+    [ObservableProperty]
+    private bool _isFocusMode;
+
+    [ObservableProperty]
+    private bool _showLineNumbers = true;
+
+    [ObservableProperty]
+    private string _lineNumbersText = "1";
+
+    [ObservableProperty]
+    private string _vaultFolderLabel = "No vault folder";
+
+    private string? _vaultFolderPath;
+
     public ObservableCollection<TocHeading> TocHeadings { get; } = [];
+    public ObservableCollection<VaultFileItem> VaultFiles { get; } = [];
 
     public DocViewModel(
         DocDocumentSession session,
@@ -58,30 +82,171 @@ public sealed partial class DocViewModel : ObservableObject, ISessionCommandCont
         _previewMarkdown = session.Content;
 
         _session.StateChanged += OnSessionStateChanged;
+        _session.ContentChanged += OnSessionContentChanged;
+
+        if (!string.IsNullOrWhiteSpace(session.FilePath))
+            LoadVaultFolder(Path.GetDirectoryName(session.FilePath)!);
+
         UpdateTelemetry();
     }
 
     public bool IsDirty => _session.IsDirty;
-    public string? BaseDirectory => string.IsNullOrWhiteSpace(_session.FilePath) ? null : Path.GetDirectoryName(_session.FilePath);
+    public bool CanUndo => _session.CommandHistory.CanUndo;
+    public bool CanRedo => _session.CommandHistory.CanRedo;
+    public string? BaseDirectory => string.IsNullOrWhiteSpace(_session.FilePath) ? _vaultFolderPath : Path.GetDirectoryName(_session.FilePath);
     public bool IsEditorOnly => ViewMode == DocViewMode.Editor;
     public bool IsSplitMode => ViewMode == DocViewMode.Split;
     public bool IsPreviewOnly => ViewMode == DocViewMode.Preview;
     public bool ShowEditor => ViewMode is DocViewMode.Editor or DocViewMode.Split;
     public bool ShowPreview => ViewMode is DocViewMode.Split or DocViewMode.Preview;
+    public bool ShowOutlineTab => SidebarTabIndex == 0;
+    public bool ShowVaultTab => SidebarTabIndex == 1;
+    public bool HasVaultFiles => VaultFiles.Count > 0;
+    public bool NoVaultFiles => VaultFiles.Count == 0;
 
     partial void OnContentChanged(string value)
     {
+        if (_syncingContent) return;
         var safe = value ?? string.Empty;
-        _session.UpdateContent(safe);
+        _session.UpdateContent(safe, recordUndo: true);
         PreviewMarkdown = safe;
         UpdateTelemetry();
     }
+
+    [RelayCommand]
+    public void Undo() => _session.Undo();
+
+    [RelayCommand]
+    public void Redo() => _session.Redo();
 
     [RelayCommand]
     public void SetViewMode(string mode)
     {
         if (Enum.TryParse<DocViewMode>(mode, ignoreCase: true, out var parsed))
             ViewMode = parsed;
+    }
+
+    [RelayCommand]
+    public void ToggleFocusMode()
+    {
+        IsFocusMode = !IsFocusMode;
+        if (IsFocusMode)
+        {
+            IsTocVisible = false;
+            ViewMode = DocViewMode.Editor;
+        }
+        else
+        {
+            ViewMode = DocViewMode.Split;
+        }
+    }
+
+    [RelayCommand]
+    public void ToggleLineNumbers() => ShowLineNumbers = !ShowLineNumbers;
+
+    [RelayCommand]
+    public void ShowOutline()
+    {
+        SidebarTabIndex = 0;
+        IsTocVisible = true;
+    }
+
+    [RelayCommand]
+    public void ShowVault()
+    {
+        SidebarTabIndex = 1;
+        IsTocVisible = true;
+    }
+
+    [RelayCommand]
+    public async Task OpenVaultFolderAsync()
+    {
+        var folder = await _fileDialogService.ShowOpenFolderAsync("Open Markdown Vault Folder");
+        if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder)) return;
+        LoadVaultFolder(folder);
+        SidebarTabIndex = 1;
+        IsTocVisible = true;
+    }
+
+    public void LoadVaultFolder(string folderPath)
+    {
+        _vaultFolderPath = folderPath;
+        VaultFolderLabel = Path.GetFileName(folderPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        VaultFiles.Clear();
+        try
+        {
+            var files = Directory.EnumerateFiles(folderPath, "*.*", SearchOption.AllDirectories)
+                .Where(f => f.EndsWith(".md", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".txt", StringComparison.OrdinalIgnoreCase))
+                .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}.git{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase) &&
+                            !f.Contains($"{Path.DirectorySeparatorChar}node_modules{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase))
+                .Take(200)
+                .OrderBy(f => f, StringComparer.OrdinalIgnoreCase);
+
+            foreach (var f in files)
+                VaultFiles.Add(new VaultFileItem(Path.GetFileName(f), Path.GetRelativePath(folderPath, f), f));
+        }
+        catch { /* ignore inaccessible subdirs */ }
+        OnPropertyChanged(nameof(HasVaultFiles));
+        OnPropertyChanged(nameof(NoVaultFiles));
+        OnPropertyChanged(nameof(BaseDirectory));
+    }
+
+    [RelayCommand]
+    public async Task OpenVaultFileAsync(VaultFileItem? item)
+    {
+        if (item is null || _openFileInShell is null || !File.Exists(item.FullPath)) return;
+        await _openFileInShell(item.FullPath);
+    }
+
+    public async Task OpenWikiLinkAsync(string target)
+    {
+        if (string.IsNullOrWhiteSpace(target) || _openFileInShell is null) return;
+        var clean = target.Trim();
+        var fileName = clean.EndsWith(".md", StringComparison.OrdinalIgnoreCase) ? clean : clean + ".md";
+
+        // Search vault files first, then base directory
+        var match = VaultFiles.FirstOrDefault(f =>
+            string.Equals(f.Name, fileName, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(Path.GetFileNameWithoutExtension(f.Name), clean, StringComparison.OrdinalIgnoreCase));
+
+        if (match is not null && File.Exists(match.FullPath))
+        {
+            await _openFileInShell(match.FullPath);
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(BaseDirectory))
+        {
+            var candidate = Path.Combine(BaseDirectory, fileName);
+            if (!File.Exists(candidate))
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(candidate) ?? BaseDirectory);
+                await File.WriteAllTextAsync(candidate, $"# {clean}\n\n", Encoding.UTF8);
+                if (!string.IsNullOrWhiteSpace(_vaultFolderPath))
+                    LoadVaultFolder(_vaultFolderPath);
+            }
+            await _openFileInShell(candidate);
+        }
+    }
+
+    public async Task<string?> ImportImageAssetAsync(string sourceImagePath)
+    {
+        if (string.IsNullOrWhiteSpace(sourceImagePath) || !File.Exists(sourceImagePath)) return null;
+        if (!string.IsNullOrWhiteSpace(BaseDirectory))
+        {
+            try
+            {
+                var assetsDir = Path.Combine(BaseDirectory, "assets");
+                Directory.CreateDirectory(assetsDir);
+                var name = Path.GetFileName(sourceImagePath);
+                var dest = Path.Combine(assetsDir, name);
+                if (!string.Equals(Path.GetFullPath(sourceImagePath), Path.GetFullPath(dest), StringComparison.OrdinalIgnoreCase))
+                    await Task.Run(() => File.Copy(sourceImagePath, dest, overwrite: true));
+                return $"assets/{name}";
+            }
+            catch { /* fall back to absolute path */ }
+        }
+        return sourceImagePath;
     }
 
     [RelayCommand]
@@ -101,6 +266,8 @@ public sealed partial class DocViewModel : ObservableObject, ISessionCommandCont
         var dest = await _fileDialogService.ShowSaveFileAsync(_session.Title, ".md");
         if (string.IsNullOrWhiteSpace(dest)) return;
         await _session.SaveAsAsync(dest);
+        if (string.IsNullOrWhiteSpace(_vaultFolderPath) && Path.GetDirectoryName(dest) is { } dir)
+            LoadVaultFolder(dir);
     }
 
     [RelayCommand]
@@ -113,6 +280,17 @@ public sealed partial class DocViewModel : ObservableObject, ISessionCommandCont
         var dest = await _fileDialogService.ShowSaveFileAsync($"{baseName}.html", ".html");
         if (string.IsNullOrWhiteSpace(dest)) return;
         await _session.ExportHtmlAsync(dest);
+    }
+
+    [RelayCommand]
+    public async Task ExportDocxAsync()
+    {
+        var baseName = Path.GetFileNameWithoutExtension(_session.Title);
+        var dest = await _fileDialogService.ShowSaveFileAsync($"{baseName}.docx", ".docx");
+        if (string.IsNullOrWhiteSpace(dest)) return;
+        await _session.ExportDocxAsync(dest);
+        if (_openFileInShell is not null)
+            await _openFileInShell(dest);
     }
 
     [RelayCommand]
@@ -132,19 +310,53 @@ public sealed partial class DocViewModel : ObservableObject, ISessionCommandCont
         Content = SampleDocFactory.SampleMarkdown;
     }
 
+    private void OnSessionContentChanged(object? sender, EventArgs e)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (string.Equals(Content, _session.Content, StringComparison.Ordinal)) return;
+            _syncingContent = true;
+            try
+            {
+                Content = _session.Content;
+                PreviewMarkdown = _session.Content;
+                UpdateTelemetry();
+            }
+            finally
+            {
+                _syncingContent = false;
+            }
+        });
+    }
+
     private void OnSessionStateChanged(object? sender, EventArgs e)
     {
-        Dispatcher.UIThread.Post(() => OnPropertyChanged(nameof(IsDirty)));
+        Dispatcher.UIThread.Post(() =>
+        {
+            OnPropertyChanged(nameof(IsDirty));
+            OnPropertyChanged(nameof(CanUndo));
+            OnPropertyChanged(nameof(CanRedo));
+            OnPropertyChanged(nameof(BaseDirectory));
+        });
     }
 
     private void UpdateTelemetry()
     {
-        var stats = MarkdownParser.ComputeStats(Content ?? string.Empty);
+        var text = Content ?? string.Empty;
+        var stats = MarkdownParser.ComputeStats(text);
         var minLabel = stats.ReadingMinutes <= 1 ? "1 min read" : string.Create(CultureInfo.InvariantCulture, $"{stats.ReadingMinutes} min read");
         TelemetryText = string.Create(CultureInfo.InvariantCulture, $"{stats.Words} words · {minLabel}");
 
+        var sb = new StringBuilder(stats.Lines * 4);
+        for (var i = 1; i <= stats.Lines; i++)
+        {
+            if (i > 1) sb.Append('\n');
+            sb.Append(i.ToString(CultureInfo.InvariantCulture));
+        }
+        LineNumbersText = sb.ToString();
+
         TocHeadings.Clear();
-        foreach (var h in MarkdownParser.ExtractToc(Content ?? string.Empty))
+        foreach (var h in MarkdownParser.ExtractToc(text))
             TocHeadings.Add(h);
     }
 
@@ -153,7 +365,10 @@ public sealed partial class DocViewModel : ObservableObject, ISessionCommandCont
         new("docs.split", "Markdown: Split View", "Markdown", null, _ => { ViewMode = DocViewMode.Split; return Task.CompletedTask; }),
         new("docs.editor", "Markdown: Editor Only", "Markdown", null, _ => { ViewMode = DocViewMode.Editor; return Task.CompletedTask; }),
         new("docs.preview", "Markdown: Preview Only", "Markdown", null, _ => { ViewMode = DocViewMode.Preview; return Task.CompletedTask; }),
-        new("docs.toc", "Markdown: Toggle Outline", "Markdown", null, _ => { ToggleToc(); return Task.CompletedTask; }),
+        new("docs.focus", "Markdown: Toggle Focus Mode", "Markdown", "F11", _ => { ToggleFocusMode(); return Task.CompletedTask; }),
+        new("docs.toc", "Markdown: Toggle Outline & Vault", "Markdown", null, _ => { ToggleToc(); return Task.CompletedTask; }),
+        new("docs.vault", "Markdown: Open Vault Folder...", "Markdown", null, _ => OpenVaultFolderAsync()),
+        new("docs.exportDocx", "Export Markdown to Word (.docx)...", "Markdown", null, _ => ExportDocxAsync()),
         new("docs.exportHtml", "Export Markdown to HTML...", "Markdown", null, _ => ExportHtmlAsync()),
         new("docs.exportPdf", "Export Markdown to PDF...", "Markdown", null, _ => ExportPdfAsync())
     ];
@@ -161,5 +376,6 @@ public sealed partial class DocViewModel : ObservableObject, ISessionCommandCont
     public void Dispose()
     {
         _session.StateChanged -= OnSessionStateChanged;
+        _session.ContentChanged -= OnSessionContentChanged;
     }
 }

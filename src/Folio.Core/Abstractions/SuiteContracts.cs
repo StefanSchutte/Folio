@@ -92,3 +92,37 @@ public interface IRecentFilesService
     void Remove(string filePath);
     void Clear();
 }
+
+public sealed record UserSettings(
+    bool IsDarkTheme = true,
+    bool RestoreSessionOnStartup = true,
+    bool AutosaveEnabled = true,
+    int AutosaveIntervalSeconds = 60,
+    int MaxRecentFiles = 15,
+    IReadOnlyList<string>? OpenFilePaths = null,
+    IReadOnlyList<string>? RecentCommandIds = null);
+
+public sealed record UserTemplateEntry(
+    string FilePath,
+    string Name,
+    string Extension)
+{
+    public string TypeBadge => Extension.TrimStart('.').ToUpperInvariant() is { Length: > 0 } ext ? ext : "FILE";
+}
+
+public interface IUserSettingsService
+{
+    string SettingsPath { get; }
+    string TemplatesDirectory { get; }
+    string RecoveryDirectory { get; }
+
+    UserSettings Load();
+    void Save(UserSettings settings);
+    UserSettings Update(Func<UserSettings, UserSettings> updater);
+    IReadOnlyList<UserTemplateEntry> GetUserTemplates();
+    string SaveAsTemplate(string sourceFilePath, string? templateName = null);
+    void DeleteTemplate(string templatePath);
+    void WriteRecoveryManifest(IReadOnlyList<string> openFiles);
+    IReadOnlyList<string> ReadRecoveryManifest();
+    void ClearRecoveryManifest();
+}

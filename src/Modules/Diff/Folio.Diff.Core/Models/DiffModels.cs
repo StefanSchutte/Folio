@@ -115,3 +115,26 @@ public sealed record FolderDiffEntry(
         ? string.Create(CultureInfo.InvariantCulture, $"{b} B")
         : string.Create(CultureInfo.InvariantCulture, $"{b / 1024.0:0.0} KB");
 }
+
+public sealed record SpreadsheetCellDiff(
+    string SheetName,
+    string Address,
+    string LeftDisplay,
+    string RightDisplay,
+    string LeftFormula,
+    string RightFormula,
+    string Kind);
+
+public sealed record ImageDiffReport(
+    int Width,
+    int Height,
+    int ChangedPixels,
+    double ChangedPercent,
+    byte[] LeftPngBytes,
+    byte[] RightPngBytes,
+    byte[] HeatmapPngBytes);
+
+public sealed record ThreeWayMergeResult(
+    string MergedText,
+    int ConflictCount,
+    int AutoMergedCount);

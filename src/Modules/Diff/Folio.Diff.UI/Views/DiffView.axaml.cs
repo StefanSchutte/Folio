@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Folio.Diff.UI.ViewModels;
 
@@ -50,6 +51,45 @@ public partial class DiffView : UserControl
             else if (_vm.IsUnified && index < UnifiedList.ItemCount)
                 UnifiedList.ScrollIntoView(index);
         }, DispatcherPriority.Loaded);
+    }
+
+    private void OnInlineMergeLeftToRight(object? sender, RoutedEventArgs e)
+    {
+        if (_vm is not null && sender is Button { Tag: int hunkIdx })
+            _vm.MergeSpecificHunk(hunkIdx, leftToRight: true);
+    }
+
+    private void OnInlineMergeRightToLeft(object? sender, RoutedEventArgs e)
+    {
+        if (_vm is not null && sender is Button { Tag: int hunkIdx })
+            _vm.MergeSpecificHunk(hunkIdx, leftToRight: false);
+    }
+
+    private void OnViewKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (_vm is null) return;
+        if (e.Key == Key.F7) { _vm.PrevHunk(); e.Handled = true; return; }
+        if (e.Key == Key.F8) { _vm.NextHunk(); e.Handled = true; return; }
+        if (e.Key == Key.Escape && _vm.IsFindOpen) { _vm.CloseFind(); e.Handled = true; return; }
+
+        var ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Meta);
+        if (!ctrl) return;
+        if (e.Key == Key.F)
+        {
+            _vm.OpenFind();
+            Dispatcher.UIThread.Post(() => { DiffFindBox.Focus(); DiffFindBox.SelectAll(); });
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Z && e.Source is not TextBox && _vm.CanUndo)
+        {
+            _vm.Undo();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Y && e.Source is not TextBox && _vm.CanRedo)
+        {
+            _vm.Redo();
+            e.Handled = true;
+        }
     }
 
     private async void OnFolderEntryDoubleTapped(object? sender, TappedEventArgs e)

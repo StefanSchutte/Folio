@@ -1,10 +1,13 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
+using System.Text;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Folio.Core.Abstractions;
+using Folio.Diff.Core.Engine;
 using Folio.Diff.Core.IO;
 using Folio.Diff.Core.Models;
 using Folio.Diff.Core.Services;
@@ -17,7 +20,10 @@ public enum DiffViewMode
     SideBySide,
     Unified,
     Edit,
-    Folders
+    ThreeWay,
+    Folders,
+    Spreadsheet,
+    VisualImage
 }
 
 public static class DiffBrushes
@@ -77,9 +83,12 @@ public sealed record SideBySideRowItem(
     IBrush RightBg,
     IBrush RightGutterBg,
     IBrush RightSignFg,
-    IReadOnlyList<InlineDiffSpan>? RightSpans)
+    IReadOnlyList<InlineDiffSpan>? RightSpans,
+    int? HunkIndex = null)
 {
-    public static SideBySideRowItem From(SideBySideDiffRow row) => new(
+    public bool IsHunkStart => HunkIndex.HasValue;
+
+    public static SideBySideRowItem From(SideBySideDiffRow row, int? hunkIndex = null) => new(
         row.LeftLineLabel,
         DiffBrushes.SignFor(row.LeftKind),
         row.LeftText,
@@ -93,7 +102,8 @@ public sealed record SideBySideRowItem(
         DiffBrushes.BackgroundFor(row.RightKind),
         DiffBrushes.GutterFor(row.RightKind),
         DiffBrushes.SignBrushFor(row.RightKind),
-        row.RightSpans);
+        row.RightSpans,
+        hunkIndex);
 }
 
 public sealed record UnifiedLineItem(
@@ -119,6 +129,10 @@ public sealed partial class DiffViewModel : ObservableObject, ISessionCommandCon
 {
     private readonly DiffDocumentSession _session;
     private readonly IFileDialogService _fileDialogService;
+    private readonly Func<string, Task>? _openFileInShell;
+    private readonly List<FolderDiffEntry> _allFolderEntries = [];
+    private string? _lastLeftFolder;
+    private string? _lastRightFolder;
     private bool _syncing;
     private int _currentHunkIndex = -1;
 
@@ -135,14 +149,29 @@ public sealed partial class DiffViewModel : ObservableObject, ISessionCommandCon
     private string _rightText = string.Empty;
 
     [ObservableProperty]
+    private string _baseText = string.Empty;
+
+    [ObservableProperty]
+    private string _mergedOutputText = string.Empty;
+
+    [ObservableProperty]
+    private string _threeWayStatusText = "Paste or load Base, Left, and Right text, then click Auto-Merge.";
+
+    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsSideBySide))]
     [NotifyPropertyChangedFor(nameof(IsUnified))]
     [NotifyPropertyChangedFor(nameof(IsEditMode))]
+    [NotifyPropertyChangedFor(nameof(IsThreeWayMode))]
     [NotifyPropertyChangedFor(nameof(IsFoldersMode))]
+    [NotifyPropertyChangedFor(nameof(IsSpreadsheetMode))]
+    [NotifyPropertyChangedFor(nameof(IsVisualImageMode))]
     private DiffViewMode _viewMode = DiffViewMode.SideBySide;
 
     [ObservableProperty]
     private FolderDiffEntry? _selectedFolderEntry;
+
+    [ObservableProperty]
+    private bool _folderDiffsOnly = true;
 
     [ObservableProperty]
     private string _folderSummaryText = "Pick two folders to compare files recursively.";
@@ -152,6 +181,37 @@ public sealed partial class DiffViewModel : ObservableObject, ISessionCommandCon
 
     [ObservableProperty]
     private bool _ignoreCase;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CodeWrapMode))]
+    private bool _wordWrap;
+
+    [ObservableProperty]
+    private bool _collapseUnchanged;
+
+    [ObservableProperty]
+    private bool _isFindOpen;
+
+    [ObservableProperty]
+    private string _findQuery = string.Empty;
+
+    [ObservableProperty]
+    private string _findStatus = string.Empty;
+
+    [ObservableProperty]
+    private string _sheetDiffSummary = "Compare two .xlsx or .csv files cell-by-cell with formula diffing.";
+
+    [ObservableProperty]
+    private string _imageDiffSummary = "Compare two images pixel-by-pixel with a red delta heatmap.";
+
+    [ObservableProperty]
+    private Bitmap? _leftDiffBitmap;
+
+    [ObservableProperty]
+    private Bitmap? _rightDiffBitmap;
+
+    [ObservableProperty]
+    private Bitmap? _heatmapDiffBitmap;
 
     [ObservableProperty]
     private string _addedText = "+0";
@@ -172,13 +232,18 @@ public sealed partial class DiffViewModel : ObservableObject, ISessionCommandCon
     private int _selectedUnifiedRowIndex = -1;
 
     [ObservableProperty]
-    private string _statusNote = "Compare any two text, code, Word (.docx), or PDF files — or switch to Edit to paste directly.";
+    private string _statusNote = "Compare text, code, Word, PDF, Excel, images, archives, or folders — F7/F8 jump hunks.";
 
-    public DiffViewModel(DiffDocumentSession session, IFileDialogService fileDialogService)
+    public DiffViewModel(
+        DiffDocumentSession session,
+        IFileDialogService fileDialogService,
+        Func<string, Task>? openFileInShell = null)
     {
         _session = session;
         _fileDialogService = fileDialogService;
+        _openFileInShell = openFileInShell;
         _session.DiffChanged += OnSessionDiffChanged;
+        _baseText = _session.LeftText;
         if (string.IsNullOrEmpty(_session.LeftText) && string.IsNullOrEmpty(_session.RightText))
             _viewMode = DiffViewMode.Edit;
         RefreshFromSession();
@@ -187,12 +252,19 @@ public sealed partial class DiffViewModel : ObservableObject, ISessionCommandCon
     public ObservableCollection<SideBySideRowItem> SideBySideRows { get; } = [];
     public ObservableCollection<UnifiedLineItem> UnifiedLines { get; } = [];
     public ObservableCollection<FolderDiffEntry> FolderEntries { get; } = [];
+    public ObservableCollection<SpreadsheetCellDiff> SheetDiffRows { get; } = [];
 
     public bool IsSideBySide => ViewMode == DiffViewMode.SideBySide;
     public bool IsUnified => ViewMode == DiffViewMode.Unified;
     public bool IsEditMode => ViewMode == DiffViewMode.Edit;
+    public bool IsThreeWayMode => ViewMode == DiffViewMode.ThreeWay;
     public bool IsFoldersMode => ViewMode == DiffViewMode.Folders;
+    public bool IsSpreadsheetMode => ViewMode == DiffViewMode.Spreadsheet;
+    public bool IsVisualImageMode => ViewMode == DiffViewMode.VisualImage;
     public bool HasHunks => _session.Result.HunkRowIndices.Count > 0;
+    public bool CanUndo => _session.CommandHistory.CanUndo;
+    public bool CanRedo => _session.CommandHistory.CanRedo;
+    public TextWrapping CodeWrapMode => WordWrap ? TextWrapping.Wrap : TextWrapping.NoWrap;
 
     public event EventHandler<int>? ScrollToRowRequested;
 
@@ -220,6 +292,9 @@ public sealed partial class DiffViewModel : ObservableObject, ISessionCommandCon
         _session.SetOptions(_session.Options with { IgnoreCase = value });
     }
 
+    partial void OnCollapseUnchangedChanged(bool value) => RebuildVisibleRows();
+    partial void OnFolderDiffsOnlyChanged(bool value) => RebuildFolderEntries();
+
     private void RefreshFromSession()
     {
         _syncing = true;
@@ -237,15 +312,9 @@ public sealed partial class DiffViewModel : ObservableObject, ISessionCommandCon
             _syncing = false;
         }
 
+        RebuildVisibleRows();
+
         var res = _session.Result;
-        SideBySideRows.Clear();
-        foreach (var row in res.SideBySide)
-            SideBySideRows.Add(SideBySideRowItem.From(row));
-
-        UnifiedLines.Clear();
-        foreach (var line in res.Unified)
-            UnifiedLines.Add(UnifiedLineItem.From(line));
-
         AddedText = string.Create(CultureInfo.InvariantCulture, $"+{res.AddedCount}");
         RemovedText = string.Create(CultureInfo.InvariantCulture, $"−{res.RemovedCount}");
         TelemetryText = res.IsIdentical
@@ -268,24 +337,96 @@ public sealed partial class DiffViewModel : ObservableObject, ISessionCommandCon
         }
 
         OnPropertyChanged(nameof(HasHunks));
+        OnPropertyChanged(nameof(CanUndo));
+        OnPropertyChanged(nameof(CanRedo));
     }
 
-    [RelayCommand]
-    private void SetSideBySide() => ViewMode = DiffViewMode.SideBySide;
+    private void RebuildVisibleRows()
+    {
+        var res = _session.Result;
+        var hunkStartMap = new Dictionary<int, int>();
+        for (var h = 0; h < res.HunkRowIndices.Count; h++)
+            hunkStartMap[res.HunkRowIndices[h]] = h;
+
+        var keepSide = ComputeContextMask(res.SideBySide.Count, i => res.SideBySide[i].IsChange, radius: 3);
+        SideBySideRows.Clear();
+        for (var i = 0; i < res.SideBySide.Count; i++)
+        {
+            if (CollapseUnchanged && !keepSide[i]) continue;
+            hunkStartMap.TryGetValue(i, out var hIdx);
+            SideBySideRows.Add(SideBySideRowItem.From(res.SideBySide[i], hunkStartMap.ContainsKey(i) ? hIdx : null));
+        }
+
+        var keepUni = ComputeContextMask(res.Unified.Count, i => res.Unified[i].Kind != DiffLineKind.Unchanged, radius: 3);
+        UnifiedLines.Clear();
+        for (var i = 0; i < res.Unified.Count; i++)
+        {
+            if (CollapseUnchanged && !keepUni[i]) continue;
+            UnifiedLines.Add(UnifiedLineItem.From(res.Unified[i]));
+        }
+    }
+
+    private static bool[] ComputeContextMask(int count, Func<int, bool> isChange, int radius)
+    {
+        var mask = new bool[count];
+        for (var i = 0; i < count; i++)
+        {
+            if (!isChange(i)) continue;
+            var lo = Math.Max(0, i - radius);
+            var hi = Math.Min(count - 1, i + radius);
+            for (var k = lo; k <= hi; k++) mask[k] = true;
+        }
+        return mask;
+    }
+
+    [RelayCommand] private void SetSideBySide() => ViewMode = DiffViewMode.SideBySide;
+    [RelayCommand] private void SetUnified() => ViewMode = DiffViewMode.Unified;
+    [RelayCommand] private void SetEditMode() => ViewMode = DiffViewMode.Edit;
+    [RelayCommand] private void SetThreeWayMode() => ViewMode = DiffViewMode.ThreeWay;
+    [RelayCommand] private void ToggleWordWrap() => WordWrap = !WordWrap;
+    [RelayCommand] private void ToggleCollapseUnchanged() => CollapseUnchanged = !CollapseUnchanged;
+    [RelayCommand] public void Undo() => _session.Undo();
+    [RelayCommand] public void Redo() => _session.Redo();
 
     [RelayCommand]
-    private void SetUnified() => ViewMode = DiffViewMode.Unified;
+    public void OpenFind() => IsFindOpen = true;
 
     [RelayCommand]
-    private void SetEditMode() => ViewMode = DiffViewMode.Edit;
+    public void CloseFind() { IsFindOpen = false; FindStatus = string.Empty; }
+
+    [RelayCommand]
+    public void FindNext()
+    {
+        if (string.IsNullOrWhiteSpace(FindQuery) || SideBySideRows.Count == 0) { FindStatus = string.Empty; return; }
+        var start = SelectedSideRowIndex < 0 ? 0 : (SelectedSideRowIndex + 1) % SideBySideRows.Count;
+        for (var step = 0; step < SideBySideRows.Count; step++)
+        {
+            var idx = (start + step) % SideBySideRows.Count;
+            var r = SideBySideRows[idx];
+            if (r.LeftText.Contains(FindQuery, StringComparison.OrdinalIgnoreCase) ||
+                r.RightText.Contains(FindQuery, StringComparison.OrdinalIgnoreCase))
+            {
+                SelectedSideRowIndex = idx;
+                ScrollToRowRequested?.Invoke(this, idx);
+                FindStatus = string.Create(CultureInfo.InvariantCulture, $"Line {idx + 1}");
+                return;
+            }
+        }
+        FindStatus = "0 matches";
+    }
+
+    public void MergeSpecificHunk(int hunkIndex, bool leftToRight)
+    {
+        if (_session.MergeHunk(hunkIndex, leftToRight))
+            StatusNote = string.Create(CultureInfo.InvariantCulture, $"Merged hunk {hunkIndex + 1} {(leftToRight ? "Left → Right" : "Right → Left")} (Ctrl+Z to undo).");
+    }
 
     [RelayCommand]
     private void TakeLeftHunk()
     {
         if (!HasHunks) return;
         var idx = _currentHunkIndex < 0 ? 0 : _currentHunkIndex;
-        if (_session.MergeHunk(idx, leftToRight: true))
-            StatusNote = string.Create(CultureInfo.InvariantCulture, $"Merged hunk {idx + 1} Left → Right (Ctrl+Z to undo).");
+        MergeSpecificHunk(idx, leftToRight: true);
     }
 
     [RelayCommand]
@@ -293,8 +434,97 @@ public sealed partial class DiffViewModel : ObservableObject, ISessionCommandCon
     {
         if (!HasHunks) return;
         var idx = _currentHunkIndex < 0 ? 0 : _currentHunkIndex;
-        if (_session.MergeHunk(idx, leftToRight: false))
-            StatusNote = string.Create(CultureInfo.InvariantCulture, $"Merged hunk {idx + 1} Right → Left (Ctrl+Z to undo).");
+        MergeSpecificHunk(idx, leftToRight: false);
+    }
+
+    [RelayCommand]
+    public async Task SaveLeftFileAsync()
+    {
+        var dest = _session.LeftSourcePath ?? await _fileDialogService.ShowSaveFileAsync(_session.LeftTitle, Path.GetExtension(_session.LeftTitle) is { Length: > 0 } e ? e : ".txt");
+        if (string.IsNullOrWhiteSpace(dest)) return;
+        await _session.SaveLeftFileAsync(dest);
+        StatusNote = $"Saved merged Left file → {Path.GetFileName(dest)}";
+    }
+
+    [RelayCommand]
+    public async Task SaveRightFileAsync()
+    {
+        var dest = _session.RightSourcePath ?? await _fileDialogService.ShowSaveFileAsync(_session.RightTitle, Path.GetExtension(_session.RightTitle) is { Length: > 0 } e ? e : ".txt");
+        if (string.IsNullOrWhiteSpace(dest)) return;
+        await _session.SaveRightFileAsync(dest);
+        StatusNote = $"Saved merged Right file → {Path.GetFileName(dest)}";
+    }
+
+    [RelayCommand]
+    public void RunThreeWayMerge()
+    {
+        var res = ThreeWayMerger.Merge(BaseText ?? string.Empty, LeftText ?? string.Empty, RightText ?? string.Empty);
+        MergedOutputText = res.MergedText;
+        ThreeWayStatusText = res.ConflictCount == 0
+            ? string.Create(CultureInfo.InvariantCulture, $"Clean 3-way merge — {res.AutoMergedCount} change(s) auto-merged, 0 conflicts.")
+            : string.Create(CultureInfo.InvariantCulture, $"{res.AutoMergedCount} auto-merged · {res.ConflictCount} conflict(s) marked with <<<<<<< / >>>>>>>");
+    }
+
+    [RelayCommand]
+    public async Task SaveMergedOutputAsync()
+    {
+        var dest = await _fileDialogService.ShowSaveFileAsync("merged.txt", ".txt");
+        if (string.IsNullOrWhiteSpace(dest)) return;
+        await File.WriteAllTextAsync(dest, MergedOutputText ?? string.Empty, new UTF8Encoding(false));
+        StatusNote = $"Saved 3-way merged file → {Path.GetFileName(dest)}";
+    }
+
+    [RelayCommand]
+    public async Task ExportPdfRedlineAsync()
+    {
+        var dest = await _fileDialogService.ShowSaveFileAsync("Diff_Redline_Report.pdf", ".pdf");
+        if (string.IsNullOrWhiteSpace(dest)) return;
+        await _session.ExportPdfRedlineAsync(dest);
+        StatusNote = $"Exported PDF Redline Report → {Path.GetFileName(dest)}";
+        if (_openFileInShell is not null)
+            await _openFileInShell(dest);
+    }
+
+    [RelayCommand]
+    public async Task CompareSpreadsheetsAsync()
+    {
+        var left = await _fileDialogService.ShowOpenFileAsync([".xlsx", ".csv"]);
+        if (string.IsNullOrWhiteSpace(left)) return;
+        var right = await _fileDialogService.ShowOpenFileAsync([".xlsx", ".csv"]);
+        if (string.IsNullOrWhiteSpace(right)) return;
+        try
+        {
+            var diffs = await Task.Run(() => DiffTextLoader.CompareSpreadsheets(left, right));
+            SheetDiffRows.Clear();
+            foreach (var d in diffs) SheetDiffRows.Add(d);
+            SheetDiffSummary = string.Create(CultureInfo.InvariantCulture,
+                $"{Path.GetFileName(left)} ↔ {Path.GetFileName(right)}  ·  {diffs.Count} cell/formula difference(s)");
+            ViewMode = DiffViewMode.Spreadsheet;
+            StatusNote = SheetDiffSummary;
+        }
+        catch (Exception ex) { StatusNote = $"Spreadsheet diff failed: {ex.Message}"; }
+    }
+
+    [RelayCommand]
+    public async Task CompareImagesAsync()
+    {
+        var left = await _fileDialogService.ShowOpenFileAsync([".png", ".jpg", ".jpeg", ".webp", ".bmp"]);
+        if (string.IsNullOrWhiteSpace(left)) return;
+        var right = await _fileDialogService.ShowOpenFileAsync([".png", ".jpg", ".jpeg", ".webp", ".bmp"]);
+        if (string.IsNullOrWhiteSpace(right)) return;
+        try
+        {
+            var report = await Task.Run(() => DiffTextLoader.CompareImages(left, right));
+            DisposeImageBitmaps();
+            using (var msL = new MemoryStream(report.LeftPngBytes)) LeftDiffBitmap = new Bitmap(msL);
+            using (var msR = new MemoryStream(report.RightPngBytes)) RightDiffBitmap = new Bitmap(msR);
+            using (var msH = new MemoryStream(report.HeatmapPngBytes)) HeatmapDiffBitmap = new Bitmap(msH);
+            ImageDiffSummary = string.Create(CultureInfo.InvariantCulture,
+                $"{Path.GetFileName(left)} ↔ {Path.GetFileName(right)}  ·  {report.Width}×{report.Height} px  ·  {report.ChangedPixels:N0} changed px ({report.ChangedPercent:0.##}%)");
+            ViewMode = DiffViewMode.VisualImage;
+            StatusNote = ImageDiffSummary;
+        }
+        catch (Exception ex) { StatusNote = $"Image diff failed: {ex.Message}"; }
     }
 
     [RelayCommand]
@@ -305,26 +535,70 @@ public sealed partial class DiffViewModel : ObservableObject, ISessionCommandCon
         var rightDir = await _fileDialogService.ShowOpenFolderAsync("Select Right (Modified) Folder");
         if (string.IsNullOrWhiteSpace(rightDir)) return;
 
+        _lastLeftFolder = leftDir;
+        _lastRightFolder = rightDir;
+        await RefreshFolderComparisonAsync();
+    }
+
+    private async Task RefreshFolderComparisonAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_lastLeftFolder) || string.IsNullOrWhiteSpace(_lastRightFolder)) return;
         try
         {
             StatusNote = "Comparing folders...";
-            var items = await Task.Run(() => FolderDiffService.Compare(leftDir, rightDir));
-            FolderEntries.Clear();
-            foreach (var it in items)
-                FolderEntries.Add(it);
+            var items = await Task.Run(() => FolderDiffService.Compare(_lastLeftFolder, _lastRightFolder));
+            _allFolderEntries.Clear();
+            _allFolderEntries.AddRange(items);
+            RebuildFolderEntries();
 
             var mod = items.Count(i => i.Status == FolderDiffStatus.Modified);
             var add = items.Count(i => i.Status == FolderDiffStatus.Added);
             var rem = items.Count(i => i.Status == FolderDiffStatus.Removed);
             FolderSummaryText = string.Create(CultureInfo.InvariantCulture,
-                $"{Path.GetFileName(leftDir)} ↔ {Path.GetFileName(rightDir)}  ·  {mod} modified · +{add} added · −{rem} removed ({items.Count} total)");
+                $"{Path.GetFileName(_lastLeftFolder)} ↔ {Path.GetFileName(_lastRightFolder)}  ·  {mod} modified · +{add} added · −{rem} removed ({items.Count} total)");
             ViewMode = DiffViewMode.Folders;
-            StatusNote = "Double-click any file row to inspect its side-by-side diff.";
+            StatusNote = "Double-click any file row to diff, or use Sync L→R / R→L to copy files.";
         }
         catch (Exception ex)
         {
             StatusNote = $"Folder diff failed: {ex.Message}";
         }
+    }
+
+    private void RebuildFolderEntries()
+    {
+        FolderEntries.Clear();
+        foreach (var it in _allFolderEntries)
+        {
+            if (FolderDiffsOnly && it.Status == FolderDiffStatus.Identical) continue;
+            FolderEntries.Add(it);
+        }
+    }
+
+    [RelayCommand]
+    public async Task SyncFolderEntryLeftToRightAsync()
+    {
+        if (SelectedFolderEntry is null || _lastLeftFolder is null || _lastRightFolder is null) return;
+        try
+        {
+            await Task.Run(() => FolderDiffService.SyncCopy(SelectedFolderEntry, leftToRight: true, _lastLeftFolder, _lastRightFolder));
+            StatusNote = $"Synced {SelectedFolderEntry.RelativePath} Left → Right";
+            await RefreshFolderComparisonAsync();
+        }
+        catch (Exception ex) { StatusNote = $"Sync failed: {ex.Message}"; }
+    }
+
+    [RelayCommand]
+    public async Task SyncFolderEntryRightToLeftAsync()
+    {
+        if (SelectedFolderEntry is null || _lastLeftFolder is null || _lastRightFolder is null) return;
+        try
+        {
+            await Task.Run(() => FolderDiffService.SyncCopy(SelectedFolderEntry, leftToRight: false, _lastLeftFolder, _lastRightFolder));
+            StatusNote = $"Synced {SelectedFolderEntry.RelativePath} Right → Left";
+            await RefreshFolderComparisonAsync();
+        }
+        catch (Exception ex) { StatusNote = $"Sync failed: {ex.Message}"; }
     }
 
     [RelayCommand]
@@ -336,8 +610,8 @@ public sealed partial class DiffViewModel : ObservableObject, ISessionCommandCon
         {
             var leftText = entry.LeftFullPath is not null ? await Task.Run(() => DiffTextLoader.LoadFileText(entry.LeftFullPath)) : string.Empty;
             var rightText = entry.RightFullPath is not null ? await Task.Run(() => DiffTextLoader.LoadFileText(entry.RightFullPath)) : string.Empty;
-            _session.SetLeft(entry.RelativePath + " (Left)", leftText, markDirty: false);
-            _session.SetRight(entry.RelativePath + " (Right)", rightText, markDirty: false);
+            _session.SetLeft(entry.RelativePath + " (Left)", leftText, markDirty: false, sourcePath: entry.LeftFullPath);
+            _session.SetRight(entry.RelativePath + " (Right)", rightText, markDirty: false, sourcePath: entry.RightFullPath);
             ViewMode = DiffViewMode.SideBySide;
             StatusNote = $"Comparing {entry.RelativePath}";
         }
@@ -347,11 +621,8 @@ public sealed partial class DiffViewModel : ObservableObject, ISessionCommandCon
         }
     }
 
-    [RelayCommand]
-    private void ToggleIgnoreWhitespace() => IgnoreWhitespace = !IgnoreWhitespace;
-
-    [RelayCommand]
-    private void ToggleIgnoreCase() => IgnoreCase = !IgnoreCase;
+    [RelayCommand] private void ToggleIgnoreWhitespace() => IgnoreWhitespace = !IgnoreWhitespace;
+    [RelayCommand] private void ToggleIgnoreCase() => IgnoreCase = !IgnoreCase;
 
     [RelayCommand]
     private async Task OpenLeftFileAsync()
@@ -361,14 +632,11 @@ public sealed partial class DiffViewModel : ObservableObject, ISessionCommandCon
         try
         {
             var text = await Task.Run(() => DiffTextLoader.LoadFileText(path));
-            _session.SetLeft(Path.GetFileName(path), text);
+            _session.SetLeft(Path.GetFileName(path), text, sourcePath: path);
             StatusNote = $"Loaded left: {Path.GetFileName(path)}";
             if (IsEditMode) ViewMode = DiffViewMode.SideBySide;
         }
-        catch (Exception ex)
-        {
-            StatusNote = $"Could not read file: {ex.Message}";
-        }
+        catch (Exception ex) { StatusNote = $"Could not read file: {ex.Message}"; }
     }
 
     [RelayCommand]
@@ -379,14 +647,11 @@ public sealed partial class DiffViewModel : ObservableObject, ISessionCommandCon
         try
         {
             var text = await Task.Run(() => DiffTextLoader.LoadFileText(path));
-            _session.SetRight(Path.GetFileName(path), text);
+            _session.SetRight(Path.GetFileName(path), text, sourcePath: path);
             StatusNote = $"Loaded right: {Path.GetFileName(path)}";
             if (IsEditMode) ViewMode = DiffViewMode.SideBySide;
         }
-        catch (Exception ex)
-        {
-            StatusNote = $"Could not read file: {ex.Message}";
-        }
+        catch (Exception ex) { StatusNote = $"Could not read file: {ex.Message}"; }
     }
 
     [RelayCommand]
@@ -397,7 +662,7 @@ public sealed partial class DiffViewModel : ObservableObject, ISessionCommandCon
     }
 
     [RelayCommand]
-    private void NextHunk()
+    public void NextHunk()
     {
         var hunks = _session.Result.HunkRowIndices;
         if (hunks.Count == 0) return;
@@ -406,7 +671,7 @@ public sealed partial class DiffViewModel : ObservableObject, ISessionCommandCon
     }
 
     [RelayCommand]
-    private void PrevHunk()
+    public void PrevHunk()
     {
         var hunks = _session.Result.HunkRowIndices;
         if (hunks.Count == 0) return;
@@ -423,12 +688,17 @@ public sealed partial class DiffViewModel : ObservableObject, ISessionCommandCon
 
         if (IsSideBySide)
         {
-            SelectedSideRowIndex = sideRow;
-            ScrollToRowRequested?.Invoke(this, sideRow);
+            var visibleIdx = CollapseUnchanged
+                ? SideBySideRows.ToList().FindIndex(r => r.HunkIndex == hunkIdx)
+                : sideRow;
+            if (visibleIdx >= 0 && visibleIdx < SideBySideRows.Count)
+            {
+                SelectedSideRowIndex = visibleIdx;
+                ScrollToRowRequested?.Invoke(this, visibleIdx);
+            }
         }
         else
         {
-            // Map hunk index to the corresponding change run in the unified list.
             var unifiedIdx = FindUnifiedHunkIndex(hunkIdx);
             SelectedUnifiedRowIndex = unifiedIdx;
             ScrollToRowRequested?.Invoke(this, unifiedIdx);
@@ -465,10 +735,7 @@ public sealed partial class DiffViewModel : ObservableObject, ISessionCommandCon
             await _session.SaveAsAsync(dest);
             StatusNote = $"Saved patch to {Path.GetFileName(dest)}";
         }
-        catch (Exception ex)
-        {
-            StatusNote = $"Save failed: {ex.Message}";
-        }
+        catch (Exception ex) { StatusNote = $"Save failed: {ex.Message}"; }
     }
 
     private void OnSessionDiffChanged(object? sender, EventArgs e)
@@ -479,16 +746,33 @@ public sealed partial class DiffViewModel : ObservableObject, ISessionCommandCon
             Dispatcher.UIThread.Post(RefreshFromSession);
     }
 
+    private void DisposeImageBitmaps()
+    {
+        LeftDiffBitmap?.Dispose(); LeftDiffBitmap = null;
+        RightDiffBitmap?.Dispose(); RightDiffBitmap = null;
+        HeatmapDiffBitmap?.Dispose(); HeatmapDiffBitmap = null;
+    }
+
     public IReadOnlyList<SuiteCommand> GetContextualCommands() =>
     [
         new("diff.openLeft", "Diff: Open Left File...", "Diff", null, _ => OpenLeftFileAsync()),
         new("diff.openRight", "Diff: Open Right File...", "Diff", null, _ => OpenRightFileAsync()),
+        new("diff.saveLeft", "Diff: Save Merged Left File...", "Diff", null, _ => SaveLeftFileAsync()),
+        new("diff.saveRight", "Diff: Save Merged Right File...", "Diff", null, _ => SaveRightFileAsync()),
         new("diff.folders", "Diff: Compare Two Folders...", "Diff", null, _ => CompareFoldersAsync()),
+        new("diff.sheets", "Diff: Compare Two Spreadsheets (.xlsx/.csv)...", "Diff", null, _ => CompareSpreadsheetsAsync()),
+        new("diff.images", "Diff: Visual Image Pixel Diff...", "Diff", null, _ => CompareImagesAsync()),
+        new("diff.threeWay", "Diff: 3-Way Merge Studio", "Diff", null, _ => { SetThreeWayMode(); return Task.CompletedTask; }),
+        new("diff.pdfRedline", "Diff: Export PDF Redline Report...", "Diff", null, _ => ExportPdfRedlineAsync()),
         new("diff.mergeRight", "Diff: Merge Current Hunk Left → Right", "Diff", null, _ => { TakeLeftHunk(); return Task.CompletedTask; }, () => HasHunks),
         new("diff.mergeLeft", "Diff: Merge Current Hunk Right → Left", "Diff", null, _ => { TakeRightHunk(); return Task.CompletedTask; }, () => HasHunks),
         new("diff.swap", "Diff: Swap Left and Right", "Diff", null, _ => { SwapSides(); return Task.CompletedTask; }),
         new("diff.savePatch", "Diff: Export Unified .patch...", "Diff", null, _ => SavePatchAsync())
     ];
 
-    public void Dispose() => _session.DiffChanged -= OnSessionDiffChanged;
+    public void Dispose()
+    {
+        _session.DiffChanged -= OnSessionDiffChanged;
+        DisposeImageBitmaps();
+    }
 }

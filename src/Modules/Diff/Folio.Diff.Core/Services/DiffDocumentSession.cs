@@ -39,11 +39,13 @@ public sealed class DiffDocumentSession : IDocumentSession
     public string Title => _title;
     public bool IsDirty => _isDirty;
     public bool CanSave => true;
-    public bool CanPrint => false;
+    public bool CanPrint => true;
     public ICommandHistory CommandHistory { get; }
 
     public string LeftTitle { get; private set; }
     public string RightTitle { get; private set; }
+    public string? LeftSourcePath { get; private set; }
+    public string? RightSourcePath { get; private set; }
     public string LeftText { get; private set; }
     public string RightText { get; private set; }
     public DiffOptions Options { get; private set; }
@@ -52,22 +54,59 @@ public sealed class DiffDocumentSession : IDocumentSession
     public event EventHandler? StateChanged;
     public event EventHandler? DiffChanged;
 
-    public void SetLeft(string title, string text, bool markDirty = true)
+    public void SetLeft(string title, string text, bool markDirty = true, string? sourcePath = null)
     {
         LeftTitle = string.IsNullOrWhiteSpace(title) ? "Original" : title;
         LeftText = text ?? string.Empty;
+        if (sourcePath is not null) LeftSourcePath = Path.GetFullPath(sourcePath);
         if (_filePath is null)
             _title = $"{LeftTitle} ↔ {RightTitle}";
         Recompute(markDirty);
     }
 
-    public void SetRight(string title, string text, bool markDirty = true)
+    public void SetRight(string title, string text, bool markDirty = true, string? sourcePath = null)
     {
         RightTitle = string.IsNullOrWhiteSpace(title) ? "Modified" : title;
         RightText = text ?? string.Empty;
+        if (sourcePath is not null) RightSourcePath = Path.GetFullPath(sourcePath);
         if (_filePath is null)
             _title = $"{LeftTitle} ↔ {RightTitle}";
         Recompute(markDirty);
+    }
+
+    public Task SaveLeftFileAsync(string destinationPath, CancellationToken ct = default)
+        => WriteTextAtomicallyAsync(destinationPath, LeftText, p => LeftSourcePath = p, ct);
+
+    public Task SaveRightFileAsync(string destinationPath, CancellationToken ct = default)
+        => WriteTextAtomicallyAsync(destinationPath, RightText, p => RightSourcePath = p, ct);
+
+    private static async Task WriteTextAtomicallyAsync(string destinationPath, string content, Action<string> onSaved, CancellationToken ct)
+    {
+        var full = Path.GetFullPath(destinationPath);
+        var dir = Path.GetDirectoryName(full) ?? ".";
+        Directory.CreateDirectory(dir);
+        var tempPath = Path.Combine(dir, $".{Path.GetFileName(full)}.{Guid.NewGuid():N}.folio.tmp");
+        try
+        {
+            await File.WriteAllTextAsync(tempPath, content, new UTF8Encoding(false), ct);
+            File.Move(tempPath, full, overwrite: true);
+            onSaved(full);
+        }
+        catch
+        {
+            if (File.Exists(tempPath)) { try { File.Delete(tempPath); } catch { /* ignore */ } }
+            throw;
+        }
+    }
+
+    public Task ExportPdfRedlineAsync(string destinationPath, CancellationToken ct = default)
+        => Task.Run(() => DiffToPdfRedlineExporter.Export(LeftTitle, RightTitle, Result, destinationPath, ct), ct);
+
+    public async Task<PrintableDocument?> PrepareForPrintAsync(CancellationToken cancellationToken = default)
+    {
+        var tempPdf = Path.Combine(Path.GetTempPath(), $"folio_diff_print_{Guid.NewGuid():N}.pdf");
+        await ExportPdfRedlineAsync(tempPdf, cancellationToken);
+        return new PrintableDocument(tempPdf, DeleteAfterPrint: true);
     }
 
     public void SetOptions(DiffOptions options)
@@ -80,6 +119,7 @@ public sealed class DiffDocumentSession : IDocumentSession
     public void Swap()
     {
         (LeftTitle, RightTitle) = (RightTitle, LeftTitle);
+        (LeftSourcePath, RightSourcePath) = (RightSourcePath, LeftSourcePath);
         (LeftText, RightText) = (RightText, LeftText);
         if (_filePath is null)
             _title = $"{LeftTitle} ↔ {RightTitle}";

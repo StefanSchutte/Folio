@@ -59,6 +59,15 @@ public sealed class PdfDocumentSession : IDocumentSession
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         var page = Model.Pages[logicalPageIndex];
+        if (page.IsBlankPage || page.SourcePageIndex < 0)
+        {
+            var w = Math.Max(16, (int)Math.Round(page.EffectiveWidthPoints / 72.0 * dpi));
+            var h = Math.Max(16, (int)Math.Round(page.EffectiveHeightPoints / 72.0 * dpi));
+            var stride = w * 4;
+            var pixels = new byte[stride * h];
+            Array.Fill(pixels, (byte)255);
+            return Task.FromResult(new RenderedPage(w, h, stride, pixels));
+        }
         var sourcePath = page.SourceFilePath ?? Model.FilePath;
         return _renderScheduler.RenderAsync(
             Model.DocumentId,
@@ -88,6 +97,70 @@ public sealed class PdfDocumentSession : IDocumentSession
     public void SetBates(PdfBatesOptions? bates)
         => ExecuteEdit(new SetBatesCommand(Model, bates), notifyPages: true);
 
+    public void SetHeaderFooter(PdfHeaderFooterOptions? options)
+        => ExecuteEdit(new SetHeaderFooterCommand(Model, options), notifyPages: true);
+
+    public void InsertBlankPage(int insertIndex)
+    {
+        var refPage = Model.Pages.Count > 0 ? Model.Pages[Math.Clamp(insertIndex - 1, 0, Model.Pages.Count - 1)] : null;
+        var w = refPage?.EffectiveWidthPoints ?? 595.0;
+        var h = refPage?.EffectiveHeightPoints ?? 842.0;
+        ExecuteEdit(new InsertBlankPageCommand(Model, insertIndex, w, h), notifyPages: true);
+    }
+
+    public void DuplicatePage(int logicalPageIndex)
+    {
+        if (logicalPageIndex < 0 || logicalPageIndex >= Model.Pages.Count) return;
+        ExecuteEdit(new DuplicatePageCommand(Model, logicalPageIndex), notifyPages: true);
+    }
+
+    public void ReverseAllPages()
+    {
+        if (Model.Pages.Count <= 1) return;
+        ExecuteEdit(new ReversePagesCommand(Model), notifyPages: true);
+    }
+
+    public void ResizeAnnotation(string pageId, string annotationId, NormalizedRect nextRect)
+    {
+        var page = Model.Pages.FirstOrDefault(p => p.Id == pageId);
+        if (page is null) return;
+        ExecuteEdit(new ResizeAnnotationCommand(page, annotationId, nextRect), notifyPages: false, annotationPageId: pageId);
+    }
+
+    public void UpdateTextAnnotation(string pageId, string annotationId, string text, double fontSize, string colorHex)
+    {
+        var page = Model.Pages.FirstOrDefault(p => p.Id == pageId);
+        if (page is null) return;
+        ExecuteEdit(new UpdateTextAnnotationCommand(page, annotationId, text, fontSize, colorHex), notifyPages: false, annotationPageId: pageId);
+    }
+
+    public int MarkMatchesForRedaction(IReadOnlyList<PdfSearchMatch> matches)
+    {
+        var items = new List<(string PageId, RedactionAnnotation Redaction)>();
+        foreach (var m in matches)
+        {
+            foreach (var r in m.Rects)
+            {
+                // Pad slightly so characters are completely covered
+                var padded = new NormalizedRect(
+                    Math.Max(0, r.X - 0.002),
+                    Math.Max(0, r.Y - 0.002),
+                    Math.Min(1 - Math.Max(0, r.X - 0.002), r.Width + 0.004),
+                    Math.Min(1 - Math.Max(0, r.Y - 0.002), r.Height + 0.004));
+                items.Add((m.PageId, new RedactionAnnotation(Guid.NewGuid().ToString("N"), padded)));
+            }
+        }
+        if (items.Count == 0) return 0;
+        ExecuteEdit(new AddBatchRedactionsCommand(Model, items), notifyPages: true);
+        return items.Count;
+    }
+
+    public Task<bool> SanitizePrivacyAsync(string destinationPath, int dpi = 200, CancellationToken cancellationToken = default)
+        => _writer.SanitizePrivacyAsync(Model, destinationPath, dpi, cancellationToken);
+
+    public Task<int> SplitEveryNPagesAsync(int pagesPerChunk, string outputFolder, CancellationToken cancellationToken = default)
+        => _writer.SplitEveryNPagesAsync(Model, pagesPerChunk, outputFolder, cancellationToken);
+
     public Task ExportToDocxAsync(string destinationPath, CancellationToken cancellationToken = default)
         => Task.Run(() => PdfToDocxConverter.ExportPdfToDocx(Model.FilePath, destinationPath, cancellationToken: cancellationToken), cancellationToken);
 
@@ -98,19 +171,9 @@ public sealed class PdfDocumentSession : IDocumentSession
     {
         var field = Model.FormFields.FirstOrDefault(f => string.Equals(f.Name, name, StringComparison.Ordinal));
         if (field is null) return;
-        if (field.IsCheckBox)
-        {
-            if (field.IsChecked == isChecked) return;
-            field.IsChecked = isChecked;
-        }
-        else
-        {
-            if (string.Equals(field.Value, value, StringComparison.Ordinal)) return;
-            field.Value = value;
-        }
-        field.IsModified = true;
-        _mutationVersion++;
-        StateChanged?.Invoke(this, EventArgs.Empty);
+        if (field.IsCheckBox && field.IsChecked == isChecked) return;
+        if (!field.IsCheckBox && string.Equals(field.Value, value, StringComparison.Ordinal)) return;
+        ExecuteEdit(new UpdateFormFieldCommand(field, value, isChecked), notifyPages: false);
     }
 
     public Task<(long BeforeBytes, long AfterBytes)> OptimizeToAsync(string destinationPath, CancellationToken cancellationToken = default)
@@ -260,6 +323,12 @@ public sealed class PdfDocumentSession : IDocumentSession
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     var p = Model.Pages[i];
+                    if (p.IsBlankPage || p.SourcePageIndex < 0)
+                    {
+                        sb.AppendLine(System.Globalization.CultureInfo.InvariantCulture, $"--- Page {i + 1} ---");
+                        sb.AppendLine();
+                        continue;
+                    }
                     var src = p.SourceFilePath ?? Model.FilePath;
                     if (!openDocs.TryGetValue(src, out var doc))
                     {
@@ -303,6 +372,12 @@ public sealed class PdfDocumentSession : IDocumentSession
     public Task<IReadOnlyList<PdfSearchMatch>> SearchAsync(string query, CancellationToken cancellationToken = default)
         => _searchService.SearchAsync(Model, query, cancellationToken);
 
+    public Task<IReadOnlyList<PdfSearchMatch>> SearchAsync(string query, bool useRegex, CancellationToken cancellationToken = default)
+        => _searchService.SearchAsync(Model, query, useRegex, cancellationToken);
+
+    public Task<PdfTextSelectionResult?> ExtractTextInRegionAsync(string pageId, NormalizedRect region, CancellationToken cancellationToken = default)
+        => _searchService.ExtractTextInRegionAsync(Model, pageId, region, cancellationToken);
+
     public Task ExtractPagesAsync(IReadOnlyList<int> logicalIndices, string destinationPath, CancellationToken cancellationToken = default)
         => _writer.ExtractPagesAsync(Model, logicalIndices, destinationPath, cancellationToken);
 
@@ -339,6 +414,8 @@ public sealed class PdfDocumentSession : IDocumentSession
         {
             Model.FilePath = fullDest;
             Model.Watermark = null;
+            Model.Bates = null;
+            Model.HeaderFooter = null;
             Model.AddPageNumbers = false;
             Model.UserPassword = null;
             Model.OwnerPassword = null;
@@ -356,6 +433,8 @@ public sealed class PdfDocumentSession : IDocumentSession
         Model.FilePath = reloaded.FilePath;
         Model.Metadata = reloaded.Metadata;
         Model.Watermark = null;
+        Model.Bates = null;
+        Model.HeaderFooter = null;
         Model.AddPageNumbers = false;
         Model.UserPassword = null;
         Model.OwnerPassword = null;

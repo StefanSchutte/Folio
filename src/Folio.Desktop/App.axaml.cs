@@ -71,6 +71,7 @@ public partial class App : Application
             {
                 try
                 {
+                    viewModel.SaveSessionState();
                     viewModel.CloseAllTabsAsync().Wait(TimeSpan.FromSeconds(3));
                 }
                 catch { /* ignore shutdown errors */ }
@@ -91,6 +92,7 @@ public partial class App : Application
                 var openSampleSlides = false;
                 var openSampleArchive = false;
                 var openSampleDiff = false;
+                var openConvertHub = false;
                 for (var i = 0; i < desktop.Args.Length; i++)
                 {
                     var arg = desktop.Args[i];
@@ -98,6 +100,10 @@ public partial class App : Application
                     {
                         var theme = desktop.Args[++i];
                         viewModel.IsDarkTheme = !string.Equals(theme, "light", StringComparison.OrdinalIgnoreCase);
+                    }
+                    else if (string.Equals(arg, "--convert", StringComparison.OrdinalIgnoreCase))
+                    {
+                        openConvertHub = true;
                     }
                     else if (string.Equals(arg, "--sample-sheet", StringComparison.OrdinalIgnoreCase))
                     {
@@ -133,6 +139,9 @@ public partial class App : Application
                     }
                 }
 
+                if (openConvertHub)
+                    viewModel.SelectHomeSection("Convert");
+
                 if (filesToOpen.Count > 0 || openSampleSheet || openSampleDoc || openSampleWriter || openSamplePhoto || openSampleSlides || openSampleArchive || openSampleDiff)
                 {
                     mainWindow.Opened += async (_, _) =>
@@ -155,6 +164,13 @@ public partial class App : Application
                             await viewModel.OpenFileAsync(file);
                     };
                 }
+            }
+            else if (viewModel.RestoreSessionOnStartup)
+            {
+                mainWindow.Opened += async (_, _) =>
+                {
+                    await viewModel.RestoreSavedSessionAsync();
+                };
             }
         }
 
@@ -188,6 +204,6 @@ public partial class App : Application
         services.AddFolioArchiveCore();
         services.AddFolioArchiveUI(sp => path => sp.GetRequiredService<MainWindowViewModel>().OpenFileAsync(path));
         services.AddFolioDiffCore();
-        services.AddFolioDiffUI();
+        services.AddFolioDiffUI(sp => path => sp.GetRequiredService<MainWindowViewModel>().OpenFileAsync(path));
     }
 }

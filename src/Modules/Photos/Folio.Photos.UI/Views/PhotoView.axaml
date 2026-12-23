@@ -59,9 +59,49 @@
               <TextBlock Text="Compare" FontSize="11" />
             </StackPanel>
           </Button>
+          <Button Classes="toolbar" Classes.active="{Binding IsMarkupActive}" Padding="7,4" ToolTip.Tip="Screenshot Markup Studio (Arrow, Box, Step ①②③, Text, Watermark)">
+            <StackPanel Orientation="Horizontal" Spacing="4">
+              <uiControls:FolioIcon Data="{StaticResource IconPen}" Size="12" />
+              <TextBlock Text="Markup" FontSize="11" />
+            </StackPanel>
+            <Button.Flyout>
+              <Flyout Placement="BottomEdgeAlignedLeft" FlyoutPresenterClasses="folio-popover">
+                <StackPanel Width="230" Spacing="8">
+                  <TextBlock Text="SCREENSHOT MARKUP LAYER" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+                  <UniformGrid Columns="2">
+                    <Button Classes="toolbar" Content="↗ Arrow" Command="{Binding SetMarkupToolCommand}" CommandParameter="Arrow" FontSize="11" Margin="0,0,2,2" />
+                    <Button Classes="toolbar" Content="▭ Callout Box" Command="{Binding SetMarkupToolCommand}" CommandParameter="Rectangle" FontSize="11" Margin="2,0,0,2" />
+                    <Button Classes="toolbar" Content="① Step Badge" Command="{Binding SetMarkupToolCommand}" CommandParameter="StepBadge" FontSize="11" Margin="0,2,2,0" />
+                    <Button Classes="toolbar" Content="T Text Label" Command="{Binding SetMarkupToolCommand}" CommandParameter="Text" FontSize="11" Margin="2,2,0,0" />
+                  </UniformGrid>
+                  <TextBox Classes="compact" Text="{Binding MarkupTextInput}" HorizontalContentAlignment="Left" Watermark="Label text for Text tool..." />
+                  <StackPanel Orientation="Horizontal" Spacing="4">
+                    <Button Classes="toolbar" Width="20" Height="20" MinHeight="20" Padding="0" Command="{Binding SetMarkupColorCommand}" CommandParameter="#EF4444"><Ellipse Width="11" Height="11" Fill="#EF4444" /></Button>
+                    <Button Classes="toolbar" Width="20" Height="20" MinHeight="20" Padding="0" Command="{Binding SetMarkupColorCommand}" CommandParameter="#F59E0B"><Ellipse Width="11" Height="11" Fill="#F59E0B" /></Button>
+                    <Button Classes="toolbar" Width="20" Height="20" MinHeight="20" Padding="0" Command="{Binding SetMarkupColorCommand}" CommandParameter="#10B981"><Ellipse Width="11" Height="11" Fill="#10B981" /></Button>
+                    <Button Classes="toolbar" Width="20" Height="20" MinHeight="20" Padding="0" Command="{Binding SetMarkupColorCommand}" CommandParameter="#3B82F6"><Ellipse Width="11" Height="11" Fill="#3B82F6" /></Button>
+                    <Button Classes="toolbar" Width="20" Height="20" MinHeight="20" Padding="0" Command="{Binding SetMarkupColorCommand}" CommandParameter="#FFFFFF"><Ellipse Width="11" Height="11" Fill="#FFFFFF" Stroke="#64748B" StrokeThickness="1" /></Button>
+                    <Button Classes="toolbar" Content="Done" Command="{Binding SetMarkupToolCommand}" CommandParameter="None" FontSize="10.5" Padding="6,2" Margin="6,0,0,0" />
+                  </StackPanel>
+                  <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
+                  <TextBlock Text="WATERMARK" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+                  <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
+                    <TextBox Grid.Column="0" Classes="compact" Text="{Binding WatermarkInput}" HorizontalContentAlignment="Left" Watermark="© Folio Studio" />
+                    <Button Grid.Column="1" Classes="primary" Content="Set" Command="{Binding ApplyWatermarkCommand}" Padding="7,3" FontSize="10.5" />
+                    <Button Grid.Column="2" Classes="toolbar" Content="×" Command="{Binding ClearWatermarkCommand}" Width="22" Padding="0" />
+                  </Grid>
+                  <UniformGrid Columns="2" IsVisible="{Binding HasMarkups}">
+                    <Button Classes="toolbar" Content="Undo Markup" Command="{Binding RemoveLastMarkupCommand}" FontSize="10.5" Margin="0,0,2,0" />
+                    <Button Classes="toolbar danger" Content="Clear All" Command="{Binding ClearMarkupsCommand}" FontSize="10.5" Margin="2,0,0,0" />
+                  </UniformGrid>
+                </StackPanel>
+              </Flyout>
+            </Button.Flyout>
+          </Button>
           <StackPanel Orientation="Horizontal" Spacing="2" IsVisible="{Binding IsCropMode}" Margin="4,0,0,0">
             <Button Classes="toolbar" Command="{Binding SetCropRatioCommand}" CommandParameter="Free" Content="Free" FontSize="10" MinHeight="22" Padding="5,2" />
             <Button Classes="toolbar" Command="{Binding SetCropRatioCommand}" CommandParameter="1:1" Content="1:1" FontSize="10" MinHeight="22" Padding="5,2" />
+            <Button Classes="toolbar" Command="{Binding SetCropRatioCommand}" CommandParameter="3:2" Content="3:2" FontSize="10" MinHeight="22" Padding="5,2" />
             <Button Classes="toolbar" Command="{Binding SetCropRatioCommand}" CommandParameter="4:3" Content="4:3" FontSize="10" MinHeight="22" Padding="5,2" />
             <Button Classes="toolbar" Command="{Binding SetCropRatioCommand}" CommandParameter="16:9" Content="16:9" FontSize="10" MinHeight="22" Padding="5,2" />
             <Button Classes="primary" Command="{Binding ApplyCropCommand}" Padding="8,2" MinHeight="22" FontSize="10.5" Content="Crop" Margin="3,0,0,0" />
@@ -95,16 +135,26 @@
             </StackPanel>
             <Button.Flyout>
               <Flyout Placement="BottomEdgeAlignedRight" FlyoutPresenterClasses="folio-popover">
-                <StackPanel Spacing="2" Width="168" Margin="4">
+                <StackPanel Spacing="4" Width="215" Margin="4">
+                  <TextBlock Text="QUALITY &amp; PRIVACY" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Text="Quality" FontSize="11" Foreground="{DynamicResource FolioTextSecondary}" />
+                    <TextBlock Grid.Column="1" Text="{Binding ExportQuality, StringFormat='{}{0}%'}" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" />
+                  </Grid>
+                  <Slider Minimum="10" Maximum="100" Value="{Binding ExportQuality}" />
+                  <TextBlock Text="{Binding EstimatedSizeText}" FontSize="10.5" Foreground="{DynamicResource FolioAccentBrush}" />
+                  <CheckBox IsChecked="{Binding StripExifOnExport}" Content="Strip EXIF &amp; GPS on export" FontSize="11" />
+                  <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" Margin="0,2" />
                   <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding ExportFormatCommand}" CommandParameter="png" Content="Export as PNG (.png)" FontSize="11.5" />
                   <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding ExportFormatCommand}" CommandParameter="jpg" Content="Export as JPEG (.jpg)" FontSize="11.5" />
                   <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding ExportFormatCommand}" CommandParameter="webp" Content="Export as WebP (.webp)" FontSize="11.5" />
                   <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding ExportFormatCommand}" CommandParameter="bmp" Content="Export as BMP (.bmp)" FontSize="11.5" />
-                  <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" Margin="2,3" />
+                  <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" Margin="0,2" />
                   <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding ExportPdfCommand}" Content="Export to A4 PDF..." FontSize="11.5" />
-                  <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" Margin="2,3" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding ExportContactSheetPdfCommand}" Content="Export Contact Sheet (PDF)..." FontSize="11.5" />
+                  <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" Margin="0,2" />
                   <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding BatchConvertFolderCommand}" CommandParameter="webp" Content="Batch Folder → WebP..." FontSize="11.5" />
-                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding BatchConvertFolderCommand}" CommandParameter="png" Content="Batch Folder → PNG..." FontSize="11.5" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding BatchConvertFolderCommand}" CommandParameter="jpg" Content="Batch Folder → JPEG..." FontSize="11.5" />
                 </StackPanel>
               </Flyout>
             </Button.Flyout>
@@ -131,42 +181,67 @@
 
     <Border Grid.Row="1" Background="{DynamicResource FolioBorderBrush}" />
 
-    <!-- Row 2: Canvas + Right Inspector -->
+    <!-- Row 2: Canvas + Optional Filmstrip + Right Inspector -->
     <Grid Grid.Row="2" ColumnDefinitions="*,Auto">
-      <Panel Grid.Column="0" Background="{DynamicResource FolioCanvasBg}">
-        <photoControls:PhotoCanvasControl x:Name="Canvas"
-                                          Image="{Binding DisplayBitmap}"
-                                          OriginalImage="{Binding OriginalBitmap}"
-                                          IsCompareMode="{Binding IsCompareMode}"
-                                          Zoom="{Binding Zoom, Mode=OneWay}"
-                                          IsCropMode="{Binding IsCropMode}"
-                                          CropRect="{Binding PendingCrop, Mode=TwoWay}"
-                                          CropAspectRatio="{Binding CropAspectRatio}" />
+      <Grid Grid.Column="0" RowDefinitions="*,Auto">
+        <Panel Grid.Row="0" Background="{DynamicResource FolioCanvasBg}">
+          <photoControls:PhotoCanvasControl x:Name="Canvas"
+                                            Image="{Binding DisplayBitmap}"
+                                            OriginalImage="{Binding OriginalBitmap}"
+                                            IsCompareMode="{Binding IsCompareMode}"
+                                            Zoom="{Binding Zoom, Mode=OneWay}"
+                                            IsCropMode="{Binding IsCropMode}"
+                                            CropRect="{Binding PendingCrop, Mode=TwoWay}"
+                                            CropAspectRatio="{Binding CropAspectRatio}"
+                                            ActiveMarkupTool="{Binding ActiveMarkupTool}"
+                                            MarkupColorHex="{Binding MarkupColorHex}" />
 
-        <!-- Floating Sibling Navigation (< / >) when viewing a folder image -->
-        <Button IsVisible="{Binding CanNavigateSiblings}"
-                Command="{Binding PreviousImageCommand}"
-                HorizontalAlignment="Left" VerticalAlignment="Center" Margin="14,0,0,0"
-                Width="34" Height="34" CornerRadius="17" Padding="0"
-                Background="#99111317" BorderBrush="#44FFFFFF" BorderThickness="1"
-                ToolTip.Tip="Previous Image (Left Arrow)">
-          <uiControls:FolioIcon Data="{StaticResource IconChevronLeft}" Size="16" Stroke="White" />
-        </Button>
-        <Button IsVisible="{Binding CanNavigateSiblings}"
-                Command="{Binding NextImageCommand}"
-                HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,14,0"
-                Width="34" Height="34" CornerRadius="17" Padding="0"
-                Background="#99111317" BorderBrush="#44FFFFFF" BorderThickness="1"
-                ToolTip.Tip="Next Image (Right Arrow)">
-          <uiControls:FolioIcon Data="{StaticResource IconChevronRight}" Size="16" Stroke="White" />
-        </Button>
-        <Border IsVisible="{Binding CanNavigateSiblings}"
-                HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,14"
-                Background="#B0111317" BorderBrush="#33FFFFFF" BorderThickness="1"
-                CornerRadius="12" Padding="10,3">
-          <TextBlock Text="{Binding SiblingCounterText}" FontSize="11" Foreground="White" />
+          <!-- Floating Sibling Navigation (< / >) when viewing a folder image -->
+          <Button IsVisible="{Binding CanNavigateSiblings}"
+                  Command="{Binding PreviousImageCommand}"
+                  HorizontalAlignment="Left" VerticalAlignment="Center" Margin="14,0,0,0"
+                  Width="34" Height="34" CornerRadius="17" Padding="0"
+                  Background="#99111317" BorderBrush="#44FFFFFF" BorderThickness="1"
+                  ToolTip.Tip="Previous Image (Left Arrow)">
+            <uiControls:FolioIcon Data="{StaticResource IconChevronLeft}" Size="16" Stroke="White" />
+          </Button>
+          <Button IsVisible="{Binding CanNavigateSiblings}"
+                  Command="{Binding NextImageCommand}"
+                  HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,14,0"
+                  Width="34" Height="34" CornerRadius="17" Padding="0"
+                  Background="#99111317" BorderBrush="#44FFFFFF" BorderThickness="1"
+                  ToolTip.Tip="Next Image (Right Arrow)">
+            <uiControls:FolioIcon Data="{StaticResource IconChevronRight}" Size="16" Stroke="White" />
+          </Button>
+          <Border IsVisible="{Binding CanNavigateSiblings}"
+                  HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,14"
+                  Background="#B0111317" BorderBrush="#33FFFFFF" BorderThickness="1"
+                  CornerRadius="12" Padding="10,3">
+            <TextBlock Text="{Binding SiblingCounterText}" FontSize="11" Foreground="White" />
+          </Border>
+        </Panel>
+
+        <!-- Bottom Folder Filmstrip -->
+        <Border Grid.Row="1" IsVisible="{Binding CanNavigateSiblings}"
+                Background="{DynamicResource FolioSurfaceBg}"
+                BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="0,1,0,0" Padding="8,5">
+          <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+            <ItemsControl ItemsSource="{Binding FilmstripItems}">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="6" /></ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:PhotoFilmstripItem">
+                  <Button Classes="toolbar" Classes.active="{Binding IsCurrent}" Padding="8,4" MinHeight="26"
+                          Click="OnFilmstripClicked" Tag="{Binding}">
+                    <TextBlock Text="{Binding FileName}" FontSize="11" MaxWidth="130" TextTrimming="CharacterEllipsis" />
+                  </Button>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
         </Border>
-      </Panel>
+      </Grid>
 
       <!-- Right Inspector Sidebar -->
       <Border Grid.Column="1" Width="256" IsVisible="{Binding IsInspectorVisible}"
@@ -217,6 +292,30 @@
 
                 <StackPanel Spacing="1">
                   <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Text="Exposure (EV)" FontSize="11.5" Foreground="{DynamicResource FolioTextSecondary}" />
+                    <TextBlock Grid.Column="1" Text="{Binding Exposure, StringFormat='{}{0:+0.0;-0.0;0.0}'}" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" />
+                  </Grid>
+                  <Slider Minimum="-2" Maximum="2" Value="{Binding Exposure}" />
+                </StackPanel>
+
+                <StackPanel Spacing="1">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Text="Highlights" FontSize="11.5" Foreground="{DynamicResource FolioTextSecondary}" />
+                    <TextBlock Grid.Column="1" Text="{Binding Highlights, StringFormat='{}{0:0}'}" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" />
+                  </Grid>
+                  <Slider Minimum="-100" Maximum="100" Value="{Binding Highlights}" />
+                </StackPanel>
+
+                <StackPanel Spacing="1">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Text="Shadows" FontSize="11.5" Foreground="{DynamicResource FolioTextSecondary}" />
+                    <TextBlock Grid.Column="1" Text="{Binding Shadows, StringFormat='{}{0:0}'}" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" />
+                  </Grid>
+                  <Slider Minimum="-100" Maximum="100" Value="{Binding Shadows}" />
+                </StackPanel>
+
+                <StackPanel Spacing="1">
+                  <Grid ColumnDefinitions="*,Auto">
                     <TextBlock Text="Brightness" FontSize="11.5" Foreground="{DynamicResource FolioTextSecondary}" />
                     <TextBlock Grid.Column="1" Text="{Binding Brightness, StringFormat='{}{0:0}'}" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" />
                   </Grid>
@@ -246,6 +345,32 @@
                   </Grid>
                   <Slider Minimum="-100" Maximum="100" Value="{Binding Temperature}" />
                 </StackPanel>
+
+                <StackPanel Spacing="1">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Text="Tint (G ↔ M)" FontSize="11.5" Foreground="{DynamicResource FolioTextSecondary}" />
+                    <TextBlock Grid.Column="1" Text="{Binding Tint, StringFormat='{}{0:0}'}" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" />
+                  </Grid>
+                  <Slider Minimum="-100" Maximum="100" Value="{Binding Tint}" />
+                </StackPanel>
+
+                <StackPanel Spacing="1">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Text="Straighten" FontSize="11.5" Foreground="{DynamicResource FolioTextSecondary}" />
+                    <TextBlock Grid.Column="1" Text="{Binding Straighten, StringFormat='{}{0:0.0}°'}" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" />
+                  </Grid>
+                  <Slider Minimum="-45" Maximum="45" Value="{Binding Straighten}" />
+                </StackPanel>
+
+                <TextBlock Text="LEVELS (BLACK · GAMMA · WHITE)" FontSize="9.5" FontWeight="SemiBold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" Margin="0,4,0,0" />
+                <Grid ColumnDefinitions="42,*" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="6">
+                  <TextBlock Grid.Row="0" Grid.Column="0" Text="Black" FontSize="10.5" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
+                  <Slider Grid.Row="0" Grid.Column="1" Minimum="0" Maximum="45" Value="{Binding LevelsBlack}" />
+                  <TextBlock Grid.Row="1" Grid.Column="0" Text="Gamma" FontSize="10.5" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
+                  <Slider Grid.Row="1" Grid.Column="1" Minimum="0.3" Maximum="3.0" Value="{Binding LevelsGamma}" />
+                  <TextBlock Grid.Row="2" Grid.Column="0" Text="White" FontSize="10.5" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
+                  <Slider Grid.Row="2" Grid.Column="1" Minimum="55" Maximum="100" Value="{Binding LevelsWhite}" />
+                </Grid>
 
                 <StackPanel Spacing="1">
                   <Grid ColumnDefinitions="*,Auto">

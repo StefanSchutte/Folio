@@ -53,8 +53,17 @@ public partial class WriterView : UserControl
 
     private void OnWriterFindKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Enter) { ViewModel?.FindNext(); e.Handled = true; }
-        else if (e.Key == Key.Escape) { ViewModel?.CloseFind(); e.Handled = true; }
+        if (e.Key == Key.Enter)
+        {
+            if (e.KeyModifiers.HasFlag(KeyModifiers.Shift)) ViewModel?.FindPrev();
+            else ViewModel?.FindNext();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Escape)
+        {
+            ViewModel?.CloseFind();
+            e.Handled = true;
+        }
     }
 
     private void OnViewKeyDown(object? sender, KeyEventArgs e)
@@ -65,9 +74,15 @@ public partial class WriterView : UserControl
         if (!e.KeyModifiers.HasFlag(KeyModifiers.Alt) &&
             (e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Meta)))
         {
-            if (e.Key == Key.F)
+            if (e.Key is Key.F or Key.H)
             {
                 ViewModel.OpenFind();
+                e.Handled = true;
+                return;
+            }
+            if (e.Key == Key.Enter)
+            {
+                ViewModel.InsertPageBreak();
                 e.Handled = true;
                 return;
             }
@@ -94,7 +109,7 @@ public partial class WriterView : UserControl
             return;
         }
 
-        if (e.Key is Key.Enter or Key.Back && e.Source is Visual source)
+        if (e.Key is Key.Enter or Key.Back or Key.Tab && e.Source is Visual source)
         {
             var tb = source as TextBox ?? source.FindAncestorOfType<TextBox>();
             if (tb is { DataContext: WriterBlockViewModel block } && tb.Classes.Contains("writer-block"))
@@ -135,6 +150,24 @@ public partial class WriterView : UserControl
         ViewModel?.UpdateActiveSelection(s, len);
     }
 
+    private void OnOutlineItemClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string blockId })
+            ViewModel?.JumpToBlock(blockId);
+    }
+
+    private void OnInsertMergeFieldClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string field })
+            ViewModel?.InsertMergeField(field);
+    }
+
+    private void OnDeleteFootnoteClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string id })
+            ViewModel?.DeleteFootnote(id);
+    }
+
     private void OnJumpToCommentClicked(object? sender, RoutedEventArgs e)
     {
         if (sender is Button { Tag: string blockId })
@@ -171,16 +204,17 @@ public partial class WriterView : UserControl
         if (ViewModel is null)
             return;
 
+        if (e.Key == Key.Tab)
+        {
+            ViewModel.SelectBlock(block);
+            if (e.KeyModifiers.HasFlag(KeyModifiers.Shift)) ViewModel.IndentDecrease();
+            else ViewModel.IndentIncrease();
+            e.Handled = true;
+            return;
+        }
+
         if (e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.None)
         {
-            var nextKind = block.Model.Kind switch
-            {
-                WriterBlockKind.BulletItem => string.IsNullOrEmpty(tb.Text) ? WriterBlockKind.Paragraph : WriterBlockKind.BulletItem,
-                WriterBlockKind.NumberedItem => string.IsNullOrEmpty(tb.Text) ? WriterBlockKind.Paragraph : WriterBlockKind.NumberedItem,
-                _ => WriterBlockKind.Paragraph
-            };
-
-            // If pressing Enter on an empty list item, convert it to a paragraph instead of adding a blank item
             if (block.IsListItem && string.IsNullOrEmpty(tb.Text))
             {
                 ViewModel.SelectBlock(block);
@@ -189,14 +223,36 @@ public partial class WriterView : UserControl
                 return;
             }
 
+            var caret = Math.Clamp(tb.CaretIndex, 0, tb.Text?.Length ?? 0);
             ViewModel.SelectBlock(block);
-            ViewModel.InsertBlockAfterActive(nextKind);
+            if (caret < (tb.Text?.Length ?? 0))
+            {
+                ViewModel.SplitBlockAtCaret(block, caret);
+            }
+            else
+            {
+                var nextKind = block.Model.Kind is WriterBlockKind.BulletItem or WriterBlockKind.NumberedItem
+                    ? block.Model.Kind
+                    : WriterBlockKind.Paragraph;
+                ViewModel.InsertBlockAfterActive(nextKind);
+            }
             e.Handled = true;
         }
-        else if (e.Key == Key.Back && string.IsNullOrEmpty(tb.Text) && ViewModel.Blocks.Count > 1)
+        else if (e.Key == Key.Back && tb.CaretIndex == 0 && tb.SelectionStart == tb.SelectionEnd && ViewModel.Blocks.Count > 1)
         {
             ViewModel.SelectBlock(block);
-            ViewModel.DeleteBlock();
+            if (block.Model.IndentLevel > 0 && string.IsNullOrEmpty(tb.Text))
+            {
+                ViewModel.IndentDecrease();
+            }
+            else if (string.IsNullOrEmpty(tb.Text))
+            {
+                ViewModel.DeleteBlock();
+            }
+            else
+            {
+                ViewModel.MergeBlockWithPrevious(block);
+            }
             e.Handled = true;
         }
     }

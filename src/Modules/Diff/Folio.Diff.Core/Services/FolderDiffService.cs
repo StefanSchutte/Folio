@@ -52,6 +52,23 @@ public static class FolderDiffService
             .ToList();
     }
 
+    public static void SyncCopy(FolderDiffEntry entry, bool leftToRight, string leftRoot, string rightRoot)
+    {
+        var relOs = entry.RelativePath.Replace('/', Path.DirectorySeparatorChar);
+        var src = leftToRight ? entry.LeftFullPath : entry.RightFullPath;
+        if (string.IsNullOrWhiteSpace(src) || !File.Exists(src))
+            throw new FileNotFoundException("Source file does not exist for sync copy.");
+
+        var destRoot = Path.GetFullPath(leftToRight ? rightRoot : leftRoot);
+        var destPath = Path.GetFullPath(Path.Combine(destRoot, relOs));
+        var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (!destPath.StartsWith(destRoot, cmp))
+            throw new InvalidDataException("Blocked path traversal during folder sync.");
+
+        Directory.CreateDirectory(Path.GetDirectoryName(destPath)!);
+        File.Copy(src, destPath, overwrite: true);
+    }
+
     private static Dictionary<string, string> EnumerateRelative(string root, StringComparer comparer)
     {
         var map = new Dictionary<string, string>(comparer);

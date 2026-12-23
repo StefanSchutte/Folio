@@ -7,11 +7,21 @@ namespace Folio.UI.ViewModels;
 
 public sealed partial class DocumentTabViewModel : ObservableObject, IAsyncDisposable
 {
+    private DateTime _lastKnownWriteUtc;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanCloseButtonVisible))]
+    private bool _isPinned;
+
+    [ObservableProperty]
+    private bool _hasExternalChange;
+
     public DocumentTabViewModel(IDocumentSession session, Control content)
     {
         Session = session;
         Content = content;
         Session.StateChanged += OnSessionStateChanged;
+        RefreshFileTimestamp();
     }
 
     public IDocumentSession Session { get; }
@@ -19,6 +29,7 @@ public sealed partial class DocumentTabViewModel : ObservableObject, IAsyncDispo
     public string Title => Session.Title;
     public string? FilePath => Session.FilePath;
     public bool IsDirty => Session.IsDirty;
+    public bool CanCloseButtonVisible => !IsPinned;
     public bool IsHome => string.Equals(Session.ModuleId, HomeDocumentSession.Id, StringComparison.OrdinalIgnoreCase);
     public bool IsPdf => string.Equals(Session.ModuleId, "folio.pdf", StringComparison.OrdinalIgnoreCase);
     public bool IsSheets => string.Equals(Session.ModuleId, "folio.sheets", StringComparison.OrdinalIgnoreCase);
@@ -30,11 +41,57 @@ public sealed partial class DocumentTabViewModel : ObservableObject, IAsyncDispo
     public bool IsDiff => string.Equals(Session.ModuleId, "folio.diff", StringComparison.OrdinalIgnoreCase);
     public string DisplayTitle => IsDirty ? $"{Title} •" : Title;
 
+    public void RefreshFileTimestamp()
+    {
+        HasExternalChange = false;
+        if (!string.IsNullOrWhiteSpace(FilePath) && File.Exists(FilePath))
+        {
+            try
+            {
+                _lastKnownWriteUtc = File.GetLastWriteTimeUtc(FilePath);
+            }
+            catch
+            {
+                _lastKnownWriteUtc = DateTime.MinValue;
+            }
+        }
+        else
+        {
+            _lastKnownWriteUtc = DateTime.MinValue;
+        }
+    }
+
+    public bool CheckExternalModification()
+    {
+        if (IsHome || string.IsNullOrWhiteSpace(FilePath) || _lastKnownWriteUtc == DateTime.MinValue)
+            return false;
+
+        try
+        {
+            if (!File.Exists(FilePath))
+                return false;
+
+            var currentWrite = File.GetLastWriteTimeUtc(FilePath);
+            if (currentWrite > _lastKnownWriteUtc.AddSeconds(1))
+            {
+                HasExternalChange = true;
+                return true;
+            }
+        }
+        catch
+        {
+            // ignore transient IO error
+        }
+
+        return false;
+    }
+
     private void OnSessionStateChanged(object? sender, EventArgs e)
     {
         if (Dispatcher.UIThread.CheckAccess())
         {
             OnPropertyChanged(nameof(Title));
+            OnPropertyChanged(nameof(FilePath));
             OnPropertyChanged(nameof(IsDirty));
             OnPropertyChanged(nameof(DisplayTitle));
         }
@@ -43,6 +100,7 @@ public sealed partial class DocumentTabViewModel : ObservableObject, IAsyncDispo
             Dispatcher.UIThread.Post(() =>
             {
                 OnPropertyChanged(nameof(Title));
+                OnPropertyChanged(nameof(FilePath));
                 OnPropertyChanged(nameof(IsDirty));
                 OnPropertyChanged(nameof(DisplayTitle));
             });

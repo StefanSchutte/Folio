@@ -70,6 +70,36 @@ public partial class SheetView : UserControl
         ViewModel?.UpdateSelection(range);
     }
 
+    private void OnGridAutoFillRequested(object? sender, (CellRange Source, CellRange Target) args)
+    {
+        ViewModel?.ApplyAutoFill(args.Source, args.Target);
+    }
+
+    private void OnGridFormulaReferenceClicked(object? sender, CellAddress cell)
+    {
+        if (ViewModel is null) return;
+        ViewModel.AppendFormulaReference(cell);
+        Dispatcher.UIThread.Post(() =>
+        {
+            FormulaBox.Focus();
+            FormulaBox.CaretIndex = FormulaBox.Text?.Length ?? 0;
+        });
+    }
+
+    private void OnFormulaBoxGotFocus(object? sender, GotFocusEventArgs e)
+    {
+        GridControl.IsFormulaReferencePickMode = FormulaBox.Text?.StartsWith('=') == true;
+    }
+
+    private void OnFormulaBoxLostFocus(object? sender, RoutedEventArgs e)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!FormulaBox.IsFocused)
+                GridControl.IsFormulaReferencePickMode = false;
+        }, DispatcherPriority.Background);
+    }
+
     private async void OnGridKeyDown(object? sender, KeyEventArgs e)
     {
         if (ViewModel is null || _isInlineEditing) return;
@@ -77,11 +107,28 @@ public partial class SheetView : UserControl
         var ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Meta);
         if (!ctrl) return;
 
-        if (e.Key == Key.F)
+        switch (e.Key)
         {
-            ViewModel.OpenFind();
-            e.Handled = true;
-            return;
+            case Key.F or Key.H:
+                ViewModel.OpenFind();
+                e.Handled = true;
+                return;
+            case Key.B:
+                ViewModel.ToggleBold();
+                e.Handled = true;
+                return;
+            case Key.I:
+                ViewModel.ToggleItalic();
+                e.Handled = true;
+                return;
+            case Key.U:
+                ViewModel.ToggleUnderline();
+                e.Handled = true;
+                return;
+            case Key.E:
+                ViewModel.RunFlashFill();
+                e.Handled = true;
+                return;
         }
 
         var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
@@ -90,7 +137,17 @@ public partial class SheetView : UserControl
         if (e.Key == Key.C)
         {
             e.Handled = true;
-            try { await clipboard.SetTextAsync(ViewModel.BuildCopyTsv()); } catch { /* ignore clipboard errors */ }
+            try { await clipboard.SetTextAsync(ViewModel.BuildCopyTsv()); } catch { /* ignore */ }
+        }
+        else if (e.Key == Key.X)
+        {
+            e.Handled = true;
+            try
+            {
+                await clipboard.SetTextAsync(ViewModel.BuildCopyTsv());
+                ViewModel.ClearSelectedCells();
+            }
+            catch { /* ignore */ }
         }
         else if (e.Key == Key.V)
         {
@@ -101,7 +158,7 @@ public partial class SheetView : UserControl
                 if (!string.IsNullOrEmpty(text))
                     ViewModel.PasteTsv(text);
             }
-            catch { /* ignore clipboard errors */ }
+            catch { /* ignore */ }
         }
     }
 
@@ -120,9 +177,21 @@ public partial class SheetView : UserControl
     {
         if (ViewModel is not null && sender is Button { Tag: string fn })
         {
-            ViewModel.AcceptFormulaSuggestion(fn);
-            FormulaBox.Focus();
-            FormulaBox.CaretIndex = FormulaBox.Text?.Length ?? 0;
+            if (_isInlineEditing)
+            {
+                var val = InlineEditor.Text ?? "=";
+                var i = val.Length - 1;
+                while (i >= 1 && (char.IsLetter(val[i]) || val[i] == '.')) i--;
+                InlineEditor.Text = val[..(i + 1)] + fn + "(";
+                InlineEditor.Focus();
+                InlineEditor.CaretIndex = InlineEditor.Text.Length;
+            }
+            else
+            {
+                ViewModel.AcceptFormulaSuggestion(fn);
+                FormulaBox.Focus();
+                FormulaBox.CaretIndex = FormulaBox.Text?.Length ?? 0;
+            }
         }
     }
 
@@ -140,10 +209,11 @@ public partial class SheetView : UserControl
 
         Canvas.SetLeft(InlineEditor, args.Bounds.X);
         Canvas.SetTop(InlineEditor, args.Bounds.Y);
-        InlineEditor.Width = Math.Max(args.Bounds.Width, 120);
+        InlineEditor.Width = Math.Max(args.Bounds.Width, 128);
         InlineEditor.Height = args.Bounds.Height;
         InlineEditor.Text = args.InitialChar ?? ViewModel.Model.GetRaw(args.Cell);
         InlineEditor.IsVisible = true;
+        ViewModel.UpdateFormulaHintsFromLiveInput(InlineEditor.Text);
 
         Dispatcher.UIThread.Post(() =>
         {
@@ -152,9 +222,15 @@ public partial class SheetView : UserControl
         });
     }
 
-    private void OnGridClearCellRequested(object? sender, CellAddress cell)
+    private void OnInlineEditorTextChanged(object? sender, TextChangedEventArgs e)
     {
-        ViewModel?.CommitCellEdit(cell, string.Empty);
+        if (_isInlineEditing)
+            ViewModel?.UpdateFormulaHintsFromLiveInput(InlineEditor.Text);
+    }
+
+    private void OnGridClearRangeRequested(object? sender, CellRange range)
+    {
+        ViewModel?.ClearSelectionRange(range);
     }
 
     private void OnInlineEditorKeyDown(object? sender, KeyEventArgs e)
@@ -162,7 +238,7 @@ public partial class SheetView : UserControl
         if (e.Key == Key.Enter)
         {
             CommitInlineEdit();
-            var next = new CellAddress(Math.Min(499, _editingCell.Row + 1), _editingCell.Column);
+            var next = new CellAddress(Math.Min(GridControl.TotalRows - 1, _editingCell.Row + 1), _editingCell.Column);
             ViewModel?.SelectCell(next);
             GridControl.Focus();
             e.Handled = true;
@@ -170,7 +246,7 @@ public partial class SheetView : UserControl
         else if (e.Key == Key.Tab)
         {
             CommitInlineEdit();
-            var next = new CellAddress(_editingCell.Row, Math.Min(25, _editingCell.Column + 1));
+            var next = new CellAddress(_editingCell.Row, Math.Min(GridControl.TotalColumns - 1, _editingCell.Column + 1));
             ViewModel?.SelectCell(next);
             GridControl.Focus();
             e.Handled = true;
@@ -207,14 +283,17 @@ public partial class SheetView : UserControl
     private void OnFormulaBoxKeyDown(object? sender, KeyEventArgs e)
     {
         if (ViewModel is null) return;
+        GridControl.IsFormulaReferencePickMode = FormulaBox.Text?.StartsWith('=') == true;
         if (e.Key == Key.Enter)
         {
+            GridControl.IsFormulaReferencePickMode = false;
             ViewModel.CommitFormulaBar();
             GridControl.Focus();
             e.Handled = true;
         }
         else if (e.Key == Key.Escape)
         {
+            GridControl.IsFormulaReferencePickMode = false;
             ViewModel.CancelFormulaBar();
             GridControl.Focus();
             e.Handled = true;

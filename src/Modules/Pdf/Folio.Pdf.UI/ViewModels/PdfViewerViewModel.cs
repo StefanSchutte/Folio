@@ -13,6 +13,13 @@ using Folio.UI.Abstractions;
 
 namespace Folio.Pdf.UI.ViewModels;
 
+public sealed record PdfAnnotationSummaryItem(
+    string PageId,
+    int PageNumber,
+    PdfAnnotation Annotation,
+    string KindLabel,
+    string DetailText);
+
 public sealed partial class PdfFormFieldItem : ObservableObject
 {
     private readonly Action<string, string, bool> _onChanged;
@@ -56,8 +63,10 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
     private string? _selectedAnnotationPageId;
     private PdfAnnotation? _selectedAnnotation;
     private string? _pendingTextPageId;
+    private string? _editingTextAnnotationId;
     private double _pendingTextX;
     private double _pendingTextY;
+    private PdfTextSelectionResult? _selectedTextResult;
 
     private double _lastViewportTop;
     private double _lastViewportHeight = 800;
@@ -99,10 +108,18 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
     [NotifyPropertyChangedFor(nameof(IsCropTool))]
     [NotifyPropertyChangedFor(nameof(IsStampTool))]
     [NotifyPropertyChangedFor(nameof(IsRedactTool))]
+    [NotifyPropertyChangedFor(nameof(IsTextSelectTool))]
+    [NotifyPropertyChangedFor(nameof(IsMeasureTool))]
     private PdfEditTool _activeTool = PdfEditTool.Select;
 
     [ObservableProperty]
     private string _activeColorHex = "#EF4444";
+
+    [ObservableProperty]
+    private double _activeStrokeWidth = 2.0;
+
+    [ObservableProperty]
+    private double _activeTextFontSize = 14.0;
 
     [ObservableProperty]
     private string _activeStampLabel = "APPROVED";
@@ -117,10 +134,14 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowThumbnailsTab))]
     [NotifyPropertyChangedFor(nameof(ShowOutlineTab))]
-    private bool _isOutlineMode;
+    [NotifyPropertyChangedFor(nameof(ShowNotesTab))]
+    private int _sidebarTabIndex;
 
     [ObservableProperty]
     private string _splitRangeInput = "1-2";
+
+    [ObservableProperty]
+    private int _splitChunkSize = 2;
 
     [ObservableProperty]
     private string _editableTitle = string.Empty;
@@ -138,6 +159,9 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
     private double _watermarkAngle = -35;
 
     [ObservableProperty]
+    private double _watermarkFontSize = 54;
+
+    [ObservableProperty]
     private string? _selectedAnnotationId;
 
     [ObservableProperty]
@@ -147,10 +171,19 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
     private string _searchQuery = string.Empty;
 
     [ObservableProperty]
+    private bool _useRegexSearch;
+
+    [ObservableProperty]
     private string _searchStatusLabel = string.Empty;
 
     [ObservableProperty]
     private int _activeMatchGlobalIndex = -1;
+
+    [ObservableProperty]
+    private bool _hasSelectedText;
+
+    [ObservableProperty]
+    private string _selectedTextPreview = string.Empty;
 
     [ObservableProperty]
     private bool _isTextInputOpen;
@@ -175,6 +208,30 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
 
     [ObservableProperty]
     private string _batesPrefixInput = "LEGAL";
+
+    [ObservableProperty]
+    private int _batesStartNumber = 1;
+
+    [ObservableProperty]
+    private int _batesDigits = 6;
+
+    [ObservableProperty]
+    private string _headerLeftInput = string.Empty;
+
+    [ObservableProperty]
+    private string _headerCenterInput = string.Empty;
+
+    [ObservableProperty]
+    private string _headerRightInput = string.Empty;
+
+    [ObservableProperty]
+    private string _footerLeftInput = string.Empty;
+
+    [ObservableProperty]
+    private string _footerCenterInput = string.Empty;
+
+    [ObservableProperty]
+    private string _footerRightInput = string.Empty;
 
     [ObservableProperty]
     private bool _isBatchPanelOpen;
@@ -220,12 +277,17 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
 
     public ObservableCollection<PdfPageViewModel> Pages { get; } = [];
     public ObservableCollection<PdfBookmarkItem> Bookmarks { get; } = [];
+    public ObservableCollection<PdfAnnotationSummaryItem> AnnotationItems { get; } = [];
     public ObservableCollection<PdfFormFieldItem> FormFields { get; } = [];
     public ObservableCollection<SavedSignatureItem> SavedSignatures { get; } = [];
     public bool HasSavedSignatures => SavedSignatures.Count > 0;
     public bool HasBates => _session.Model.Bates is not null;
+    public bool HasHeaderFooter => _session.Model.HeaderFooter is { IsEmpty: false };
     public bool HasBookmarks => Bookmarks.Count > 0;
     public bool NoBookmarks => Bookmarks.Count == 0;
+    public bool HasAnnotationItems => AnnotationItems.Count > 0;
+    public bool NoAnnotationItems => AnnotationItems.Count == 0;
+    public bool HasSearchMatches => _allMatches.Count > 0;
     public bool HasFormFields => FormFields.Count > 0;
     public bool NoFormFields => FormFields.Count == 0;
     public double SpreadMaxWidth
@@ -236,8 +298,9 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
             return IsTwoUpMode ? (maxW * 2.0 + 60.0) : (maxW + 30.0);
         }
     }
-    public bool ShowThumbnailsTab => !IsOutlineMode;
-    public bool ShowOutlineTab => IsOutlineMode;
+    public bool ShowThumbnailsTab => SidebarTabIndex == 0;
+    public bool ShowOutlineTab => SidebarTabIndex == 1;
+    public bool ShowNotesTab => SidebarTabIndex == 2;
     public int PageCount => Pages.Count;
     public bool AddPageNumbers
     {
@@ -270,6 +333,9 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
     public bool IsCropTool => ActiveTool == PdfEditTool.Crop;
     public bool IsStampTool => ActiveTool == PdfEditTool.Stamp;
     public bool IsRedactTool => ActiveTool == PdfEditTool.Redact;
+    public bool IsTextSelectTool => ActiveTool == PdfEditTool.TextSelect;
+    public bool IsMeasureTool => ActiveTool == PdfEditTool.Measure;
+    public string SelectedTextFull => _selectedTextResult?.Text ?? string.Empty;
 
     public string ZoomLabel => string.Create(CultureInfo.InvariantCulture, $"{Math.Round(ZoomFactor * 100):0}%");
     public string FileName => _session.Title;
@@ -318,15 +384,39 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
         _ = RunSearchAsync(value);
     }
 
+    partial void OnUseRegexSearchChanged(bool value)
+    {
+        if (!string.IsNullOrWhiteSpace(SearchQuery))
+            _ = RunSearchAsync(SearchQuery);
+    }
+
     [RelayCommand]
     public void SetTool(string toolName)
     {
         if (Enum.TryParse<PdfEditTool>(toolName, ignoreCase: true, out var parsed))
+        {
             ActiveTool = parsed;
+            if (parsed == PdfEditTool.Highlight && ActiveColorHex == "#EF4444")
+                ActiveColorHex = "#FACC15";
+        }
     }
 
     [RelayCommand]
     public void SetColor(string hex) => ActiveColorHex = hex;
+
+    [RelayCommand]
+    public void SetStrokeWidth(string widthText)
+    {
+        if (double.TryParse(widthText, NumberStyles.Float, CultureInfo.InvariantCulture, out var w))
+            ActiveStrokeWidth = Math.Clamp(w, 1.0, 8.0);
+    }
+
+    [RelayCommand]
+    public void SetTextFontSize(string sizeText)
+    {
+        if (double.TryParse(sizeText, NumberStyles.Float, CultureInfo.InvariantCulture, out var s))
+            ActiveTextFontSize = Math.Clamp(s, 9.0, 36.0);
+    }
 
     [RelayCommand]
     public void SetStamp(string label)
@@ -419,9 +509,12 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
     public void ApplyBates()
     {
         if (string.IsNullOrWhiteSpace(BatesPrefixInput)) return;
-        _session.SetBates(new PdfBatesOptions(BatesPrefixInput.Trim()));
+        var start = Math.Max(0, BatesStartNumber);
+        var digits = Math.Clamp(BatesDigits, 1, 10);
+        _session.SetBates(new PdfBatesOptions(BatesPrefixInput.Trim(), start, digits));
         OnPropertyChanged(nameof(HasBates));
-        TelemetryText = $"Bates numbering set: {BatesPrefixInput.Trim()}-000001…";
+        UpdatePageNumberFooters();
+        TelemetryText = $"Bates numbering set: {BatesPrefixInput.Trim()}-{start.ToString(CultureInfo.InvariantCulture).PadLeft(digits, '0')}…";
     }
 
     [RelayCommand]
@@ -429,7 +522,87 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
     {
         _session.SetBates(null);
         OnPropertyChanged(nameof(HasBates));
+        UpdatePageNumberFooters();
         TelemetryText = "Cleared Bates numbering";
+    }
+
+    [RelayCommand]
+    public void ApplyHeaderFooter()
+    {
+        var opts = new PdfHeaderFooterOptions(
+            HeaderLeftInput.Trim(), HeaderCenterInput.Trim(), HeaderRightInput.Trim(),
+            FooterLeftInput.Trim(), FooterCenterInput.Trim(), FooterRightInput.Trim());
+        _session.SetHeaderFooter(opts.IsEmpty ? null : opts);
+        OnPropertyChanged(nameof(HasHeaderFooter));
+        TelemetryText = opts.IsEmpty ? "Cleared headers & footers" : "Custom headers & footers set (Save to commit)";
+    }
+
+    [RelayCommand]
+    public void ClearHeaderFooter()
+    {
+        HeaderLeftInput = HeaderCenterInput = HeaderRightInput = string.Empty;
+        FooterLeftInput = FooterCenterInput = FooterRightInput = string.Empty;
+        _session.SetHeaderFooter(null);
+        OnPropertyChanged(nameof(HasHeaderFooter));
+        TelemetryText = "Cleared headers & footers";
+    }
+
+    [RelayCommand]
+    public async Task SanitizePrivacyCopyAsync()
+    {
+        var baseName = Path.GetFileNameWithoutExtension(FileName);
+        var dest = await _fileDialogService.ShowSaveFileAsync($"{baseName}_sanitized.pdf", ".pdf");
+        if (string.IsNullOrWhiteSpace(dest)) return;
+        IsSaving = true;
+        try
+        {
+            var zeroLeaks = await _session.SanitizePrivacyAsync(dest);
+            TelemetryText = zeroLeaks
+                ? $"Sanitized & Verified Zero Leaks: {Path.GetFileName(dest)}"
+                : $"Sanitized copy saved: {Path.GetFileName(dest)}";
+            if (_openFileInShell is not null)
+                await _openFileInShell(dest);
+        }
+        finally
+        {
+            IsSaving = false;
+        }
+    }
+
+    [RelayCommand]
+    public void InsertBlankPage()
+    {
+        _session.InsertBlankPage(CurrentPage);
+        GoToPage(CurrentPage + 1);
+        TelemetryText = string.Create(CultureInfo.InvariantCulture, $"Inserted blank page at {CurrentPage}");
+    }
+
+    [RelayCommand]
+    public void DuplicateCurrentPage()
+    {
+        if (CurrentPage < 1 || CurrentPage > _session.PageCount) return;
+        _session.DuplicatePage(CurrentPage - 1);
+        GoToPage(CurrentPage + 1);
+        TelemetryText = string.Create(CultureInfo.InvariantCulture, $"Duplicated page {CurrentPage - 1}");
+    }
+
+    [RelayCommand]
+    public void ReverseAllPages()
+    {
+        if (_session.PageCount <= 1) return;
+        _session.ReverseAllPages();
+        GoToPage(1);
+        TelemetryText = "Reversed page order";
+    }
+
+    [RelayCommand]
+    public async Task SplitEveryNPagesAsync()
+    {
+        var n = Math.Clamp(SplitChunkSize, 1, Math.Max(1, PageCount));
+        var folder = await _fileDialogService.ShowOpenFolderAsync($"Split Every {n} Page(s) Into Folder");
+        if (string.IsNullOrWhiteSpace(folder)) return;
+        var chunks = await _session.SplitEveryNPagesAsync(n, folder);
+        TelemetryText = string.Create(CultureInfo.InvariantCulture, $"Split into {chunks} PDF files (every {n} pages)");
     }
 
     [RelayCommand]
@@ -524,10 +697,34 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
     }
 
     [RelayCommand]
-    public void ShowThumbnails() => IsOutlineMode = false;
+    public void ShowThumbnails() => SidebarTabIndex = 0;
 
     [RelayCommand]
-    public void ShowOutline() => IsOutlineMode = true;
+    public void ShowOutline() => SidebarTabIndex = 1;
+
+    [RelayCommand]
+    public void ShowNotes()
+    {
+        SyncAnnotationItems();
+        SidebarTabIndex = 2;
+    }
+
+    [RelayCommand]
+    public void JumpToAnnotation(PdfAnnotationSummaryItem? item)
+    {
+        if (item is null) return;
+        GoToPage(item.PageNumber);
+        OnAnnotationSelected(item.PageId, item.Annotation);
+    }
+
+    [RelayCommand]
+    public void DeleteAnnotationItem(PdfAnnotationSummaryItem? item)
+    {
+        if (item is null) return;
+        if (_selectedAnnotation?.Id == item.Annotation.Id)
+            ClearSelection();
+        _session.RemoveAnnotation(item.PageId, item.Annotation);
+    }
 
     [RelayCommand]
     public void SaveMetadata()
@@ -718,7 +915,7 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
         var text = WatermarkInput.Trim();
         _session.SetWatermark(string.IsNullOrEmpty(text)
             ? null
-            : new PdfWatermarkOptions(text, Opacity: WatermarkOpacity, AngleDegrees: WatermarkAngle));
+            : new PdfWatermarkOptions(text, Opacity: WatermarkOpacity, FontSize: WatermarkFontSize, AngleDegrees: WatermarkAngle));
     }
 
     [RelayCommand]
@@ -757,7 +954,16 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
         _allMatches = Array.Empty<PdfSearchMatch>();
         ActiveMatchGlobalIndex = -1;
         SearchStatusLabel = string.Empty;
+        OnPropertyChanged(nameof(HasSearchMatches));
         ApplyMatchesToPages();
+    }
+
+    [RelayCommand]
+    public void RedactAllMatches()
+    {
+        if (_allMatches.Count == 0) return;
+        var count = _session.MarkMatchesForRedaction(_allMatches);
+        TelemetryText = string.Create(CultureInfo.InvariantCulture, $"Marked {count} search match(es) for permanent redaction — Save to burn");
     }
 
     [RelayCommand]
@@ -794,6 +1000,73 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
         _session.MoveAnnotation(pageId, annotationId, dx, dy);
     }
 
+    public void OnAnnotationResized(string pageId, string annotationId, NormalizedRect nextRect)
+    {
+        _session.ResizeAnnotation(pageId, annotationId, nextRect);
+    }
+
+    public void OnMeasurementUpdated(string summary)
+    {
+        TelemetryText = $"Measured: {summary}";
+    }
+
+    public async Task OnTextRegionSelectedAsync(string pageId, NormalizedRect region)
+    {
+        ClearSelectedText();
+        var result = await _session.ExtractTextInRegionAsync(pageId, region);
+        if (result is null || string.IsNullOrWhiteSpace(result.Text))
+        {
+            TelemetryText = "No selectable text in region";
+            return;
+        }
+        _selectedTextResult = result;
+        HasSelectedText = true;
+        SelectedTextPreview = result.Text.Length > 72 ? result.Text[..72] + "…" : result.Text;
+        OnPropertyChanged(nameof(SelectedTextFull));
+        var page = Pages.FirstOrDefault(p => p.PageId == pageId);
+        if (page is not null)
+        {
+            page.SelectedTextRects = result.Rects;
+            page.NotifyOverlayChanged();
+        }
+    }
+
+    [RelayCommand]
+    public void HighlightSelectedText()
+    {
+        if (_selectedTextResult is null) return;
+        var hlColor = ActiveColorHex is "#111827" or "#EF4444" ? "#FACC15" : ActiveColorHex;
+        foreach (var r in _selectedTextResult.Rects)
+            _session.AddAnnotation(_selectedTextResult.PageId, new HighlightAnnotation(Guid.NewGuid().ToString("N"), r, hlColor));
+        ClearSelectedText();
+    }
+
+    [RelayCommand]
+    public void RedactSelectedText()
+    {
+        if (_selectedTextResult is null) return;
+        foreach (var r in _selectedTextResult.Rects)
+            _session.AddAnnotation(_selectedTextResult.PageId, new RedactionAnnotation(Guid.NewGuid().ToString("N"), r));
+        ClearSelectedText();
+    }
+
+    [RelayCommand]
+    public void ClearSelectedText()
+    {
+        _selectedTextResult = null;
+        HasSelectedText = false;
+        SelectedTextPreview = string.Empty;
+        OnPropertyChanged(nameof(SelectedTextFull));
+        foreach (var page in Pages)
+        {
+            if (page.SelectedTextRects is not null)
+            {
+                page.SelectedTextRects = null;
+                page.NotifyOverlayChanged();
+            }
+        }
+    }
+
     public bool DeleteSelectedAnnotation()
     {
         if (_selectedAnnotationPageId is null || _selectedAnnotation is null)
@@ -807,9 +1080,23 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
     public void BeginTextInput(string pageId, double normX, double normY)
     {
         _pendingTextPageId = pageId;
+        _editingTextAnnotationId = null;
         _pendingTextX = normX;
         _pendingTextY = normY;
         PendingTextValue = string.Empty;
+        IsTextInputOpen = true;
+        FocusTextInputRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void BeginEditTextAnnotation(string pageId, TextAnnotation annotation)
+    {
+        _pendingTextPageId = pageId;
+        _editingTextAnnotationId = annotation.Id;
+        _pendingTextX = annotation.X;
+        _pendingTextY = annotation.Y;
+        ActiveTextFontSize = annotation.FontSize;
+        ActiveColorHex = annotation.ColorHex;
+        PendingTextValue = annotation.Text;
         IsTextInputOpen = true;
         FocusTextInputRequested?.Invoke(this, EventArgs.Empty);
     }
@@ -820,11 +1107,20 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
         var text = PendingTextValue.Trim();
         if (!string.IsNullOrEmpty(text) && _pendingTextPageId is not null)
         {
-            _session.AddAnnotation(_pendingTextPageId, new TextAnnotation(
-                Guid.NewGuid().ToString("N"),
-                _pendingTextX,
-                _pendingTextY,
-                text));
+            if (_editingTextAnnotationId is not null)
+            {
+                _session.UpdateTextAnnotation(_pendingTextPageId, _editingTextAnnotationId, text, ActiveTextFontSize, ActiveColorHex);
+            }
+            else
+            {
+                _session.AddAnnotation(_pendingTextPageId, new TextAnnotation(
+                    Guid.NewGuid().ToString("N"),
+                    _pendingTextX,
+                    _pendingTextY,
+                    text,
+                    ActiveTextFontSize,
+                    ActiveColorHex));
+            }
         }
 
         CancelTextInput();
@@ -836,6 +1132,7 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
         IsTextInputOpen = false;
         PendingTextValue = string.Empty;
         _pendingTextPageId = null;
+        _editingTextAnnotationId = null;
     }
 
     public void CommitPageInput()
@@ -886,6 +1183,7 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
             _allMatches = Array.Empty<PdfSearchMatch>();
             ActiveMatchGlobalIndex = -1;
             SearchStatusLabel = string.Empty;
+            OnPropertyChanged(nameof(HasSearchMatches));
             ApplyMatchesToPages();
             return;
         }
@@ -893,11 +1191,12 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
         try
         {
             await Task.Delay(120, cts.Token);
-            var matches = await _session.SearchAsync(query, cts.Token);
+            var matches = await _session.SearchAsync(query, UseRegexSearch, cts.Token);
             if (cts.IsCancellationRequested) return;
 
             _allMatches = matches;
             ActiveMatchGlobalIndex = matches.Count > 0 ? 0 : -1;
+            OnPropertyChanged(nameof(HasSearchMatches));
             SearchStatusLabel = matches.Count == 0
                 ? "No matches"
                 : string.Create(CultureInfo.InvariantCulture, $"1 of {matches.Count}");
@@ -955,6 +1254,7 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
             if (_disposed) return;
             var page = Pages.FirstOrDefault(p => p.PageId == pageId);
             page?.NotifyOverlayChanged();
+            SyncAnnotationItems();
             NotifySessionState();
         }
 
@@ -1047,10 +1347,42 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
         NotifySessionState();
         SyncMetadataFields();
         SyncBookmarks();
+        SyncAnnotationItems();
         SyncFormFields();
         OnPropertyChanged(nameof(SpreadMaxWidth));
+        OnPropertyChanged(nameof(HasBates));
+        OnPropertyChanged(nameof(HasHeaderFooter));
         UpdatePageNumberFooters();
         ScheduleVisibleRenders(forceCurrentViewport: true);
+    }
+
+    private void SyncAnnotationItems()
+    {
+        AnnotationItems.Clear();
+        for (var i = 0; i < _session.Model.Pages.Count; i++)
+        {
+            var p = _session.Model.Pages[i];
+            foreach (var ann in p.Annotations)
+            {
+                var (kind, detail) = ann switch
+                {
+                    TextAnnotation t => ("Note", t.Text),
+                    HighlightAnnotation => ("Highlight", "Highlighted region"),
+                    RedactionAnnotation => ("Redaction", "Pending permanent burn"),
+                    StampAnnotation s => ("Stamp", s.Label),
+                    ImageStampAnnotation => ("Signature", "Embedded image / signature"),
+                    RectAnnotation => ("Rectangle", "Shape markup"),
+                    EllipseAnnotation => ("Ellipse", "Shape markup"),
+                    ArrowAnnotation => ("Arrow", "Callout arrow"),
+                    InkAnnotation => ("Ink", "Freehand stroke"),
+                    WhiteoutAnnotation => ("Whiteout", "Cover box"),
+                    _ => ("Markup", ann.GetType().Name)
+                };
+                AnnotationItems.Add(new PdfAnnotationSummaryItem(p.Id, i + 1, ann, kind, detail));
+            }
+        }
+        OnPropertyChanged(nameof(HasAnnotationItems));
+        OnPropertyChanged(nameof(NoAnnotationItems));
     }
 
     private void SyncFormFields()
@@ -1081,10 +1413,14 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
     private void UpdatePageNumberFooters()
     {
         var show = _session.Model.AddPageNumbers;
+        var bates = _session.Model.Bates;
         for (var i = 0; i < Pages.Count; i++)
         {
             Pages[i].PageNumberFooter = show
                 ? string.Create(CultureInfo.InvariantCulture, $"Page {i + 1} of {Pages.Count}")
+                : null;
+            Pages[i].BatesFooter = bates is not null && !string.IsNullOrWhiteSpace(bates.Prefix)
+                ? $"{bates.Prefix}-{(bates.StartNumber + i).ToString(CultureInfo.InvariantCulture).PadLeft(Math.Clamp(bates.Digits, 1, 10), '0')}"
                 : null;
             Pages[i].NotifyOverlayChanged();
         }
@@ -1230,6 +1566,11 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
         new("pdf.sign", "PDF: Open E-Signature Pad", "PDF", null, _ => { OpenSignaturePad(); return Task.CompletedTask; }),
         new("pdf.toDocx", "PDF: Convert to Editable Word (.docx)...", "PDF", null, _ => ExportToDocxAsync()),
         new("pdf.flatten", "PDF: Save Flattened Copy...", "PDF", null, _ => FlattenPdfAsync()),
+        new("pdf.sanitize", "PDF: Privacy Sanitize Copy (Zero Leaks)...", "PDF", null, _ => SanitizePrivacyCopyAsync()),
+        new("pdf.insertBlank", "PDF: Insert Blank Page After Current", "PDF", null, _ => { InsertBlankPage(); return Task.CompletedTask; }),
+        new("pdf.duplicatePage", "PDF: Duplicate Current Page", "PDF", null, _ => { DuplicateCurrentPage(); return Task.CompletedTask; }),
+        new("pdf.reversePages", "PDF: Reverse All Page Order", "PDF", null, _ => { ReverseAllPages(); return Task.CompletedTask; }),
+        new("pdf.splitEveryN", "PDF: Split Every N Pages...", "PDF", null, _ => SplitEveryNPagesAsync()),
         new("pdf.batch", "PDF: Offline Batch Folder Pipeline...", "PDF", null, _ => { OpenBatchPanel(); return Task.CompletedTask; }),
         new("pdf.trimMargins", "PDF: Trim / Reset Current Page Margins", "PDF", null, _ => { TrimPageMargins(); return Task.CompletedTask; }),
         new("pdf.optimize", "PDF: Optimize & Compress Copy...", "PDF", null, _ => OptimizePdfAsync())

@@ -18,6 +18,7 @@ public partial class PhotoView : UserControl
         AttachedToVisualTree += (_, _) => WireVm(ViewModel);
         DetachedFromVisualTree += (_, _) => UnwireVm();
         Canvas.ZoomChangedByUser += (_, z) => ViewModel?.UpdateZoomFromCanvas(z);
+        Canvas.MarkupDrawn += (_, m) => ViewModel?.OnMarkupDrawn(m.Kind, m.X1, m.Y1, m.X2, m.Y2);
         AddHandler(PointerPressedEvent, OnAnyPointerPressed, RoutingStrategies.Tunnel);
         AddHandler(PointerReleasedEvent, OnAnyPointerReleased, RoutingStrategies.Tunnel);
     }
@@ -62,6 +63,12 @@ public partial class PhotoView : UserControl
     private void OnFitRequested(object? sender, EventArgs e) => Canvas.FitToViewport();
     private void OnActualRequested(object? sender, EventArgs e) => Canvas.ZoomToActual();
     private void OnZoomByRequested(object? sender, double factor) => Canvas.ZoomBy(factor);
+
+    private async void OnFilmstripClicked(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not null && sender is Button { Tag: PhotoFilmstripItem item })
+            await ViewModel.OpenFilmstripItemAsync(item);
+    }
 
     private void OnViewKeyDown(object? sender, KeyEventArgs e)
     {

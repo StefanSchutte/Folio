@@ -27,15 +27,23 @@ public enum SlideElementKind
     Rectangle,
     Ellipse,
     Image,
-    Table
+    Table,
+    Line,
+    Arrow,
+    Triangle,
+    Callout,
+    Chart
 }
 
 public enum SlideTransitionKind
 {
     None,
     Fade,
-    Slide
+    Slide,
+    Zoom
 }
+
+public sealed record SlideChartItem(string Label, double Value, string ColorHex);
 
 public enum SlideAlignment
 {
@@ -56,36 +64,48 @@ public sealed class SlideElement
     public double Width { get; set; } = 0.4;
     public double Height { get; set; } = 0.15;
     public string Text { get; set; } = string.Empty;
+    public string FontFamily { get; set; } = "Segoe UI";
     public double FontSize { get; set; } = 22;
     public bool Bold { get; set; }
     public bool Italic { get; set; }
+    public bool Underline { get; set; }
     public string TextColorHex { get; set; } = "#F8FAFC";
     public string? FillColorHex { get; set; }
     public string? StrokeColorHex { get; set; }
     public double CornerRadius { get; set; } = 10;
+    public double Opacity { get; set; } = 1.0;
+    public double RotationDegrees { get; set; }
+    public int AnimationOrder { get; set; }
     public SlideAlignment Alignment { get; set; } = SlideAlignment.Left;
     public byte[]? ImageBytes { get; set; }
     public List<List<string>> TableRows { get; set; } = [];
+    public List<SlideChartItem> ChartData { get; set; } = [];
 
-    public SlideElement Clone() => new()
+    public SlideElement Clone(bool newId = false) => new()
     {
-        Id = Id,
+        Id = newId ? Guid.NewGuid().ToString("N") : Id,
         Kind = Kind,
         X = X,
         Y = Y,
         Width = Width,
         Height = Height,
         Text = Text,
+        FontFamily = FontFamily,
         FontSize = FontSize,
         Bold = Bold,
         Italic = Italic,
+        Underline = Underline,
         TextColorHex = TextColorHex,
         FillColorHex = FillColorHex,
         StrokeColorHex = StrokeColorHex,
         CornerRadius = CornerRadius,
+        Opacity = Opacity,
+        RotationDegrees = RotationDegrees,
+        AnimationOrder = AnimationOrder,
         Alignment = Alignment,
         ImageBytes = ImageBytes is not null ? (byte[])ImageBytes.Clone() : null,
-        TableRows = TableRows.Select(r => new List<string>(r)).ToList()
+        TableRows = TableRows.Select(r => new List<string>(r)).ToList(),
+        ChartData = ChartData.Select(d => d with { }).ToList()
     };
 }
 
@@ -105,18 +125,7 @@ public sealed class SlidePage
             Notes = Notes
         };
         foreach (var el in Elements)
-        {
-            var c = el.Clone();
-            if (newIds) c = new SlideElement
-            {
-                Kind = c.Kind, X = c.X, Y = c.Y, Width = c.Width, Height = c.Height,
-                Text = c.Text, FontSize = c.FontSize, Bold = c.Bold, Italic = c.Italic,
-                TextColorHex = c.TextColorHex, FillColorHex = c.FillColorHex,
-                StrokeColorHex = c.StrokeColorHex, CornerRadius = c.CornerRadius,
-                Alignment = c.Alignment, ImageBytes = c.ImageBytes, TableRows = c.TableRows
-            };
-            copy.Elements.Add(c);
-        }
+            copy.Elements.Add(el.Clone(newIds));
         return copy;
     }
 }
@@ -126,6 +135,8 @@ public sealed class SlideDeckModel
     public string Title { get; set; } = "Untitled Presentation";
     public string ThemeName { get; set; } = "Midnight";
     public SlideTransitionKind Transition { get; set; } = SlideTransitionKind.Fade;
+    public bool ShowSlideNumbers { get; set; }
+    public string FooterText { get; set; } = string.Empty;
     public List<SlidePage> Slides { get; } = [];
 }
 

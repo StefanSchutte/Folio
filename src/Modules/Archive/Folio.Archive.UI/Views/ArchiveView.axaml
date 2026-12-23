@@ -10,34 +10,76 @@
     <Border Grid.Row="0" Background="{DynamicResource FolioChromeBg}" Padding="12,0">
       <Grid ColumnDefinitions="Auto,*,Auto">
         <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-          <Button Classes="primary" Command="{Binding ExtractAllCommand}" Padding="10,4" MinHeight="26" ToolTip.Tip="Extract All Files">
+          <Button Classes="primary" Command="{Binding ExtractAllCommand}" Padding="9,4" MinHeight="26" ToolTip.Tip="Extract All Files">
             <StackPanel Orientation="Horizontal" Spacing="5">
               <uiControls:FolioIcon Data="{StaticResource IconDownload}" Size="12" Stroke="White" />
               <TextBlock Text="Extract All" FontSize="11.5" FontWeight="SemiBold" />
             </StackPanel>
           </Button>
-          <Button Classes="toolbar" Command="{Binding ExtractSelectedCommand}" IsEnabled="{Binding HasSelectedFile}" Content="Extract File" FontSize="11.5" Padding="8,4" />
-          <Button Classes="toolbar" Command="{Binding OpenSelectedCommand}" IsEnabled="{Binding HasSelection}" Content="Open in Folio" FontSize="11.5" Padding="8,4" />
+          <Button Classes="toolbar" Command="{Binding ExtractSelectedCommand}" IsEnabled="{Binding HasSelection}" Content="Extract Sel." FontSize="11" Padding="7,4" ToolTip.Tip="Extract Selected Files/Folders (Multi-Select Supported)" />
+          <Button Classes="toolbar" Command="{Binding OpenSelectedCommand}" IsEnabled="{Binding HasSelection}" Content="Open" FontSize="11" Padding="7,4" ToolTip.Tip="Open in Folio (Auto-Repacks on Save for ZIP!)" />
 
-          <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" Margin="4,0" IsVisible="{Binding CanModify}" />
-          <Button Classes="toolbar" IsVisible="{Binding CanModify}" Command="{Binding AddFileCommand}" Padding="8,4" ToolTip.Tip="Add File to ZIP">
+          <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" Margin="3,0" IsVisible="{Binding CanModify}" />
+          <Button Classes="toolbar" IsVisible="{Binding CanModify}" Command="{Binding AddFileCommand}" Padding="7,4" ToolTip.Tip="Add File to ZIP (or drag &amp; drop files onto list)">
             <StackPanel Orientation="Horizontal" Spacing="4">
               <uiControls:FolioIcon Data="{StaticResource IconPlus}" Size="12" />
-              <TextBlock Text="Add File" FontSize="11.5" />
+              <TextBlock Text="Add" FontSize="11" />
             </StackPanel>
           </Button>
-          <Button Classes="toolbar" IsVisible="{Binding CanModify}" IsEnabled="{Binding HasSelection}" Command="{Binding DeleteSelectedCommand}" Width="26" Padding="0" ToolTip.Tip="Delete Entry">
+          <Button Classes="toolbar" IsVisible="{Binding CanModify}" Padding="7,4" ToolTip.Tip="New Folder inside ZIP">
+            <TextBlock Text="+Folder" FontSize="11" />
+            <Button.Flyout>
+              <Flyout Placement="BottomEdgeAlignedLeft" FlyoutPresenterClasses="folio-popover">
+                <StackPanel Width="210" Spacing="8">
+                  <TextBlock Text="NEW FOLDER IN ZIP" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+                  <TextBox Classes="compact" Text="{Binding NewFolderInput}" HorizontalContentAlignment="Left" Watermark="Folder name..." />
+                  <Button Classes="primary" Content="Create Folder" Command="{Binding CreateFolderCommand}" FontSize="11" Padding="9,4" HorizontalAlignment="Right" />
+                </StackPanel>
+              </Flyout>
+            </Button.Flyout>
+          </Button>
+          <Button Classes="toolbar" IsVisible="{Binding CanModify}" IsEnabled="{Binding HasSelection}" Padding="7,4" ToolTip.Tip="Rename Selected Entry">
+            <TextBlock Text="Rename" FontSize="11" />
+            <Button.Flyout>
+              <Flyout Placement="BottomEdgeAlignedLeft" FlyoutPresenterClasses="folio-popover">
+                <StackPanel Width="220" Spacing="8">
+                  <TextBlock Text="RENAME ENTRY" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+                  <TextBox Classes="compact" Text="{Binding RenameInput}" HorizontalContentAlignment="Left" />
+                  <Button Classes="primary" Content="Rename" Command="{Binding RenameSelectedCommand}" FontSize="11" Padding="9,4" HorizontalAlignment="Right" />
+                </StackPanel>
+              </Flyout>
+            </Button.Flyout>
+          </Button>
+          <Button Classes="toolbar danger" IsVisible="{Binding CanModify}" IsEnabled="{Binding HasSelection}" Command="{Binding DeleteSelectedCommand}" Width="26" Padding="0" ToolTip.Tip="Delete Selected Entry(s)">
             <uiControls:FolioIcon Data="{StaticResource IconTrash}" Size="12" />
           </Button>
 
-          <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" Margin="4,0" />
-          <Button Classes="toolbar" Command="{Binding VerifyIntegrityCommand}" Content="Verify" FontSize="11.5" Padding="8,4" ToolTip.Tip="Verify CRC32 &amp; Decompression Integrity" />
-          <Button Classes="toolbar" Command="{Binding PackFolderCommand}" Content="Pack Folder" FontSize="11.5" Padding="8,4" ToolTip.Tip="Compress a Folder into a New .zip or .tar.gz" />
-          <Button Classes="toolbar" Classes.active="{Binding IsPreviewOpen}" Command="{Binding TogglePreviewCommand}" Content="Preview" FontSize="11.5" Padding="8,4" ToolTip.Tip="Toggle Inline Quick-Preview Pane" />
+          <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" Margin="3,0" />
+          <Button Classes="toolbar" Command="{Binding VerifyIntegrityCommand}" Content="Verify" FontSize="11" Padding="7,4" ToolTip.Tip="Verify CRC32 &amp; Decompression Integrity" />
+          <Button Classes="toolbar" Padding="7,4" ToolTip.Tip="Create / Convert Archive">
+            <TextBlock Text="Tools" FontSize="11" />
+            <Button.Flyout>
+              <Flyout Placement="BottomEdgeAlignedLeft" FlyoutPresenterClasses="folio-popover">
+                <StackPanel Width="205" Spacing="4">
+                  <TextBlock Text="COMPRESSION LEVEL" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+                  <ComboBox ItemsSource="{x:Static vm:ArchiveViewModel.CompressionLevelOptions}"
+                            SelectedItem="{Binding SelectedCompressionLevel}" HorizontalAlignment="Stretch" MinHeight="26" FontSize="11" />
+                  <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" Margin="0,3" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding PackFolderCommand}" Content="Pack Folder → .zip / .tar.gz…" FontSize="11.5" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding CreateEmptyZipCommand}" Content="Create New Blank .zip…" FontSize="11.5" />
+                  <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" Margin="0,3" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding ConvertArchiveCommand}" CommandParameter=".zip" Content="Convert Archive → .zip…" FontSize="11.5" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding ConvertArchiveCommand}" CommandParameter=".tar.gz" Content="Convert Archive → .tar.gz…" FontSize="11.5" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding ConvertArchiveCommand}" CommandParameter=".tar" Content="Convert Archive → .tar…" FontSize="11.5" />
+                </StackPanel>
+              </Flyout>
+            </Button.Flyout>
+          </Button>
+          <Button Classes="toolbar" Classes.active="{Binding IsPreviewOpen}" Command="{Binding TogglePreviewCommand}" Content="Preview" FontSize="11" Padding="7,4" ToolTip.Tip="Toggle Inline Quick-Preview &amp; Checksum Pane" />
         </StackPanel>
 
         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-          <TextBox Classes="compact" Width="190" Text="{Binding SearchQuery}" Watermark="Filter archive entries..." HorizontalContentAlignment="Left" />
+          <TextBox Classes="compact" Width="165" Text="{Binding SearchQuery}" Watermark="Filter entries..." HorizontalContentAlignment="Left" />
           <Border Background="{DynamicResource FolioSurfaceBg}" BorderBrush="{DynamicResource FolioBorderBrush}"
                   BorderThickness="1" CornerRadius="6" Padding="9,4" VerticalAlignment="Center">
             <StackPanel Orientation="Horizontal" Spacing="6">
@@ -75,22 +117,34 @@
 
     <Border Grid.Row="3" Background="{DynamicResource FolioBorderBrush}" />
 
-    <!-- Row 4: Entry Table + Collapsible Quick-Preview Pane -->
+    <!-- Row 4: Entry Table + Collapsible Quick-Preview & Checksum Pane -->
     <Grid Grid.Row="4" ColumnDefinitions="*,Auto" Background="{DynamicResource FolioWindowBg}">
       <Grid Grid.Column="0" RowDefinitions="30,1,*">
         <Border Grid.Row="0" Background="{DynamicResource FolioChromeBg}" Padding="18,0">
-          <Grid ColumnDefinitions="*,72,82,82,66,130">
-            <TextBlock Grid.Column="0" Text="NAME" FontSize="10" FontWeight="SemiBold" LetterSpacing="0.7" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
-            <TextBlock Grid.Column="1" Text="TYPE" FontSize="10" FontWeight="SemiBold" LetterSpacing="0.7" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
-            <TextBlock Grid.Column="2" Text="SIZE" FontSize="10" FontWeight="SemiBold" LetterSpacing="0.7" VerticalAlignment="Center" HorizontalAlignment="Right" Foreground="{DynamicResource FolioTextMuted}" />
-            <TextBlock Grid.Column="3" Text="PACKED" FontSize="10" FontWeight="SemiBold" LetterSpacing="0.7" VerticalAlignment="Center" HorizontalAlignment="Right" Foreground="{DynamicResource FolioTextMuted}" />
+          <Grid ColumnDefinitions="*,72,82,82,66,130" ColumnSpacing="4">
+            <Button Grid.Column="0" Classes="toolbar" Command="{Binding SortByCommand}" CommandParameter="Name" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="0,2" MinHeight="22">
+              <TextBlock Text="NAME ↕" FontSize="10" FontWeight="SemiBold" LetterSpacing="0.7" Foreground="{DynamicResource FolioTextMuted}" />
+            </Button>
+            <Button Grid.Column="1" Classes="toolbar" Command="{Binding SortByCommand}" CommandParameter="Type" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="0,2" MinHeight="22">
+              <TextBlock Text="TYPE" FontSize="10" FontWeight="SemiBold" LetterSpacing="0.7" Foreground="{DynamicResource FolioTextMuted}" />
+            </Button>
+            <Button Grid.Column="2" Classes="toolbar" Command="{Binding SortByCommand}" CommandParameter="Size" HorizontalAlignment="Stretch" HorizontalContentAlignment="Right" Padding="0,2" MinHeight="22">
+              <TextBlock Text="SIZE" FontSize="10" FontWeight="SemiBold" LetterSpacing="0.7" Foreground="{DynamicResource FolioTextMuted}" />
+            </Button>
+            <Button Grid.Column="3" Classes="toolbar" Command="{Binding SortByCommand}" CommandParameter="Packed" HorizontalAlignment="Stretch" HorizontalContentAlignment="Right" Padding="0,2" MinHeight="22">
+              <TextBlock Text="PACKED" FontSize="10" FontWeight="SemiBold" LetterSpacing="0.7" Foreground="{DynamicResource FolioTextMuted}" />
+            </Button>
             <TextBlock Grid.Column="4" Text="SAVED" FontSize="10" FontWeight="SemiBold" LetterSpacing="0.7" VerticalAlignment="Center" HorizontalAlignment="Right" Foreground="{DynamicResource FolioTextMuted}" />
-            <TextBlock Grid.Column="5" Text="MODIFIED" FontSize="10" FontWeight="SemiBold" LetterSpacing="0.7" VerticalAlignment="Center" HorizontalAlignment="Right" Foreground="{DynamicResource FolioTextMuted}" />
+            <Button Grid.Column="5" Classes="toolbar" Command="{Binding SortByCommand}" CommandParameter="Modified" HorizontalAlignment="Stretch" HorizontalContentAlignment="Right" Padding="0,2" MinHeight="22">
+              <TextBlock Text="MODIFIED" FontSize="10" FontWeight="SemiBold" LetterSpacing="0.7" Foreground="{DynamicResource FolioTextMuted}" />
+            </Button>
           </Grid>
         </Border>
         <Border Grid.Row="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
-        <ListBox Grid.Row="2" ItemsSource="{Binding VisibleEntries}" SelectedItem="{Binding SelectedEntry}"
-                 Background="Transparent" Padding="6,4" DoubleTapped="OnEntryDoubleTapped">
+        <ListBox x:Name="EntryList" Grid.Row="2" ItemsSource="{Binding VisibleEntries}" SelectedItem="{Binding SelectedEntry}"
+                 SelectionMode="Multiple" SelectionChanged="OnEntrySelectionChanged"
+                 Background="Transparent" Padding="6,4" DoubleTapped="OnEntryDoubleTapped"
+                 DragDrop.AllowDrop="True">
           <ListBox.ItemTemplate>
             <DataTemplate x:DataType="models:ArchiveEntryInfo">
               <Grid ColumnDefinitions="*,72,82,82,66,130" Margin="6,2">
@@ -110,16 +164,18 @@
         </ListBox>
       </Grid>
 
-      <!-- Inline Quick-Preview Inspector -->
+      <!-- Inline Quick-Preview & Hash Inspector -->
       <Border Grid.Column="1" Width="360" IsVisible="{Binding IsPreviewOpen}"
               Background="{DynamicResource FolioSurfaceBg}"
               BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1,0,0,0">
-        <Grid RowDefinitions="30,1,*">
-          <Border Grid.Row="0" Background="{DynamicResource FolioChromeBg}" Padding="12,0">
-            <TextBlock Text="{Binding PreviewTitle}" FontSize="11" FontWeight="SemiBold"
+        <Grid RowDefinitions="30,1,*,Auto">
+          <Grid Grid.Row="0" Background="{DynamicResource FolioChromeBg}" ColumnDefinitions="*,Auto" Margin="12,0">
+            <TextBlock Grid.Column="0" Text="{Binding PreviewTitle}" FontSize="11" FontWeight="SemiBold"
                        VerticalAlignment="Center" Foreground="{DynamicResource FolioTextSecondary}"
                        TextTrimming="CharacterEllipsis" />
-          </Border>
+            <Button Grid.Column="1" Classes="toolbar" IsVisible="{Binding HasSelectedFile}" Command="{Binding ComputeChecksumCommand}"
+                    Content="SHA-256" FontSize="10" MinHeight="20" Padding="6,1" ToolTip.Tip="Compute SHA-256 &amp; CRC32 Checksums" />
+          </Grid>
           <Border Grid.Row="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
           <ScrollViewer Grid.Row="2" Padding="12">
             <StackPanel Spacing="10">
@@ -132,6 +188,12 @@
                          Foreground="{DynamicResource FolioTextSecondary}" />
             </StackPanel>
           </ScrollViewer>
+          <Border Grid.Row="3" IsVisible="{Binding ChecksumSummary, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                  Background="{DynamicResource FolioChromeBg}" BorderBrush="{DynamicResource FolioBorderSubtleBrush}"
+                  BorderThickness="0,1,0,0" Padding="10,7">
+            <TextBlock Text="{Binding ChecksumSummary}" FontFamily="Cascadia Mono, Consolas, monospace" FontSize="10"
+                       TextWrapping="Wrap" Foreground="{DynamicResource FolioAccentBrush}" />
+          </Border>
         </Grid>
       </Border>
     </Grid>

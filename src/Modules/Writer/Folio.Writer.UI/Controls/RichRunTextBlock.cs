@@ -7,7 +7,8 @@ using Folio.Writer.Core.Models;
 namespace Folio.Writer.UI.Controls;
 
 /// <summary>
-/// Renders mixed inline-styled WriterInlineRun spans (bold, italic, underline, strike, color, highlight)
+/// Renders mixed inline-styled WriterInlineRun spans (bold, italic, underline, strike, color,
+/// highlight, superscript/subscript, hyperlinks, and Track Changes insertions/deletions)
 /// inside a single paragraph when the block is not actively being edited in the TextBox.
 /// </summary>
 public sealed class RichRunTextBlock : TextBlock
@@ -55,17 +56,46 @@ public sealed class RichRunTextBlock : TextBlock
                 FontStyle = r.Italic ? FontStyle.Italic : FontStyle.Normal
             };
 
-            if (!string.IsNullOrWhiteSpace(r.TextColorHex) && Color.TryParse(r.TextColorHex, out var fg))
+            if (r.ScriptMode != WriterScriptMode.Normal)
+            {
+                span.FontSize = Math.Max(8.5, FontSize * 0.72);
+                span.BaselineAlignment = r.ScriptMode == WriterScriptMode.Superscript
+                    ? BaselineAlignment.Superscript
+                    : BaselineAlignment.Subscript;
+            }
+
+            if (r.RevisionKind == WriterRevisionKind.Inserted)
+            {
+                span.Foreground = new SolidColorBrush(Color.Parse("#047857"));
+                span.Background = new SolidColorBrush(Color.Parse("#D1FAE5"));
+            }
+            else if (r.RevisionKind == WriterRevisionKind.Deleted)
+            {
+                span.Foreground = new SolidColorBrush(Color.Parse("#DC2626"));
+                span.Background = new SolidColorBrush(Color.Parse("#FEE2E2"));
+            }
+            else if (!string.IsNullOrWhiteSpace(r.HyperlinkUrl))
+            {
+                span.Foreground = new SolidColorBrush(Color.Parse("#2563EB"));
+            }
+            else if (!string.IsNullOrWhiteSpace(r.TextColorHex) && Color.TryParse(r.TextColorHex, out var fg))
+            {
                 span.Foreground = new SolidColorBrush(fg);
+            }
 
-            if (!string.IsNullOrWhiteSpace(r.HighlightHex) && Color.TryParse(r.HighlightHex, out var bg))
+            if (r.RevisionKind == WriterRevisionKind.None &&
+                !string.IsNullOrWhiteSpace(r.HighlightHex) && Color.TryParse(r.HighlightHex, out var bg))
+            {
                 span.Background = new SolidColorBrush(bg);
+            }
 
-            if (r.Underline || r.Strikethrough)
+            var wantUnderline = r.Underline || !string.IsNullOrWhiteSpace(r.HyperlinkUrl) || r.RevisionKind == WriterRevisionKind.Inserted;
+            var wantStrike = r.Strikethrough || r.RevisionKind == WriterRevisionKind.Deleted;
+            if (wantUnderline || wantStrike)
             {
                 var decs = new TextDecorationCollection();
-                if (r.Underline) decs.Add(new TextDecoration { Location = TextDecorationLocation.Underline });
-                if (r.Strikethrough) decs.Add(new TextDecoration { Location = TextDecorationLocation.Strikethrough });
+                if (wantUnderline) decs.Add(new TextDecoration { Location = TextDecorationLocation.Underline });
+                if (wantStrike) decs.Add(new TextDecoration { Location = TextDecorationLocation.Strikethrough });
                 span.TextDecorations = decs;
             }
 

@@ -29,6 +29,18 @@ public static class PptxSerializer
 
         if (!string.IsNullOrWhiteSpace(doc.PackageProperties.Title))
             deck.Title = doc.PackageProperties.Title;
+        if (!string.IsNullOrWhiteSpace(doc.PackageProperties.Keywords))
+        {
+            foreach (var token in doc.PackageProperties.Keywords.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                if (token.StartsWith("theme=", StringComparison.OrdinalIgnoreCase))
+                    deck.ThemeName = token[6..];
+                else if (token.StartsWith("numbers=", StringComparison.OrdinalIgnoreCase))
+                    deck.ShowSlideNumbers = string.Equals(token[8..], "true", StringComparison.OrdinalIgnoreCase);
+                else if (token.StartsWith("footer=", StringComparison.OrdinalIgnoreCase))
+                    deck.FooterText = Uri.UnescapeDataString(token[7..]);
+            }
+        }
 
         long sldW = pres.SlideSize?.Cx?.Value ?? SlideWidthEmu;
         long sldH = pres.SlideSize?.Cy?.Value ?? SlideHeightEmu;
@@ -36,10 +48,19 @@ public static class PptxSerializer
         if (sldH <= 0) sldH = SlideHeightEmu;
 
         var slideIds = pres.SlideIdList?.Elements<P.SlideId>() ?? [];
+        var transitionDetected = false;
         foreach (var sid in slideIds)
         {
             if (sid.RelationshipId?.Value is not { } rId) continue;
             if (!presPart.TryGetPartById(rId, out var part) || part is not SlidePart slidePart) continue;
+
+            if (!transitionDetected && slidePart.Slide?.GetFirstChild<P.Transition>() is { } tr)
+            {
+                if (tr.GetFirstChild<P.PushTransition>() is not null) deck.Transition = SlideTransitionKind.Slide;
+                else if (tr.GetFirstChild<P.ZoomTransition>() is not null) deck.Transition = SlideTransitionKind.Zoom;
+                else if (tr.GetFirstChild<P.FadeTransition>() is not null) deck.Transition = SlideTransitionKind.Fade;
+                transitionDetected = true;
+            }
 
             var page = new SlidePage();
             var bgHex = slidePart.Slide?.CommonSlideData?.Background?.BackgroundProperties?
@@ -114,6 +135,36 @@ public static class PptxSerializer
         }
 
         if (rows.Count == 0) return null;
+
+        // Detect Folio native chart round-trip marker
+        var descr = gf.NonVisualGraphicFrameProperties?.NonVisualDrawingProperties?.Description?.Value;
+        if (!string.IsNullOrWhiteSpace(descr) && descr.StartsWith("FolioChart|", StringComparison.Ordinal))
+        {
+            var chartTitle = descr["FolioChart|".Length..];
+            var items = new List<SlideChartItem>();
+            for (var r = 1; r < rows.Count; r++)
+            {
+                var label = rows[r].Count > 0 ? rows[r][0] : $"Item {r}";
+                var val = rows[r].Count > 1 && double.TryParse(rows[r][1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var parsed) ? parsed : 0;
+                var hex = rows[r].Count > 2 && rows[r][2].StartsWith('#') ? rows[r][2] : "#2DD4BF";
+                items.Add(new SlideChartItem(label, val, hex));
+            }
+            return new SlideElement
+            {
+                Kind = SlideElementKind.Chart,
+                X = Math.Clamp(x, 0, 0.95),
+                Y = Math.Clamp(y, 0, 0.95),
+                Width = Math.Clamp(w, 0.1, 1.0),
+                Height = Math.Clamp(h, 0.08, 1.0),
+                Text = chartTitle,
+                FontSize = 13,
+                TextColorHex = "#F8FAFC",
+                FillColorHex = "#1E293B",
+                StrokeColorHex = "#334155",
+                ChartData = items
+            };
+        }
+
         return new SlideElement
         {
             Kind = SlideElementKind.Table,
@@ -193,6 +244,7 @@ public static class PptxSerializer
             {
                 doc.PackageProperties.Title = deck.Title;
                 doc.PackageProperties.Creator = "Folio Slides";
+                doc.PackageProperties.Keywords = $"theme={deck.ThemeName};numbers={deck.ShowSlideNumbers};footer={Uri.EscapeDataString(deck.FooterText ?? string.Empty)}";
 
                 var presPart = doc.AddPresentationPart();
                 var slideMasterPart = presPart.AddNewPart<SlideMasterPart>("rIdMaster1");
@@ -267,6 +319,10 @@ public static class PptxSerializer
                         {
                             spTree.AppendChild(BuildTableFrame(el, shapeId++));
                         }
+                        else if (el.Kind == SlideElementKind.Chart && el.ChartData.Count > 0)
+                        {
+                            spTree.AppendChild(BuildChartTableFrame(el, shapeId++));
+                        }
                         else
                         {
                             spTree.AppendChild(BuildShape(el, shapeId++));
@@ -278,7 +334,16 @@ public static class PptxSerializer
                             new A.SolidFill(new A.RgbColorModelHex { Val = Hex6(page.BackgroundHex) }))),
                         spTree);
 
-                    sldPart.Slide = new P.Slide(cSld, new P.ColorMapOverride(new A.MasterColorMapping()));
+                    var slideXml = new P.Slide(cSld, new P.ColorMapOverride(new A.MasterColorMapping()));
+                    if (deck.Transition != SlideTransitionKind.None)
+                    {
+                        var tr = new P.Transition();
+                        if (deck.Transition == SlideTransitionKind.Slide) tr.AppendChild(new P.PushTransition());
+                        else if (deck.Transition == SlideTransitionKind.Zoom) tr.AppendChild(new P.ZoomTransition());
+                        else tr.AppendChild(new P.FadeTransition());
+                        slideXml.AppendChild(tr);
+                    }
+                    sldPart.Slide = slideXml;
                     sldPart.Slide.Save();
 
                     if (!string.IsNullOrWhiteSpace(page.Notes))
@@ -341,14 +406,22 @@ public static class PptxSerializer
         var preset = el.Kind switch
         {
             SlideElementKind.Ellipse => A.ShapeTypeValues.Ellipse,
+            SlideElementKind.Line => A.ShapeTypeValues.Line,
+            SlideElementKind.Arrow => A.ShapeTypeValues.RightArrow,
+            SlideElementKind.Triangle => A.ShapeTypeValues.Triangle,
+            SlideElementKind.Callout => A.ShapeTypeValues.WedgeRoundRectangleCallout,
             SlideElementKind.Rectangle when el.CornerRadius > 2 => A.ShapeTypeValues.RoundRectangle,
             _ => A.ShapeTypeValues.Rectangle
         };
 
+        var xfrm = new A.Transform2D(
+            new A.Offset { X = x, Y = y },
+            new A.Extents { Cx = cx, Cy = cy });
+        if (Math.Abs(el.RotationDegrees) > 0.01)
+            xfrm.Rotation = (int)Math.Round(el.RotationDegrees * 60000.0);
+
         var spPr = new P.ShapeProperties(
-            new A.Transform2D(
-                new A.Offset { X = x, Y = y },
-                new A.Extents { Cx = cx, Cy = cy }),
+            xfrm,
             new A.PresetGeometry(new A.AdjustValueList()) { Preset = preset });
 
         if (!string.IsNullOrWhiteSpace(el.FillColorHex))
@@ -373,8 +446,17 @@ public static class PptxSerializer
         var lines = (el.Text ?? string.Empty).Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
         foreach (var line in lines)
         {
-            var rPr = new A.RunProperties { Language = "en-US", FontSize = fontSz, Bold = el.Bold, Italic = el.Italic };
+            var rPr = new A.RunProperties
+            {
+                Language = "en-US",
+                FontSize = fontSz,
+                Bold = el.Bold,
+                Italic = el.Italic,
+                Underline = el.Underline ? A.TextUnderlineValues.Single : A.TextUnderlineValues.None
+            };
             rPr.AppendChild(new A.SolidFill(new A.RgbColorModelHex { Val = Hex6(el.TextColorHex) }));
+            if (!string.IsNullOrWhiteSpace(el.FontFamily))
+                rPr.AppendChild(new A.LatinFont { Typeface = el.FontFamily });
             textBody.AppendChild(new A.Paragraph(
                 new A.ParagraphProperties { Alignment = align },
                 new A.Run(rPr, new A.Text(line))));
@@ -387,6 +469,20 @@ public static class PptxSerializer
                 new P.ApplicationNonVisualDrawingProperties()),
             spPr,
             textBody);
+    }
+
+    private static P.GraphicFrame BuildChartTableFrame(SlideElement el, uint id)
+    {
+        var proxy = el.Clone();
+        proxy.Kind = SlideElementKind.Table;
+        proxy.TableRows = [["Series", "Value", "Color"]];
+        foreach (var item in el.ChartData)
+            proxy.TableRows.Add([item.Label, item.Value.ToString(System.Globalization.CultureInfo.InvariantCulture), item.ColorHex]);
+        var frame = BuildTableFrame(proxy, id);
+        var nvPr = frame.NonVisualGraphicFrameProperties?.NonVisualDrawingProperties;
+        if (nvPr is not null)
+            nvPr.Description = $"FolioChart|{el.Text}";
+        return frame;
     }
 
     private static P.Picture BuildPicture(SlidePart slidePart, SlideElement el, uint id)
@@ -453,6 +549,10 @@ public static class PptxSerializer
         var strokeHex = sp.ShapeProperties?.GetFirstChild<A.Outline>()?.GetFirstChild<A.SolidFill>()?.RgbColorModelHex?.Val?.Value;
 
         var kind = preset == A.ShapeTypeValues.Ellipse ? SlideElementKind.Ellipse
+            : preset == A.ShapeTypeValues.Line ? SlideElementKind.Line
+            : preset == A.ShapeTypeValues.RightArrow ? SlideElementKind.Arrow
+            : preset == A.ShapeTypeValues.Triangle ? SlideElementKind.Triangle
+            : preset == A.ShapeTypeValues.WedgeRoundRectangleCallout ? SlideElementKind.Callout
             : (!isTextBox && (!string.IsNullOrWhiteSpace(fillHex) || !string.IsNullOrWhiteSpace(strokeHex))) ? SlideElementKind.Rectangle
             : SlideElementKind.Text;
 
@@ -460,8 +560,11 @@ public static class PptxSerializer
         double fontSize = 20;
         var bold = false;
         var italic = false;
+        var underline = false;
+        var fontFamily = "Segoe UI";
         var textHex = "#0F172A";
         var align = SlideAlignment.Left;
+        var rotation = xfrm?.Rotation?.Value is { } rot ? rot / 60000.0 : 0.0;
 
         var paras = sp.TextBody?.Elements<A.Paragraph>().ToList();
         if (paras is { Count: > 0 })
@@ -476,6 +579,9 @@ public static class PptxSerializer
                 if (firstRpr.FontSize?.Value is { } sz && sz > 0) fontSize = sz / 100.0;
                 bold = firstRpr.Bold?.Value == true;
                 italic = firstRpr.Italic?.Value == true;
+                underline = firstRpr.Underline?.Value is { } u && u != A.TextUnderlineValues.None;
+                if (firstRpr.GetFirstChild<A.LatinFont>()?.Typeface?.Value is { } tf && !string.IsNullOrWhiteSpace(tf))
+                    fontFamily = tf;
                 var tc = firstRpr.GetFirstChild<A.SolidFill>()?.RgbColorModelHex?.Val?.Value;
                 if (!string.IsNullOrWhiteSpace(tc) && tc.Length == 6) textHex = "#" + tc.ToUpperInvariant();
             }
@@ -495,9 +601,12 @@ public static class PptxSerializer
             Width = normW,
             Height = normH,
             Text = sb.ToString(),
+            FontFamily = fontFamily,
             FontSize = fontSize,
             Bold = bold,
             Italic = italic,
+            Underline = underline,
+            RotationDegrees = rotation,
             TextColorHex = textHex,
             FillColorHex = !string.IsNullOrWhiteSpace(fillHex) && fillHex.Length == 6 ? "#" + fillHex.ToUpperInvariant() : null,
             StrokeColorHex = !string.IsNullOrWhiteSpace(strokeHex) && strokeHex.Length == 6 ? "#" + strokeHex.ToUpperInvariant() : null,

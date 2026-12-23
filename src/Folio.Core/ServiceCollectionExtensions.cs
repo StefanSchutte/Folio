@@ -12,6 +12,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IConversionRegistry, ConversionRegistry>();
         services.AddSingleton<IBackgroundJobService, BackgroundJobService>();
         services.AddSingleton<IRecentFilesService>(_ => new JsonRecentFilesService());
+        services.AddSingleton<IUserSettingsService>(_ => new JsonUserSettingsService());
         return services;
     }
 }

@@ -19,6 +19,36 @@ public static class MarkdownParser
         var blocks = new List<MarkdownBlock>();
         var i = 0;
 
+        // YAML Frontmatter (--- ... --- at start of file)
+        if (lines.Length >= 3 && lines[0].Trim() == "---")
+        {
+            var endIdx = -1;
+            for (var k = 1; k < Math.Min(lines.Length, 40); k++)
+            {
+                if (lines[k].Trim() is "---" or "...") { endIdx = k; break; }
+            }
+            if (endIdx > 1)
+            {
+                var fields = new List<KeyValuePair<string, string>>();
+                for (var k = 1; k < endIdx; k++)
+                {
+                    var colon = lines[k].IndexOf(':');
+                    if (colon > 0)
+                    {
+                        var key = lines[k][..colon].Trim();
+                        var val = lines[k][(colon + 1)..].Trim().Trim('"', '\'');
+                        if (!string.IsNullOrEmpty(key))
+                            fields.Add(new KeyValuePair<string, string>(key, val));
+                    }
+                }
+                if (fields.Count > 0)
+                {
+                    blocks.Add(new FrontmatterBlock(fields));
+                    i = endIdx + 1;
+                }
+            }
+        }
+
         while (i < lines.Length)
         {
             var line = lines[i];
@@ -71,18 +101,35 @@ public static class MarkdownParser
                 }
             }
 
-            // Blockquote
+            // Blockquote or GitHub/Obsidian Callout (> [!NOTE], > [!TIP], > [!IMPORTANT], > [!WARNING], > [!CAUTION])
             if (trimmed.StartsWith('>'))
             {
-                var sb = new StringBuilder();
+                var quoteLines = new List<string>();
                 while (i < lines.Length && lines[i].TrimStart().StartsWith('>'))
                 {
-                    var part = lines[i].TrimStart()[1..].Trim();
-                    if (sb.Length > 0) sb.Append(' ');
-                    sb.Append(part);
+                    quoteLines.Add(lines[i].TrimStart()[1..].Trim());
                     i++;
                 }
-                blocks.Add(new QuoteBlock(ParseInlines(sb.ToString())));
+                if (quoteLines.Count > 0 && TryParseCalloutKind(quoteLines[0], out var calloutKind, out var restFirst))
+                {
+                    var bodyParts = new List<string>();
+                    if (!string.IsNullOrWhiteSpace(restFirst)) bodyParts.Add(restFirst);
+                    for (var q = 1; q < quoteLines.Count; q++)
+                        if (!string.IsNullOrWhiteSpace(quoteLines[q])) bodyParts.Add(quoteLines[q]);
+                    blocks.Add(new CalloutBlock(calloutKind, ParseInlines(string.Join(" ", bodyParts))));
+                }
+                else
+                {
+                    blocks.Add(new QuoteBlock(ParseInlines(string.Join(" ", quoteLines.Where(l => !string.IsNullOrEmpty(l))))));
+                }
+                continue;
+            }
+
+            // Footnote definition: [^id]: text
+            if (TryParseFootnoteDef(trimmed, out var fnId, out var fnBody))
+            {
+                blocks.Add(new FootnoteDefinitionBlock(fnId, ParseInlines(fnBody)));
+                i++;
                 continue;
             }
 
@@ -131,19 +178,22 @@ public static class MarkdownParser
                 }
             }
 
-            // Bullet list
+            // Bullet list (preserving nesting levels from leading spaces)
             if (IsBulletLine(trimmed))
             {
                 var items = new List<IReadOnlyList<MarkdownInline>>();
+                var indents = new List<int>();
                 while (i < lines.Length)
                 {
                     var cur = lines[i].Trim();
                     if (!IsBulletLine(cur) || IsHorizontalRule(cur) || IsTaskLine(cur))
                         break;
+                    var spaces = CountLeadingSpaces(lines[i]);
+                    indents.Add(Math.Clamp(spaces / 2, 0, 3));
                     items.Add(ParseInlines(cur[2..].Trim()));
                     i++;
                 }
-                blocks.Add(new BulletListBlock(items));
+                blocks.Add(new BulletListBlock(items, indents.Any(l => l > 0) ? indents : null));
                 continue;
             }
 
@@ -151,12 +201,15 @@ public static class MarkdownParser
             if (TryStripOrderedPrefix(trimmed, out _))
             {
                 var items = new List<IReadOnlyList<MarkdownInline>>();
+                var indents = new List<int>();
                 while (i < lines.Length && TryStripOrderedPrefix(lines[i].Trim(), out var rest))
                 {
+                    var spaces = CountLeadingSpaces(lines[i]);
+                    indents.Add(Math.Clamp(spaces / 2, 0, 3));
                     items.Add(ParseInlines(rest));
                     i++;
                 }
-                blocks.Add(new OrderedListBlock(items));
+                blocks.Add(new OrderedListBlock(items, indents.Any(l => l > 0) ? indents : null));
                 continue;
             }
 
@@ -220,6 +273,36 @@ public static class MarkdownParser
                 }
             }
 
+            // WikiLink [[Target]] or [[Target|Display]]
+            if (i + 1 < text.Length && text[i] == '[' && text[i + 1] == '[')
+            {
+                var closeWiki = text.IndexOf("]]", i + 2, StringComparison.Ordinal);
+                if (closeWiki > i + 2)
+                {
+                    FlushPlain();
+                    var inner = text[(i + 2)..closeWiki];
+                    var pipe = inner.IndexOf('|');
+                    var target = pipe > 0 ? inner[..pipe].Trim() : inner.Trim();
+                    var display = pipe > 0 ? inner[(pipe + 1)..].Trim() : target;
+                    result.Add(new WikiLinkInline(target, string.IsNullOrEmpty(display) ? target : display));
+                    i = closeWiki + 2;
+                    continue;
+                }
+            }
+
+            // Footnote reference [^id]
+            if (i + 2 < text.Length && text[i] == '[' && text[i + 1] == '^')
+            {
+                var closeFn = text.IndexOf(']', i + 2);
+                if (closeFn > i + 2)
+                {
+                    FlushPlain();
+                    result.Add(new FootnoteRefInline(text[(i + 2)..closeFn].Trim()));
+                    i = closeFn + 1;
+                    continue;
+                }
+            }
+
             // Link [label](url)
             if (text[i] == '[')
             {
@@ -246,6 +329,19 @@ public static class MarkdownParser
                     FlushPlain();
                     result.Add(new StrikethroughInline(text[(i + 2)..end]));
                     i = end + 2;
+                    continue;
+                }
+            }
+
+            // Bold+Italic ***...***
+            if (i + 2 < text.Length && text[i] == '*' && text[i + 1] == '*' && text[i + 2] == '*')
+            {
+                var end = text.IndexOf("***", i + 3, StringComparison.Ordinal);
+                if (end > i + 3)
+                {
+                    FlushPlain();
+                    result.Add(new BoldItalicInline(text[(i + 3)..end]));
+                    i = end + 3;
                     continue;
                 }
             }
@@ -302,9 +398,12 @@ public static class MarkdownParser
                 TextInline t => t.Text,
                 BoldInline b => b.Text,
                 ItalicInline it => it.Text,
+                BoldItalicInline bi => bi.Text,
                 StrikethroughInline st => st.Text,
                 CodeInline c => c.Text,
                 LinkInline lk => lk.Text,
+                WikiLinkInline wl => wl.Display,
+                FootnoteRefInline fn => $"[{fn.Id}]",
                 _ => string.Empty
             });
         }
@@ -334,6 +433,44 @@ public static class MarkdownParser
 
         var minutes = words == 0 ? 0 : Math.Max(1, (int)Math.Ceiling(words / 200.0));
         return new DocumentStats(words, markdown.Length, lines, minutes);
+    }
+
+    private static int CountLeadingSpaces(string line)
+    {
+        var count = 0;
+        foreach (var ch in line)
+        {
+            if (ch == ' ') count++;
+            else if (ch == '\t') count += 2;
+            else break;
+        }
+        return count;
+    }
+
+    private static bool TryParseCalloutKind(string firstLine, out string kind, out string remainder)
+    {
+        kind = string.Empty;
+        remainder = string.Empty;
+        if (!firstLine.StartsWith("[!", StringComparison.Ordinal)) return false;
+        var close = firstLine.IndexOf(']');
+        if (close <= 2) return false;
+        var rawKind = firstLine[2..close].Trim().ToUpperInvariant();
+        if (rawKind is not ("NOTE" or "TIP" or "IMPORTANT" or "WARNING" or "CAUTION")) return false;
+        kind = rawKind;
+        remainder = firstLine[(close + 1)..].Trim();
+        return true;
+    }
+
+    private static bool TryParseFootnoteDef(string trimmed, out string id, out string body)
+    {
+        id = string.Empty;
+        body = string.Empty;
+        if (!trimmed.StartsWith("[^", StringComparison.Ordinal)) return false;
+        var close = trimmed.IndexOf("]:", 2, StringComparison.Ordinal);
+        if (close <= 2) return false;
+        id = trimmed[2..close].Trim();
+        body = trimmed[(close + 2)..].Trim();
+        return !string.IsNullOrEmpty(id);
     }
 
     private static bool IsHorizontalRule(string trimmed)

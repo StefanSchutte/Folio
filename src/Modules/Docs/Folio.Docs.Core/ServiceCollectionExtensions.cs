@@ -12,6 +12,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IDocumentModule, DocDocumentModule>();
         services.AddSingleton<IDocumentConverter>(_ => new DocToPdfConverter(".md"));
         services.AddSingleton<IDocumentConverter>(_ => new DocToPdfConverter(".txt"));
+        services.AddSingleton<IDocumentConverter, DocToDocxConverter>();
         return services;
     }
 }

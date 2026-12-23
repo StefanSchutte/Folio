@@ -11,14 +11,18 @@
         PointerMoved="OnPointerMoved"
         PointerReleased="OnPointerReleased">
   <Panel Background="#000000">
-    <Viewbox x:Name="SlideHost" Stretch="Uniform">
+    <Viewbox x:Name="SlideHost" Stretch="Uniform" RenderTransformOrigin="50%,50%">
       <Viewbox.Transitions>
         <Transitions>
-          <DoubleTransition Property="Opacity" Duration="0:0:0.22" />
+          <DoubleTransition Property="Opacity" Duration="0:0:0.24" />
+          <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.26" />
         </Transitions>
       </Viewbox.Transitions>
       <slideControls:SlideCanvasControl x:Name="SlideCanvas" Width="960" Height="540" IsInteractive="False" />
     </Viewbox>
+
+    <!-- Blackout / Whiteout Screen Curtain (B / W keys) -->
+    <Border x:Name="CurtainOverlay" IsVisible="False" Background="#000000" IsHitTestVisible="False" />
 
     <!-- Live Presenter Annotation Ink & Laser Pointer Layer -->
     <Canvas x:Name="PresenterOverlay" IsHitTestVisible="False">
@@ -26,16 +30,24 @@
                Fill="#EF4444" Stroke="#FCA5A5" StrokeThickness="2" />
     </Canvas>
 
-    <!-- Toggleable Speaker Notes HUD (N key) -->
+    <!-- Toggleable Speaker Notes + Next-Slide Preview HUD (N key) -->
     <Border x:Name="NotesOverlay" IsVisible="False"
             HorizontalAlignment="Center" VerticalAlignment="Bottom"
-            Margin="36,0,36,58" MaxWidth="780"
-            Background="#DC0F172A" BorderBrush="#334155" BorderThickness="1"
+            Margin="36,0,36,58" MaxWidth="900"
+            Background="#E60F172A" BorderBrush="#334155" BorderThickness="1"
             CornerRadius="10" Padding="16,12" IsHitTestVisible="False">
-      <StackPanel Spacing="4">
-        <TextBlock Text="SPEAKER NOTES  ·  PRESS N TO HIDE" FontSize="9.5" FontWeight="SemiBold" LetterSpacing="0.8" Foreground="#2DD4BF" />
-        <TextBlock x:Name="NotesText" FontSize="13.5" Foreground="#F1F5F9" TextWrapping="Wrap" LineHeight="20" />
-      </StackPanel>
+      <Grid ColumnDefinitions="*,180" ColumnSpacing="16">
+        <StackPanel Grid.Column="0" Spacing="4">
+          <TextBlock Text="SPEAKER NOTES  ·  PRESS N TO HIDE" FontSize="9.5" FontWeight="SemiBold" LetterSpacing="0.8" Foreground="#2DD4BF" />
+          <TextBlock x:Name="NotesText" FontSize="13.5" Foreground="#F1F5F9" TextWrapping="Wrap" LineHeight="20" />
+        </StackPanel>
+        <StackPanel Grid.Column="1" Spacing="4">
+          <TextBlock Text="NEXT SLIDE" FontSize="9.5" FontWeight="SemiBold" LetterSpacing="0.8" Foreground="#94A3B8" />
+          <Border Height="96" CornerRadius="6" ClipToBounds="True" BorderBrush="#334155" BorderThickness="1" Background="#020617">
+            <slideControls:SlideCanvasControl x:Name="NextSlidePreview" IsInteractive="False" />
+          </Border>
+        </StackPanel>
+      </Grid>
     </Border>
 
     <!-- Live Elapsed Timer + Slide Counter -->

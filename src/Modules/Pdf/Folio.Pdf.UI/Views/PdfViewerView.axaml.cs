@@ -237,11 +237,55 @@ public partial class PdfViewerView : UserControl
     private void OnOverlayAnnotationMoved(object? sender, AnnotationMovedEventArgs e)
         => ViewModel?.OnAnnotationMoved(e.PageId, e.AnnotationId, e.DeltaX, e.DeltaY);
 
+    private void OnOverlayAnnotationResized(object? sender, AnnotationResizedEventArgs e)
+        => ViewModel?.OnAnnotationResized(e.PageId, e.AnnotationId, e.NextRect);
+
     private void OnOverlayTextPlacementRequested(object? sender, TextPlacementEventArgs e)
         => ViewModel?.BeginTextInput(e.PageId, e.NormX, e.NormY);
 
+    private void OnOverlayTextEditRequested(object? sender, TextEditRequestedEventArgs e)
+        => ViewModel?.BeginEditTextAnnotation(e.PageId, e.Annotation);
+
+    private async void OnOverlayTextRegionSelected(object? sender, TextRegionSelectedEventArgs e)
+    {
+        if (ViewModel is not null)
+            await ViewModel.OnTextRegionSelectedAsync(e.PageId, e.Region);
+    }
+
+    private void OnOverlayMeasurementUpdated(object? sender, MeasurementUpdatedEventArgs e)
+        => ViewModel?.OnMeasurementUpdated(e.Summary);
+
     private void OnOverlayCropBoxDrawn(object? sender, CropBoxDrawnEventArgs e)
         => ViewModel?.OnCropBoxDrawn(e.PageId, e.CropBox);
+
+    private async void OnCopySelectedTextClicked(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel is null || string.IsNullOrEmpty(ViewModel.SelectedTextFull)) return;
+        var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+        if (clipboard is not null)
+        {
+            await clipboard.SetTextAsync(ViewModel.SelectedTextFull);
+            ViewModel.TelemetryText = "Copied selected PDF text to clipboard";
+        }
+    }
+
+    private void OnAnnotationItemClicked(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not null && sender is Button { Tag: PdfAnnotationSummaryItem item })
+            ViewModel.JumpToAnnotation(item);
+    }
+
+    private void OnDeleteAnnotationItemClicked(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not null && sender is Button { Tag: PdfAnnotationSummaryItem item })
+            ViewModel.DeleteAnnotationItem(item);
+    }
+
+    private void OnDeleteSavedSignatureClicked(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not null && sender is Button { Tag: string path })
+            ViewModel.DeleteSavedSignature(path);
+    }
 
     private void OnClearSignaturePadClicked(object? sender, RoutedEventArgs e)
         => SignaturePad.Clear();

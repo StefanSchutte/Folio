@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
+using System.Text.RegularExpressions;
 using Avalonia;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -11,12 +12,18 @@ using Folio.Writer.Core.Services;
 
 namespace Folio.Writer.UI.ViewModels;
 
+public sealed record WriterOutlineItem(string BlockId, string Text, int Level)
+{
+    public Thickness Indent => new(Level * 12, 0, 0, 0);
+}
+
 public sealed partial class WriterViewModel : ObservableObject, ISessionCommandContributor, IDisposable
 {
     private readonly WriterDocumentSession _session;
     private readonly IFileDialogService _fileDialogService;
     private readonly Func<string, Task>? _openFileInShell;
     private bool _syncingRibbon;
+    private WriterBlock? _copiedFormatTemplate;
 
     public static IReadOnlyList<string> StyleOptions { get; } =
     [
@@ -53,8 +60,7 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
     public static IReadOnlyList<string> PaperSizeOptions { get; } = ["A4", "Letter", "Legal"];
     public static IReadOnlyList<string> MarginOptions { get; } = ["Normal", "Narrow", "Wide"];
 
-    [ObservableProperty]
-    private double _selectedLineSpacing = 1.45;
+    [ObservableProperty] private double _selectedLineSpacing = 1.45;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(PaperCanvasWidth))]
@@ -69,77 +75,49 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
     private string _selectedMargins = "Normal";
 
     [ObservableProperty]
-    private bool _isCommentsOpen;
+    [NotifyPropertyChangedFor(nameof(ZoomScale))]
+    [NotifyPropertyChangedFor(nameof(ZoomLabel))]
+    private double _zoomPercent = 100.0;
 
-    [ObservableProperty]
-    private string _newCommentText = string.Empty;
+    [ObservableProperty] private bool _isOutlineOpen;
+    [ObservableProperty] private bool _isCommentsOpen;
+    [ObservableProperty] private string _newCommentText = string.Empty;
+    [ObservableProperty] private string _newFootnoteText = string.Empty;
+    [ObservableProperty] private string _hyperlinkUrlInput = "https://";
+    [ObservableProperty] private bool _isTrackChangesEnabled;
+    [ObservableProperty] private bool _isFormatPainterActive;
 
     private (int Start, int Length) _pendingSelection;
 
-    [ObservableProperty]
-    private string _headerText = string.Empty;
+    [ObservableProperty] private string _headerText = string.Empty;
+    [ObservableProperty] private string _footerText = string.Empty;
+    [ObservableProperty] private bool _showPageNumbers = true;
 
-    [ObservableProperty]
-    private string _footerText = string.Empty;
-
-    [ObservableProperty]
-    private bool _showPageNumbers = true;
-
-    [ObservableProperty]
-    private bool _isFindOpen;
-
-    [ObservableProperty]
-    private string _findQuery = string.Empty;
-
-    [ObservableProperty]
-    private string _replaceQuery = string.Empty;
-
-    [ObservableProperty]
-    private string _findStatus = string.Empty;
-
+    [ObservableProperty] private bool _isFindOpen;
+    [ObservableProperty] private string _findQuery = string.Empty;
+    [ObservableProperty] private string _replaceQuery = string.Empty;
+    [ObservableProperty] private bool _findMatchCase;
+    [ObservableProperty] private bool _findWholeWord;
+    [ObservableProperty] private string _findStatus = string.Empty;
     private int _findBlockIndex = -1;
 
-    [ObservableProperty]
-    private WriterBlockViewModel? _activeBlock;
-
-    [ObservableProperty]
-    private string _selectedStyle = "Paragraph";
-
-    [ObservableProperty]
-    private string _selectedFont = "Segoe UI";
-
-    [ObservableProperty]
-    private double _selectedFontSize = 11.5;
-
-    [ObservableProperty]
-    private bool _isBold;
-
-    [ObservableProperty]
-    private bool _isItalic;
-
-    [ObservableProperty]
-    private bool _isUnderline;
-
-    [ObservableProperty]
-    private bool _isStrikethrough;
-
-    [ObservableProperty]
-    private bool _isAlignLeft = true;
-
-    [ObservableProperty]
-    private bool _isAlignCenter;
-
-    [ObservableProperty]
-    private bool _isAlignRight;
-
-    [ObservableProperty]
-    private string _activeColorHex = "#111827";
-
-    [ObservableProperty]
-    private bool _isActiveTable;
-
-    [ObservableProperty]
-    private string _telemetryText = string.Empty;
+    [ObservableProperty] private WriterBlockViewModel? _activeBlock;
+    [ObservableProperty] private string _selectedStyle = "Paragraph";
+    [ObservableProperty] private string _selectedFont = "Segoe UI";
+    [ObservableProperty] private double _selectedFontSize = 11.5;
+    [ObservableProperty] private bool _isBold;
+    [ObservableProperty] private bool _isItalic;
+    [ObservableProperty] private bool _isUnderline;
+    [ObservableProperty] private bool _isStrikethrough;
+    [ObservableProperty] private bool _isAlignLeft = true;
+    [ObservableProperty] private bool _isAlignCenter;
+    [ObservableProperty] private bool _isAlignRight;
+    [ObservableProperty] private bool _isAlignJustify;
+    [ObservableProperty] private string _activeColorHex = "#111827";
+    [ObservableProperty] private bool _isActiveTable;
+    [ObservableProperty] private bool _isActiveImage;
+    [ObservableProperty] private string _telemetryText = string.Empty;
+    [ObservableProperty] private string? _loadedMergeFilePath;
 
     public WriterViewModel(
         WriterDocumentSession session,
@@ -158,9 +136,12 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
         _selectedPaperSize = session.Model.PageSetup.PaperSize.ToString();
         _isLandscape = session.Model.PageSetup.Landscape;
         _selectedMargins = session.Model.PageSetup.Margins.ToString();
+        _isTrackChangesEnabled = session.Model.TrackChangesEnabled;
 
         RebuildBlocks();
         SyncComments();
+        SyncFootnotes();
+        RebuildOutline();
         if (Blocks.Count > 0)
             SelectBlock(Blocks[0]);
         UpdateTelemetry();
@@ -168,7 +149,17 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
 
     public ObservableCollection<WriterBlockViewModel> Blocks { get; } = [];
     public ObservableCollection<WriterComment> Comments { get; } = [];
+    public ObservableCollection<WriterFootnote> Footnotes { get; } = [];
+    public ObservableCollection<WriterOutlineItem> OutlineItems { get; } = [];
+    public ObservableCollection<string> MergeFields { get; } = ["Name", "Company", "Date"];
+
     public bool HasComments => Comments.Count > 0;
+    public bool HasFootnotes => Footnotes.Count > 0;
+    public bool HasOutline => OutlineItems.Count > 0;
+    public bool HasPendingRevisions => _session.Model.Blocks.Any(b => b.HasRevisions);
+
+    public double ZoomScale => Math.Clamp(ZoomPercent, 75.0, 200.0) / 100.0;
+    public string ZoomLabel => string.Create(CultureInfo.InvariantCulture, $"{(int)Math.Round(ZoomPercent)}%");
     public double PaperCanvasWidth => Math.Round(_session.Model.PageSetup.WidthPoints * (96.0 / 72.0));
     public Thickness PaperCanvasPadding
     {
@@ -186,6 +177,15 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
 
     public event EventHandler<WriterBlockViewModel>? FocusBlockRequested;
     public event EventHandler? FocusFindRequested;
+
+    partial void OnIsTrackChangesEnabledChanged(bool value) => _session.Model.TrackChangesEnabled = value;
+
+    [RelayCommand] public void ZoomIn() => ZoomPercent = Math.Min(200, ZoomPercent + 15);
+    [RelayCommand] public void ZoomOut() => ZoomPercent = Math.Max(75, ZoomPercent - 15);
+    [RelayCommand] public void ZoomReset() => ZoomPercent = 100;
+    [RelayCommand] public void ToggleOutline() => IsOutlineOpen = !IsOutlineOpen;
+    [RelayCommand] public void ToggleComments() => IsCommentsOpen = !IsCommentsOpen;
+    [RelayCommand] public void ToggleTrackChanges() => IsTrackChangesEnabled = !IsTrackChangesEnabled;
 
     partial void OnSelectedLineSpacingChanged(double value)
     {
@@ -242,8 +242,33 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
         OnPropertyChanged(nameof(HasComments));
     }
 
-    [RelayCommand]
-    public void ToggleComments() => IsCommentsOpen = !IsCommentsOpen;
+    private void SyncFootnotes()
+    {
+        Footnotes.Clear();
+        foreach (var fn in _session.Model.Footnotes.OrderBy(f => f.Number)) Footnotes.Add(fn);
+        OnPropertyChanged(nameof(HasFootnotes));
+    }
+
+    private void RebuildOutline()
+    {
+        OutlineItems.Clear();
+        foreach (var b in _session.Model.Blocks)
+        {
+            if (b.Kind is WriterBlockKind.Title or WriterBlockKind.Heading1 or WriterBlockKind.Heading2 or WriterBlockKind.Heading3
+                && !string.IsNullOrWhiteSpace(b.Text))
+            {
+                var level = b.Kind switch
+                {
+                    WriterBlockKind.Title => 0,
+                    WriterBlockKind.Heading1 => 0,
+                    WriterBlockKind.Heading2 => 1,
+                    _ => 2
+                };
+                OutlineItems.Add(new WriterOutlineItem(b.Id, b.Text.Trim(), level));
+            }
+        }
+        OnPropertyChanged(nameof(HasOutline));
+    }
 
     [RelayCommand]
     public void AddComment()
@@ -255,10 +280,9 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
             Environment.UserName,
             DateTimeOffset.UtcNow,
             NewCommentText.Trim());
-        _session.Model.Comments.Add(comment);
+        _session.ExecuteSnapshotCommand("Add Comment", () => _session.Model.Comments.Add(comment));
         NewCommentText = string.Empty;
         SyncComments();
-        OnDocumentMutated();
     }
 
     [RelayCommand]
@@ -266,23 +290,45 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
     {
         var idx = _session.Model.Comments.FindIndex(c => c.Id == commentId);
         if (idx < 0) return;
-        _session.Model.Comments[idx] = _session.Model.Comments[idx] with { Resolved = !_session.Model.Comments[idx].Resolved };
+        _session.ExecuteSnapshotCommand("Toggle Resolve Comment", () =>
+        {
+            _session.Model.Comments[idx] = _session.Model.Comments[idx] with { Resolved = !_session.Model.Comments[idx].Resolved };
+        });
         SyncComments();
-        OnDocumentMutated();
     }
 
     [RelayCommand]
     public void DeleteComment(string commentId)
     {
-        if (_session.Model.Comments.RemoveAll(c => c.Id == commentId) > 0)
-        {
-            SyncComments();
-            OnDocumentMutated();
-        }
+        _session.ExecuteSnapshotCommand("Delete Comment", () => _session.Model.Comments.RemoveAll(c => c.Id == commentId));
+        SyncComments();
     }
 
     [RelayCommand]
-    public void JumpToCommentBlock(string blockId)
+    public void AddFootnote()
+    {
+        if (string.IsNullOrWhiteSpace(NewFootnoteText)) return;
+        var nextNum = _session.Model.Footnotes.Count == 0 ? 1 : _session.Model.Footnotes.Max(f => f.Number) + 1;
+        var fn = new WriterFootnote(Guid.NewGuid().ToString("N"), nextNum, ActiveBlock?.Model.Id ?? string.Empty, NewFootnoteText.Trim());
+        _session.ExecuteSnapshotCommand("Insert Footnote", () => _session.Model.Footnotes.Add(fn));
+        NewFootnoteText = string.Empty;
+        SyncFootnotes();
+    }
+
+    [RelayCommand]
+    public void DeleteFootnote(string footnoteId)
+    {
+        _session.ExecuteSnapshotCommand("Delete Footnote", () =>
+        {
+            _session.Model.Footnotes.RemoveAll(f => f.Id == footnoteId);
+            for (var i = 0; i < _session.Model.Footnotes.Count; i++)
+                _session.Model.Footnotes[i] = _session.Model.Footnotes[i] with { Number = i + 1 };
+        });
+        SyncFootnotes();
+    }
+
+    [RelayCommand]
+    public void JumpToBlock(string blockId)
     {
         var target = Blocks.FirstOrDefault(b => b.Model.Id == blockId);
         if (target is not null)
@@ -293,17 +339,139 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
     }
 
     [RelayCommand]
-    public void InsertMergeField()
+    public void JumpToCommentBlock(string blockId) => JumpToBlock(blockId);
+
+    [RelayCommand]
+    public void AcceptAllRevisions()
+    {
+        if (!HasPendingRevisions) return;
+        _session.ExecuteSnapshotCommand("Accept All Revisions", () => _session.Model.AcceptAllRevisions());
+        foreach (var b in Blocks) b.RefreshVisuals();
+        OnPropertyChanged(nameof(HasPendingRevisions));
+        UpdateTelemetry();
+    }
+
+    [RelayCommand]
+    public void RejectAllRevisions()
+    {
+        if (!HasPendingRevisions) return;
+        _session.ExecuteSnapshotCommand("Reject All Revisions", () => _session.Model.RejectAllRevisions());
+        foreach (var b in Blocks) b.RefreshVisuals();
+        OnPropertyChanged(nameof(HasPendingRevisions));
+        UpdateTelemetry();
+    }
+
+    [RelayCommand]
+    public void ToggleFormatPainter()
+    {
+        if (IsFormatPainterActive)
+        {
+            IsFormatPainterActive = false;
+            _copiedFormatTemplate = null;
+            return;
+        }
+        if (ActiveBlock is null || !ActiveBlock.IsTextBlock) return;
+        _copiedFormatTemplate = ActiveBlock.Model.Clone();
+        IsFormatPainterActive = true;
+    }
+
+    [RelayCommand]
+    public void ClearFormatting()
     {
         if (ActiveBlock is null || !ActiveBlock.IsTextBlock) return;
-        ActiveBlock.Text = (ActiveBlock.Text ?? string.Empty) + "{{Name}}";
+        var target = ActiveBlock;
+        _session.ExecuteSnapshotCommand("Clear Formatting", () => target.Model.ClearFormatting());
+        target.RefreshVisuals();
+        SyncRibbonFromActive();
+        RebuildOutline();
+    }
+
+    [RelayCommand]
+    public void IndentIncrease()
+    {
+        if (ActiveBlock is null || !ActiveBlock.IsTextBlock || ActiveBlock.Model.IndentLevel >= 3) return;
+        var target = ActiveBlock;
+        _session.ExecuteSnapshotCommand("Increase Indent", () => target.Model.IndentLevel = Math.Min(3, target.Model.IndentLevel + 1));
+        target.RefreshVisuals();
+        RefreshListMarkers();
+    }
+
+    [RelayCommand]
+    public void IndentDecrease()
+    {
+        if (ActiveBlock is null || !ActiveBlock.IsTextBlock || ActiveBlock.Model.IndentLevel <= 0) return;
+        var target = ActiveBlock;
+        _session.ExecuteSnapshotCommand("Decrease Indent", () => target.Model.IndentLevel = Math.Max(0, target.Model.IndentLevel - 1));
+        target.RefreshVisuals();
+        RefreshListMarkers();
+    }
+
+    [RelayCommand]
+    public void ApplyHyperlink()
+    {
+        if (ActiveBlock is null || !ActiveBlock.IsTextBlock || string.IsNullOrWhiteSpace(HyperlinkUrlInput)) return;
+        var url = HyperlinkUrlInput.Trim();
+        var (start, len) = _pendingSelection;
+        if (len <= 0)
+        {
+            start = 0;
+            len = ActiveBlock.Text?.Length ?? 0;
+        }
+        if (len <= 0) return;
+        var target = ActiveBlock;
+        _session.ExecuteSnapshotCommand("Insert Hyperlink", () =>
+            target.Model.ApplyInlineStyle(start, len, r => r with { HyperlinkUrl = url, Underline = true, TextColorHex = "#2563EB" }));
+        target.RefreshVisuals();
+    }
+
+    [RelayCommand]
+    public void ToggleSuperscript() => ToggleScriptMode(WriterScriptMode.Superscript);
+
+    [RelayCommand]
+    public void ToggleSubscript() => ToggleScriptMode(WriterScriptMode.Subscript);
+
+    private void ToggleScriptMode(WriterScriptMode mode)
+    {
+        if (ActiveBlock is null || !ActiveBlock.IsTextBlock) return;
+        var (start, len) = _pendingSelection;
+        if (len <= 0) { start = 0; len = ActiveBlock.Text?.Length ?? 0; }
+        if (len <= 0) return;
+        var target = ActiveBlock;
+        _session.ExecuteSnapshotCommand($"Toggle {mode}", () =>
+            target.Model.ApplyInlineStyle(start, len, r => r with { ScriptMode = r.ScriptMode == mode ? WriterScriptMode.Normal : mode }));
+        target.RefreshVisuals();
+    }
+
+    [RelayCommand]
+    public async Task LoadMergeDataSourceAsync()
+    {
+        var dataFile = await _fileDialogService.ShowOpenFileAsync([".csv", ".xlsx"]);
+        if (string.IsNullOrWhiteSpace(dataFile) || !File.Exists(dataFile)) return;
+        var ds = await Task.Run(() => MailMergeService.LoadData(dataFile));
+        LoadedMergeFilePath = dataFile;
+        MergeFields.Clear();
+        foreach (var h in ds.Headers) MergeFields.Add(h);
+        TelemetryText = string.Create(CultureInfo.InvariantCulture, $"Merge data: {ds.Records.Count} rows ({ds.Headers.Count} fields)");
+    }
+
+    [RelayCommand]
+    public void InsertMergeField(string? fieldName)
+    {
+        if (ActiveBlock is null || !ActiveBlock.IsTextBlock) return;
+        var key = string.IsNullOrWhiteSpace(fieldName) ? "Name" : fieldName.Trim();
+        ActiveBlock.Text = (ActiveBlock.Text ?? string.Empty) + $"{{{{{key}}}}}";
     }
 
     [RelayCommand]
     public async Task RunMailMergeAsync(string format)
     {
-        var dataFile = await _fileDialogService.ShowOpenFileAsync([".csv", ".xlsx"]);
-        if (string.IsNullOrWhiteSpace(dataFile) || !File.Exists(dataFile)) return;
+        var dataFile = LoadedMergeFilePath;
+        if (string.IsNullOrWhiteSpace(dataFile) || !File.Exists(dataFile))
+        {
+            dataFile = await _fileDialogService.ShowOpenFileAsync([".csv", ".xlsx"]);
+            if (string.IsNullOrWhiteSpace(dataFile) || !File.Exists(dataFile)) return;
+            LoadedMergeFilePath = dataFile;
+        }
         var outFolder = await _fileDialogService.ShowOpenFolderAsync("Select Mail Merge Output Folder");
         if (string.IsNullOrWhiteSpace(outFolder)) return;
 
@@ -324,12 +492,12 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
         }
         if (len <= 0) return;
         var hl = hex == "none" ? null : hex;
+        var target = ActiveBlock;
         _session.ExecuteSnapshotCommand("Highlight Text", () =>
         {
-            ActiveBlock.Model.ApplyInlineStyle(start, len, r => r with { HighlightHex = hl });
+            target.Model.ApplyInlineStyle(start, len, r => r with { HighlightHex = hl });
         });
-        ActiveBlock.RefreshVisuals();
-        OnDocumentMutated();
+        target.RefreshVisuals();
     }
 
     [RelayCommand]
@@ -388,6 +556,7 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
                 _session.Model.Blocks.Insert(insertAt + i, tocBlocks[i]);
         });
         RebuildBlocks();
+        RebuildOutline();
         if (insertAt < Blocks.Count) SelectBlock(Blocks[insertAt]);
         UpdateTelemetry();
     }
@@ -406,14 +575,21 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
         var insertAt = idx + 1;
         var model = WriterBlock.Create(WriterBlockKind.Image);
         model.ImageBytes = bytes;
-        _session.ExecuteSnapshotCommand("Insert Image", () =>
-        {
-            _session.Model.Blocks.Insert(insertAt, model);
-        });
-        var vm = new WriterBlockViewModel(model, _session.Model.LineSpacing, OnDocumentMutated);
+        _session.ExecuteSnapshotCommand("Insert Image", () => _session.Model.Blocks.Insert(insertAt, model));
+        var vm = new WriterBlockViewModel(model, _session.Model.LineSpacing, OnDocumentMutated, () => IsTrackChangesEnabled);
         Blocks.Insert(insertAt, vm);
         SelectBlock(vm);
         UpdateTelemetry();
+    }
+
+    [RelayCommand]
+    public void SetImageWidth(string pctText)
+    {
+        if (ActiveBlock is null || !ActiveBlock.IsImage) return;
+        if (!double.TryParse(pctText, NumberStyles.Any, CultureInfo.InvariantCulture, out var pct)) return;
+        var target = ActiveBlock;
+        _session.ExecuteSnapshotCommand("Resize Image", () => target.Model.ImageWidthPercent = Math.Clamp(pct, 25, 100));
+        target.RefreshVisuals();
     }
 
     [RelayCommand]
@@ -426,16 +602,33 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
     [RelayCommand]
     public void CloseFind() { IsFindOpen = false; FindStatus = string.Empty; }
 
-    [RelayCommand]
-    public void FindNext()
+    private Regex? BuildFindRegex()
     {
-        if (string.IsNullOrEmpty(FindQuery) || Blocks.Count == 0) { FindStatus = string.Empty; return; }
+        if (string.IsNullOrEmpty(FindQuery)) return null;
+        var pattern = Regex.Escape(FindQuery);
+        if (FindWholeWord) pattern = $@"\b{pattern}\b";
+        var opts = FindMatchCase ? RegexOptions.None : RegexOptions.IgnoreCase;
+        return new Regex(pattern, opts);
+    }
+
+    [RelayCommand]
+    public void FindNext() => FindStep(+1);
+
+    [RelayCommand]
+    public void FindPrev() => FindStep(-1);
+
+    private void FindStep(int delta)
+    {
+        var rx = BuildFindRegex();
+        if (rx is null || Blocks.Count == 0) { FindStatus = string.Empty; return; }
+        var startIdx = _findBlockIndex < 0 ? (delta > 0 ? -1 : 0) : _findBlockIndex;
         for (var step = 1; step <= Blocks.Count; step++)
         {
-            var i = (_findBlockIndex + step) % Blocks.Count;
+            var i = (startIdx + delta * step) % Blocks.Count;
+            if (i < 0) i += Blocks.Count;
             var block = Blocks[i];
-            var matched = (block.IsTextBlock && block.Text.Contains(FindQuery, StringComparison.OrdinalIgnoreCase)) ||
-                          (block.IsTable && block.Model.TableRows.Any(r => r.Any(c => c.Contains(FindQuery, StringComparison.OrdinalIgnoreCase))));
+            var matched = (block.IsTextBlock && rx.IsMatch(block.Text)) ||
+                          (block.IsTable && block.Model.TableRows.Any(r => r.Any(c => rx.IsMatch(c))));
             if (matched)
             {
                 _findBlockIndex = i;
@@ -451,19 +644,49 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
     }
 
     [RelayCommand]
+    public void ReplaceCurrent()
+    {
+        var rx = BuildFindRegex();
+        if (rx is null || ActiveBlock is null) return;
+        var replacement = ReplaceQuery ?? string.Empty;
+        var target = ActiveBlock;
+        var replaced = false;
+        _session.ExecuteSnapshotCommand("Replace", () =>
+        {
+            if (target.IsTextBlock && rx.IsMatch(target.Text))
+            {
+                var updated = rx.Replace(target.Text, replacement, count: 1);
+                target.Model.UpdateTextPreservingRuns(updated);
+                target.SetTextSilently(target.Model.Text);
+                target.RefreshVisuals();
+                replaced = true;
+            }
+        });
+        if (replaced)
+        {
+            UpdateTelemetry();
+            FindNext();
+        }
+    }
+
+    [RelayCommand]
     public void ReplaceAll()
     {
-        if (string.IsNullOrEmpty(FindQuery)) return;
+        var rx = BuildFindRegex();
+        if (rx is null) return;
         var count = 0;
         var replacement = ReplaceQuery ?? string.Empty;
         _session.ExecuteSnapshotCommand("Replace All", () =>
         {
             foreach (var b in Blocks)
             {
-                if (b.IsTextBlock && b.Text.Contains(FindQuery, StringComparison.OrdinalIgnoreCase))
+                if (b.IsTextBlock && rx.IsMatch(b.Text))
                 {
-                    b.SetTextSilently(b.Text.Replace(FindQuery, replacement, StringComparison.OrdinalIgnoreCase));
-                    count++;
+                    count += rx.Count(b.Text);
+                    var updated = rx.Replace(b.Text, replacement);
+                    b.Model.UpdateTextPreservingRuns(updated);
+                    b.SetTextSilently(b.Model.Text);
+                    b.RefreshVisuals();
                 }
                 else if (b.IsTable)
                 {
@@ -472,11 +695,11 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
                     {
                         for (var c = 0; c < b.Model.TableRows[r].Count; c++)
                         {
-                            if (b.Model.TableRows[r][c].Contains(FindQuery, StringComparison.OrdinalIgnoreCase))
+                            if (rx.IsMatch(b.Model.TableRows[r][c]))
                             {
-                                b.Model.TableRows[r][c] = b.Model.TableRows[r][c].Replace(FindQuery, replacement, StringComparison.OrdinalIgnoreCase);
+                                count += rx.Count(b.Model.TableRows[r][c]);
+                                b.Model.TableRows[r][c] = rx.Replace(b.Model.TableRows[r][c], replacement);
                                 tableChanged = true;
-                                count++;
                             }
                         }
                     }
@@ -485,7 +708,7 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
             }
         });
         UpdateTelemetry();
-        FindStatus = string.Create(CultureInfo.InvariantCulture, $"{count} matches");
+        FindStatus = string.Create(CultureInfo.InvariantCulture, $"{count} replaced");
     }
 
     private void OnSessionBlocksReplaced(object? sender, EventArgs e)
@@ -494,9 +717,18 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
         {
             _syncingRibbon = true;
             SelectedLineSpacing = _session.Model.LineSpacing;
+            SelectedPaperSize = _session.Model.PageSetup.PaperSize.ToString();
+            IsLandscape = _session.Model.PageSetup.Landscape;
+            SelectedMargins = _session.Model.PageSetup.Margins.ToString();
             _syncingRibbon = false;
+            OnPropertyChanged(nameof(PaperCanvasWidth));
+            OnPropertyChanged(nameof(PaperCanvasPadding));
             RebuildBlocks();
+            SyncComments();
+            SyncFootnotes();
+            RebuildOutline();
             if (Blocks.Count > 0) SelectBlock(Blocks[0]);
+            OnPropertyChanged(nameof(HasPendingRevisions));
             UpdateTelemetry();
         });
     }
@@ -509,7 +741,7 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
             _session.Model.Blocks.Add(WriterBlock.Create(WriterBlockKind.Paragraph));
 
         foreach (var block in _session.Model.Blocks)
-            Blocks.Add(new WriterBlockViewModel(block, _session.Model.LineSpacing, OnDocumentMutated));
+            Blocks.Add(new WriterBlockViewModel(block, _session.Model.LineSpacing, OnDocumentMutated, () => IsTrackChangesEnabled));
 
         RefreshListMarkers();
     }
@@ -519,7 +751,29 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
         if (ReferenceEquals(ActiveBlock, block)) return;
         if (ActiveBlock is not null) ActiveBlock.IsActive = false;
         ActiveBlock = block;
-        if (ActiveBlock is not null) ActiveBlock.IsActive = true;
+        if (ActiveBlock is not null)
+        {
+            if (IsFormatPainterActive && _copiedFormatTemplate is not null && ActiveBlock.IsTextBlock)
+            {
+                var target = ActiveBlock;
+                var tpl = _copiedFormatTemplate;
+                _session.ExecuteSnapshotCommand("Apply Format Painter", () =>
+                {
+                    target.Model.FontFamily = tpl.FontFamily;
+                    target.Model.FontSize = tpl.FontSize;
+                    target.Model.Bold = tpl.Bold;
+                    target.Model.Italic = tpl.Italic;
+                    target.Model.Underline = tpl.Underline;
+                    target.Model.Strikethrough = tpl.Strikethrough;
+                    target.Model.TextColorHex = tpl.TextColorHex;
+                    target.Model.Alignment = tpl.Alignment;
+                });
+                target.RefreshVisuals();
+                IsFormatPainterActive = false;
+                _copiedFormatTemplate = null;
+            }
+            ActiveBlock.IsActive = true;
+        }
         SyncRibbonFromActive();
     }
 
@@ -532,6 +786,7 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
             if (m is null)
             {
                 IsActiveTable = false;
+                IsActiveImage = false;
                 return;
             }
 
@@ -556,8 +811,10 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
             IsAlignLeft = m.Alignment == WriterAlignment.Left;
             IsAlignCenter = m.Alignment == WriterAlignment.Center;
             IsAlignRight = m.Alignment == WriterAlignment.Right;
+            IsAlignJustify = m.Alignment == WriterAlignment.Justify;
             ActiveColorHex = m.TextColorHex;
             IsActiveTable = m.Kind == WriterBlockKind.Table;
+            IsActiveImage = m.Kind == WriterBlockKind.Image;
         }
         finally
         {
@@ -567,7 +824,7 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
 
     partial void OnSelectedStyleChanged(string value)
     {
-        if (_syncingRibbon || ActiveBlock is null || ActiveBlock.IsTable || ActiveBlock.IsDivider || ActiveBlock.IsImage) return;
+        if (_syncingRibbon || ActiveBlock is null || !ActiveBlock.IsTextBlock) return;
         var kind = value switch
         {
             "Title" => WriterBlockKind.Title,
@@ -580,151 +837,141 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
             "Numbered List" => WriterBlockKind.NumberedItem,
             _ => WriterBlockKind.Paragraph
         };
-        WriterBlock.ApplyKindDefaults(ActiveBlock.Model, kind);
-        ActiveBlock.RefreshVisuals();
+        var target = ActiveBlock;
+        _session.ExecuteSnapshotCommand($"Style: {value}", () => WriterBlock.ApplyKindDefaults(target.Model, kind));
+        target.RefreshVisuals();
         RefreshListMarkers();
         SyncRibbonFromActive();
-        OnDocumentMutated();
+        RebuildOutline();
     }
 
     partial void OnSelectedFontChanged(string value)
     {
         if (_syncingRibbon || ActiveBlock is null || string.IsNullOrWhiteSpace(value)) return;
-        ActiveBlock.Model.FontFamily = value;
-        ActiveBlock.RefreshVisuals();
-        OnDocumentMutated();
+        var target = ActiveBlock;
+        _session.ExecuteSnapshotCommand($"Font: {value}", () => target.Model.FontFamily = value);
+        target.RefreshVisuals();
     }
 
     partial void OnSelectedFontSizeChanged(double value)
     {
         if (_syncingRibbon || ActiveBlock is null || value < 7) return;
-        ActiveBlock.Model.FontSize = value;
-        ActiveBlock.RefreshVisuals();
-        OnDocumentMutated();
+        var target = ActiveBlock;
+        _session.ExecuteSnapshotCommand($"Font Size: {value}", () => target.Model.FontSize = value);
+        target.RefreshVisuals();
     }
 
     [RelayCommand]
     public void ToggleBold()
     {
         if (ActiveBlock is null || !ActiveBlock.IsTextBlock) return;
-        if (_pendingSelection.Length > 0 && _pendingSelection.Length < (ActiveBlock.Text?.Length ?? 0))
+        var target = ActiveBlock;
+        if (_pendingSelection.Length > 0 && _pendingSelection.Length < (target.Text?.Length ?? 0))
         {
-            ActiveBlock.Model.ApplyInlineStyle(_pendingSelection.Start, _pendingSelection.Length, r => r with { Bold = !r.Bold });
-            ActiveBlock.RefreshVisuals();
-            OnDocumentMutated();
+            var (s, l) = _pendingSelection;
+            _session.ExecuteSnapshotCommand("Bold Selection", () => target.Model.ApplyInlineStyle(s, l, r => r with { Bold = !r.Bold }));
+            target.RefreshVisuals();
             return;
         }
-        ActiveBlock.Model.Bold = !ActiveBlock.Model.Bold;
-        IsBold = ActiveBlock.Model.Bold;
-        ActiveBlock.RefreshVisuals();
-        OnDocumentMutated();
+        _session.ExecuteSnapshotCommand("Toggle Bold", () => target.Model.Bold = !target.Model.Bold);
+        IsBold = target.Model.Bold;
+        target.RefreshVisuals();
     }
 
     [RelayCommand]
     public void ToggleItalic()
     {
         if (ActiveBlock is null || !ActiveBlock.IsTextBlock) return;
-        if (_pendingSelection.Length > 0 && _pendingSelection.Length < (ActiveBlock.Text?.Length ?? 0))
+        var target = ActiveBlock;
+        if (_pendingSelection.Length > 0 && _pendingSelection.Length < (target.Text?.Length ?? 0))
         {
-            ActiveBlock.Model.ApplyInlineStyle(_pendingSelection.Start, _pendingSelection.Length, r => r with { Italic = !r.Italic });
-            ActiveBlock.RefreshVisuals();
-            OnDocumentMutated();
+            var (s, l) = _pendingSelection;
+            _session.ExecuteSnapshotCommand("Italic Selection", () => target.Model.ApplyInlineStyle(s, l, r => r with { Italic = !r.Italic }));
+            target.RefreshVisuals();
             return;
         }
-        ActiveBlock.Model.Italic = !ActiveBlock.Model.Italic;
-        IsItalic = ActiveBlock.Model.Italic;
-        ActiveBlock.RefreshVisuals();
-        OnDocumentMutated();
+        _session.ExecuteSnapshotCommand("Toggle Italic", () => target.Model.Italic = !target.Model.Italic);
+        IsItalic = target.Model.Italic;
+        target.RefreshVisuals();
     }
 
     [RelayCommand]
     public void ToggleUnderline()
     {
         if (ActiveBlock is null || !ActiveBlock.IsTextBlock) return;
-        if (_pendingSelection.Length > 0 && _pendingSelection.Length < (ActiveBlock.Text?.Length ?? 0))
+        var target = ActiveBlock;
+        if (_pendingSelection.Length > 0 && _pendingSelection.Length < (target.Text?.Length ?? 0))
         {
-            ActiveBlock.Model.ApplyInlineStyle(_pendingSelection.Start, _pendingSelection.Length, r => r with { Underline = !r.Underline });
-            ActiveBlock.RefreshVisuals();
-            OnDocumentMutated();
+            var (s, l) = _pendingSelection;
+            _session.ExecuteSnapshotCommand("Underline Selection", () => target.Model.ApplyInlineStyle(s, l, r => r with { Underline = !r.Underline }));
+            target.RefreshVisuals();
             return;
         }
-        ActiveBlock.Model.Underline = !ActiveBlock.Model.Underline;
-        IsUnderline = ActiveBlock.Model.Underline;
-        ActiveBlock.RefreshVisuals();
-        OnDocumentMutated();
+        _session.ExecuteSnapshotCommand("Toggle Underline", () => target.Model.Underline = !target.Model.Underline);
+        IsUnderline = target.Model.Underline;
+        target.RefreshVisuals();
     }
 
     [RelayCommand]
     public void ToggleStrikethrough()
     {
         if (ActiveBlock is null || !ActiveBlock.IsTextBlock) return;
-        if (_pendingSelection.Length > 0 && _pendingSelection.Length < (ActiveBlock.Text?.Length ?? 0))
+        var target = ActiveBlock;
+        if (_pendingSelection.Length > 0 && _pendingSelection.Length < (target.Text?.Length ?? 0))
         {
-            ActiveBlock.Model.ApplyInlineStyle(_pendingSelection.Start, _pendingSelection.Length, r => r with { Strikethrough = !r.Strikethrough });
-            ActiveBlock.RefreshVisuals();
-            OnDocumentMutated();
+            var (s, l) = _pendingSelection;
+            _session.ExecuteSnapshotCommand("Strikethrough Selection", () => target.Model.ApplyInlineStyle(s, l, r => r with { Strikethrough = !r.Strikethrough }));
+            target.RefreshVisuals();
             return;
         }
-        ActiveBlock.Model.Strikethrough = !ActiveBlock.Model.Strikethrough;
-        IsStrikethrough = ActiveBlock.Model.Strikethrough;
-        ActiveBlock.RefreshVisuals();
-        OnDocumentMutated();
+        _session.ExecuteSnapshotCommand("Toggle Strikethrough", () => target.Model.Strikethrough = !target.Model.Strikethrough);
+        IsStrikethrough = target.Model.Strikethrough;
+        target.RefreshVisuals();
     }
 
     [RelayCommand]
     public void SetAlignment(string align)
     {
-        if (ActiveBlock is null || !ActiveBlock.IsTextBlock) return;
+        if (ActiveBlock is null || (!ActiveBlock.IsTextBlock && !ActiveBlock.IsImage)) return;
         var parsed = align switch
         {
             "Center" => WriterAlignment.Center,
             "Right" => WriterAlignment.Right,
+            "Justify" => WriterAlignment.Justify,
             _ => WriterAlignment.Left
         };
-        ActiveBlock.Model.Alignment = parsed;
-        ActiveBlock.RefreshVisuals();
+        var target = ActiveBlock;
+        _session.ExecuteSnapshotCommand($"Align {parsed}", () => target.Model.Alignment = parsed);
+        target.RefreshVisuals();
         SyncRibbonFromActive();
-        OnDocumentMutated();
     }
 
     [RelayCommand]
     public void SetColor(string hex)
     {
         if (ActiveBlock is null || string.IsNullOrWhiteSpace(hex)) return;
-        if (ActiveBlock.IsTextBlock && _pendingSelection.Length > 0 && _pendingSelection.Length < (ActiveBlock.Text?.Length ?? 0))
+        var target = ActiveBlock;
+        if (target.IsTextBlock && _pendingSelection.Length > 0 && _pendingSelection.Length < (target.Text?.Length ?? 0))
         {
-            ActiveBlock.Model.ApplyInlineStyle(_pendingSelection.Start, _pendingSelection.Length, r => r with { TextColorHex = hex });
+            var (s, l) = _pendingSelection;
+            _session.ExecuteSnapshotCommand("Color Selection", () => target.Model.ApplyInlineStyle(s, l, r => r with { TextColorHex = hex }));
             ActiveColorHex = hex;
-            ActiveBlock.RefreshVisuals();
-            OnDocumentMutated();
+            target.RefreshVisuals();
             return;
         }
-        ActiveBlock.Model.TextColorHex = hex;
+        _session.ExecuteSnapshotCommand("Set Text Color", () => target.Model.TextColorHex = hex);
         ActiveColorHex = hex;
-        ActiveBlock.RefreshVisuals();
-        OnDocumentMutated();
+        target.RefreshVisuals();
     }
 
-    [RelayCommand]
-    public void InsertParagraph() => InsertBlockAfterActive(WriterBlockKind.Paragraph);
-
-    [RelayCommand]
-    public void InsertHeading() => InsertBlockAfterActive(WriterBlockKind.Heading2);
-
-    [RelayCommand]
-    public void InsertBullet() => InsertBlockAfterActive(WriterBlockKind.BulletItem);
-
-    [RelayCommand]
-    public void InsertNumbered() => InsertBlockAfterActive(WriterBlockKind.NumberedItem);
-
-    [RelayCommand]
-    public void InsertQuote() => InsertBlockAfterActive(WriterBlockKind.Quote);
-
-    [RelayCommand]
-    public void InsertTable() => InsertBlockAfterActive(WriterBlockKind.Table);
-
-    [RelayCommand]
-    public void InsertDivider() => InsertBlockAfterActive(WriterBlockKind.Divider);
+    [RelayCommand] public void InsertParagraph() => InsertBlockAfterActive(WriterBlockKind.Paragraph);
+    [RelayCommand] public void InsertHeading() => InsertBlockAfterActive(WriterBlockKind.Heading2);
+    [RelayCommand] public void InsertBullet() => InsertBlockAfterActive(WriterBlockKind.BulletItem);
+    [RelayCommand] public void InsertNumbered() => InsertBlockAfterActive(WriterBlockKind.NumberedItem);
+    [RelayCommand] public void InsertQuote() => InsertBlockAfterActive(WriterBlockKind.Quote);
+    [RelayCommand] public void InsertTable() => InsertBlockAfterActive(WriterBlockKind.Table);
+    [RelayCommand] public void InsertDivider() => InsertBlockAfterActive(WriterBlockKind.Divider);
+    [RelayCommand] public void InsertPageBreak() => InsertBlockAfterActive(WriterBlockKind.PageBreak);
 
     public void InsertBlockAfterActive(WriterBlockKind kind, string initialText = "")
     {
@@ -737,32 +984,130 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
 
         var insertAt = idx + 1;
         _session.ExecuteSnapshotCommand($"Insert {kind}", () => _session.Model.Blocks.Insert(insertAt, model));
-        var vm = new WriterBlockViewModel(model, _session.Model.LineSpacing, OnDocumentMutated);
+        var vm = new WriterBlockViewModel(model, _session.Model.LineSpacing, OnDocumentMutated, () => IsTrackChangesEnabled);
         Blocks.Insert(insertAt, vm);
         RefreshListMarkers();
         SelectBlock(vm);
+        RebuildOutline();
         UpdateTelemetry();
         FocusBlockRequested?.Invoke(this, vm);
+    }
+
+    public void SplitBlockAtCaret(WriterBlockViewModel block, int caretIndex)
+    {
+        var idx = Blocks.IndexOf(block);
+        if (idx < 0 || !block.IsTextBlock) return;
+        var (left, right) = block.Model.SplitAt(caretIndex);
+        _session.ExecuteSnapshotCommand("Split Paragraph", () =>
+        {
+            _session.Model.Blocks[idx] = left;
+            _session.Model.Blocks.Insert(idx + 1, right);
+        });
+        var leftVm = new WriterBlockViewModel(left, _session.Model.LineSpacing, OnDocumentMutated, () => IsTrackChangesEnabled);
+        var rightVm = new WriterBlockViewModel(right, _session.Model.LineSpacing, OnDocumentMutated, () => IsTrackChangesEnabled);
+        Blocks[idx].Dispose();
+        Blocks[idx] = leftVm;
+        Blocks.Insert(idx + 1, rightVm);
+        RefreshListMarkers();
+        SelectBlock(rightVm);
+        RebuildOutline();
+        UpdateTelemetry();
+        FocusBlockRequested?.Invoke(this, rightVm);
+    }
+
+    public void MergeBlockWithPrevious(WriterBlockViewModel block)
+    {
+        var idx = Blocks.IndexOf(block);
+        if (idx <= 0 || !block.IsTextBlock) return;
+        var prev = Blocks[idx - 1];
+        if (!prev.IsTextBlock)
+        {
+            if (string.IsNullOrEmpty(block.Text)) DeleteBlock();
+            return;
+        }
+        var mergedText = (prev.Model.Text ?? string.Empty) + (block.Model.Text ?? string.Empty);
+        _session.ExecuteSnapshotCommand("Merge Paragraph", () =>
+        {
+            if (prev.Model.HasRichRuns || block.Model.HasRichRuns)
+            {
+                var pRuns = prev.Model.HasRichRuns ? prev.Model.Runs : [new WriterInlineRun(prev.Model.Text ?? string.Empty, prev.Model.Bold, prev.Model.Italic, prev.Model.Underline, prev.Model.Strikethrough, prev.Model.TextColorHex)];
+                var bRuns = block.Model.HasRichRuns ? block.Model.Runs : [new WriterInlineRun(block.Model.Text ?? string.Empty, block.Model.Bold, block.Model.Italic, block.Model.Underline, block.Model.Strikethrough, block.Model.TextColorHex)];
+                prev.Model.Runs = WriterBlock.CoalesceRuns(pRuns.Concat(bRuns));
+                prev.Model.Text = string.Concat(prev.Model.Runs.Select(r => r.Text));
+            }
+            else
+            {
+                prev.Model.Text = mergedText;
+            }
+            _session.Model.Blocks.RemoveAt(idx);
+        });
+        prev.RefreshVisuals();
+        var removed = Blocks[idx];
+        Blocks.RemoveAt(idx);
+        removed.Dispose();
+        RefreshListMarkers();
+        SelectBlock(prev);
+        RebuildOutline();
+        UpdateTelemetry();
+        FocusBlockRequested?.Invoke(this, prev);
     }
 
     [RelayCommand]
     public void AddTableRow()
     {
         if (ActiveBlock is null || !ActiveBlock.IsTable) return;
-        var cols = ActiveBlock.ColumnCount;
-        ActiveBlock.Model.TableRows.Add(Enumerable.Repeat(string.Empty, cols).ToList());
-        ActiveBlock.RebuildTableCells();
-        OnDocumentMutated();
+        var target = ActiveBlock;
+        var cols = target.ColumnCount;
+        _session.ExecuteSnapshotCommand("Add Table Row", () => target.Model.TableRows.Add(Enumerable.Repeat(string.Empty, cols).ToList()));
+        target.RebuildTableCells();
+        UpdateTelemetry();
+    }
+
+    [RelayCommand]
+    public void DeleteTableRow()
+    {
+        if (ActiveBlock is null || !ActiveBlock.IsTable || ActiveBlock.Model.TableRows.Count <= 1) return;
+        var target = ActiveBlock;
+        _session.ExecuteSnapshotCommand("Delete Table Row", () => target.Model.TableRows.RemoveAt(target.Model.TableRows.Count - 1));
+        target.RebuildTableCells();
+        UpdateTelemetry();
     }
 
     [RelayCommand]
     public void AddTableColumn()
     {
         if (ActiveBlock is null || !ActiveBlock.IsTable) return;
-        for (var r = 0; r < ActiveBlock.Model.TableRows.Count; r++)
-            ActiveBlock.Model.TableRows[r].Add(r == 0 ? string.Create(CultureInfo.InvariantCulture, $"Column {ActiveBlock.ColumnCount + 1}") : string.Empty);
-        ActiveBlock.RebuildTableCells();
-        OnDocumentMutated();
+        var target = ActiveBlock;
+        _session.ExecuteSnapshotCommand("Add Table Column", () =>
+        {
+            for (var r = 0; r < target.Model.TableRows.Count; r++)
+                target.Model.TableRows[r].Add(r == 0 ? string.Create(CultureInfo.InvariantCulture, $"Column {target.ColumnCount + 1}") : string.Empty);
+        });
+        target.RebuildTableCells();
+        UpdateTelemetry();
+    }
+
+    [RelayCommand]
+    public void DeleteTableColumn()
+    {
+        if (ActiveBlock is null || !ActiveBlock.IsTable || ActiveBlock.ColumnCount <= 1) return;
+        var target = ActiveBlock;
+        _session.ExecuteSnapshotCommand("Delete Table Column", () =>
+        {
+            foreach (var row in target.Model.TableRows)
+                if (row.Count > 1) row.RemoveAt(row.Count - 1);
+        });
+        target.RebuildTableCells();
+        UpdateTelemetry();
+    }
+
+    [RelayCommand]
+    public void ToggleTableHeaderRow()
+    {
+        if (ActiveBlock is null || !ActiveBlock.IsTable) return;
+        var target = ActiveBlock;
+        _session.ExecuteSnapshotCommand("Toggle Table Header Row", () => target.Model.TableHasHeaderRow = !target.Model.TableHasHeaderRow);
+        target.RebuildTableCells();
     }
 
     [RelayCommand]
@@ -772,12 +1117,15 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
         var idx = Blocks.IndexOf(ActiveBlock);
         if (idx <= 0) return;
         var vm = ActiveBlock;
-        var model = _session.Model.Blocks[idx];
-        _session.Model.Blocks.RemoveAt(idx);
-        _session.Model.Blocks.Insert(idx - 1, model);
+        _session.ExecuteSnapshotCommand("Move Block Up", () =>
+        {
+            var model = _session.Model.Blocks[idx];
+            _session.Model.Blocks.RemoveAt(idx);
+            _session.Model.Blocks.Insert(idx - 1, model);
+        });
         Blocks.Move(idx, idx - 1);
         RefreshListMarkers();
-        OnDocumentMutated();
+        RebuildOutline();
         FocusBlockRequested?.Invoke(this, vm);
     }
 
@@ -788,12 +1136,15 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
         var idx = Blocks.IndexOf(ActiveBlock);
         if (idx < 0 || idx >= Blocks.Count - 1) return;
         var vm = ActiveBlock;
-        var model = _session.Model.Blocks[idx];
-        _session.Model.Blocks.RemoveAt(idx);
-        _session.Model.Blocks.Insert(idx + 1, model);
+        _session.ExecuteSnapshotCommand("Move Block Down", () =>
+        {
+            var model = _session.Model.Blocks[idx];
+            _session.Model.Blocks.RemoveAt(idx);
+            _session.Model.Blocks.Insert(idx + 1, model);
+        });
         Blocks.Move(idx, idx + 1);
         RefreshListMarkers();
-        OnDocumentMutated();
+        RebuildOutline();
         FocusBlockRequested?.Invoke(this, vm);
     }
 
@@ -810,6 +1161,7 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
         var next = Blocks[Math.Max(0, idx - 1)];
         SelectBlock(next);
         RefreshListMarkers();
+        RebuildOutline();
         UpdateTelemetry();
         FocusBlockRequested?.Invoke(this, next);
     }
@@ -844,6 +1196,17 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
             await _openFileInShell(dest);
     }
 
+    [RelayCommand]
+    public async Task ExportMarkdownAsync()
+    {
+        var baseName = Path.GetFileNameWithoutExtension(_session.Title);
+        var dest = await _fileDialogService.ShowSaveFileAsync($"{baseName}.md", ".md");
+        if (string.IsNullOrWhiteSpace(dest)) return;
+        await _session.ExportMarkdownAsync(dest);
+        if (_openFileInShell is not null)
+            await _openFileInShell(dest);
+    }
+
     private void RefreshListMarkers()
     {
         var num = 0;
@@ -857,7 +1220,9 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
             else
             {
                 num = 0;
-                b.ListMarker = b.Model.Kind == WriterBlockKind.BulletItem ? "•" : string.Empty;
+                b.ListMarker = b.Model.Kind == WriterBlockKind.BulletItem
+                    ? (b.Model.IndentLevel switch { 1 => "◦", 2 => "▪", _ => "•" })
+                    : string.Empty;
             }
         }
     }
@@ -865,6 +1230,8 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
     private void OnDocumentMutated()
     {
         _session.MarkDirty();
+        RebuildOutline();
+        OnPropertyChanged(nameof(HasPendingRevisions));
         UpdateTelemetry();
     }
 
@@ -882,11 +1249,19 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
             OnPropertyChanged(nameof(IsDirty));
             OnPropertyChanged(nameof(CanUndo));
             OnPropertyChanged(nameof(CanRedo));
+            OnPropertyChanged(nameof(HasPendingRevisions));
         });
     }
 
     public IReadOnlyList<SuiteCommand> GetContextualCommands() =>
     [
+        new("writer.outline", "Writer: Toggle Document Outline Sidebar", "Writer", null, _ => { ToggleOutline(); return Task.CompletedTask; }),
+        new("writer.pageBreak", "Writer: Insert Page Break", "Writer", "Ctrl+Enter", _ => { InsertPageBreak(); return Task.CompletedTask; }),
+        new("writer.trackChanges", "Writer: Toggle Track Changes Mode", "Writer", null, _ => { ToggleTrackChanges(); return Task.CompletedTask; }),
+        new("writer.acceptRevisions", "Writer: Accept All Tracked Revisions", "Writer", null, _ => { AcceptAllRevisions(); return Task.CompletedTask; }),
+        new("writer.rejectRevisions", "Writer: Reject All Tracked Revisions", "Writer", null, _ => { RejectAllRevisions(); return Task.CompletedTask; }),
+        new("writer.formatPainter", "Writer: Format Painter", "Writer", null, _ => { ToggleFormatPainter(); return Task.CompletedTask; }),
+        new("writer.clearFormat", "Writer: Clear Formatting", "Writer", null, _ => { ClearFormatting(); return Task.CompletedTask; }),
         new("writer.heading", "Writer: Insert Heading", "Writer", null, _ => { InsertHeading(); return Task.CompletedTask; }),
         new("writer.toc", "Writer: Insert Table of Contents", "Writer", null, _ => { InsertToc(); return Task.CompletedTask; }),
         new("writer.comments", "Writer: Toggle Review Comments Sidebar", "Writer", null, _ => { ToggleComments(); return Task.CompletedTask; }),
@@ -895,7 +1270,8 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
         new("writer.table", "Writer: Insert Table", "Writer", null, _ => { InsertTable(); return Task.CompletedTask; }),
         new("writer.divider", "Writer: Insert Divider", "Writer", null, _ => { InsertDivider(); return Task.CompletedTask; }),
         new("writer.quote", "Writer: Insert Quote", "Writer", null, _ => { InsertQuote(); return Task.CompletedTask; }),
-        new("writer.exportPdf", "Export Word Document to PDF...", "Writer", null, _ => ExportPdfAsync())
+        new("writer.exportPdf", "Export Word Document to PDF...", "Writer", null, _ => ExportPdfAsync()),
+        new("writer.exportMd", "Export Word Document to Markdown (.md)...", "Writer", null, _ => ExportMarkdownAsync())
     ];
 
     public void Dispose()

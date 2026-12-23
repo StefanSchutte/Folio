@@ -20,6 +20,7 @@ public sealed class PhotoDocumentSession : IDocumentSession
     private bool _flipH;
     private bool _flipV;
     private PhotoAdjustments _adjustments = PhotoAdjustments.Identity;
+    private List<PhotoMarkupItem> _markups = [];
     private int _mutationVersion;
     private int _cleanMutationVersion;
     private bool _hasUncommittedPreview;
@@ -55,6 +56,7 @@ public sealed class PhotoDocumentSession : IDocumentSession
     public bool FlipHorizontalState => _flipH;
     public bool FlipVerticalState => _flipV;
     public PhotoAdjustments Adjustments => _adjustments;
+    public IReadOnlyList<PhotoMarkupItem> Markups => _markups;
     public int Width { get { lock (_gate) return _rendered.Width; } }
     public int Height { get { lock (_gate) return _rendered.Height; } }
 
@@ -329,8 +331,66 @@ public sealed class PhotoDocumentSession : IDocumentSession
             () => { prevSource.Dispose(); nextSource.Dispose(); }));
     }
 
+    public void AddMarkup(PhotoMarkupItem item)
+    {
+        var before = _markups.ToList();
+        var after = _markups.Concat([item]).ToList();
+        ExecuteEdit(new DelegatePhotoCommand(
+            $"Add {item.Kind} Markup",
+            () => { _markups = after.ToList(); RebuildRendered(); },
+            () => { _markups = before.ToList(); RebuildRendered(); }));
+    }
+
+    public void RemoveLastMarkup()
+    {
+        if (_markups.Count == 0) return;
+        var before = _markups.ToList();
+        var after = _markups.Take(_markups.Count - 1).ToList();
+        ExecuteEdit(new DelegatePhotoCommand(
+            "Remove Last Markup",
+            () => { _markups = after.ToList(); RebuildRendered(); },
+            () => { _markups = before.ToList(); RebuildRendered(); }));
+    }
+
+    public void ClearMarkups()
+    {
+        if (_markups.Count == 0) return;
+        var before = _markups.ToList();
+        ExecuteEdit(new DelegatePhotoCommand(
+            "Clear Markups",
+            () => { _markups = []; RebuildRendered(); },
+            () => { _markups = before.ToList(); RebuildRendered(); }));
+    }
+
+    public void SetWatermark(string? text)
+    {
+        var before = _markups.ToList();
+        var after = _markups.Where(m => m.Kind != PhotoMarkupKind.Watermark).ToList();
+        if (!string.IsNullOrWhiteSpace(text))
+            after.Add(new PhotoMarkupItem(Guid.NewGuid().ToString("N"), PhotoMarkupKind.Watermark, 0.5, 0.5, 0.5, 0.5, text.Trim()));
+        ExecuteEdit(new DelegatePhotoCommand(
+            "Set Watermark",
+            () => { _markups = after.ToList(); RebuildRendered(); },
+            () => { _markups = before.ToList(); RebuildRendered(); }));
+    }
+
+    public long EstimateExportBytes(string ext, int quality = 90)
+    {
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            return PhotoProcessor.EstimateEncodedByteSize(_rendered, ext, quality);
+        }
+    }
+
     public static Task<int> BatchConvertFolderAsync(string sourceFolder, string destFolder, string targetExt, int? maxWidth = null, CancellationToken cancellationToken = default)
         => Task.Run(() => PhotoProcessor.BatchConvertFolder(sourceFolder, destFolder, targetExt, maxWidth, cancellationToken), cancellationToken);
+
+    public static Task<int> BatchProcessFolderAsync(string sourceFolder, string destFolder, PhotoBatchOptions options, CancellationToken cancellationToken = default)
+        => Task.Run(() => PhotoProcessor.BatchProcessFolder(sourceFolder, destFolder, options, cancellationToken), cancellationToken);
+
+    public static Task ExportContactSheetPdfAsync(IReadOnlyList<string> imagePaths, string title, string destinationPath, int columns = 3, CancellationToken cancellationToken = default)
+        => Task.Run(() => PhotoToPdfConverter.ExportContactSheetToPdf(imagePaths, title, destinationPath, columns, cancellationToken), cancellationToken);
 
     public void ResetAdjustmentsAndTransforms()
     {
@@ -338,7 +398,8 @@ public sealed class PhotoDocumentSession : IDocumentSession
         var prevFH = _flipH;
         var prevFV = _flipV;
         var prevAdj = _adjustments;
-        if (prevRot == 0 && !prevFH && !prevFV && prevAdj.IsIdentity) return;
+        var prevMarkups = _markups.ToList();
+        if (prevRot == 0 && !prevFH && !prevFV && prevAdj.IsIdentity && prevMarkups.Count == 0) return;
 
         ExecuteEdit(new DelegatePhotoCommand(
             "Reset Edits",
@@ -348,6 +409,7 @@ public sealed class PhotoDocumentSession : IDocumentSession
                 _flipH = false;
                 _flipV = false;
                 _adjustments = PhotoAdjustments.Identity;
+                _markups = [];
                 RebuildRendered();
             },
             () =>
@@ -356,6 +418,7 @@ public sealed class PhotoDocumentSession : IDocumentSession
                 _flipH = prevFH;
                 _flipV = prevFV;
                 _adjustments = prevAdj;
+                _markups = prevMarkups.ToList();
                 RebuildRendered();
             }));
     }
@@ -392,6 +455,9 @@ public sealed class PhotoDocumentSession : IDocumentSession
     }
 
     public Task SaveAsAsync(string destinationPath, CancellationToken cancellationToken = default)
+        => SaveAsAsync(destinationPath, quality: 92, cancellationToken);
+
+    public Task SaveAsAsync(string destinationPath, int quality, CancellationToken cancellationToken = default)
     {
         return Task.Run(() =>
         {
@@ -407,7 +473,7 @@ public sealed class PhotoDocumentSession : IDocumentSession
 
             try
             {
-                PhotoProcessor.EncodeToFile(snapshot, fullDest);
+                PhotoProcessor.EncodeToFile(snapshot, fullDest, quality);
                 var len = new FileInfo(fullDest).Length;
                 lock (_gate)
                 {
@@ -426,6 +492,9 @@ public sealed class PhotoDocumentSession : IDocumentSession
     }
 
     public Task ExportCopyAsync(string destinationPath, CancellationToken cancellationToken = default)
+        => ExportCopyAsync(destinationPath, quality: 92, cancellationToken);
+
+    public Task ExportCopyAsync(string destinationPath, int quality, CancellationToken cancellationToken = default)
     {
         return Task.Run(() =>
         {
@@ -439,7 +508,7 @@ public sealed class PhotoDocumentSession : IDocumentSession
 
             try
             {
-                PhotoProcessor.EncodeToFile(snapshot, fullDest);
+                PhotoProcessor.EncodeToFile(snapshot, fullDest, quality);
             }
             finally
             {
@@ -478,7 +547,7 @@ public sealed class PhotoDocumentSession : IDocumentSession
 
     private void RebuildRendered()
     {
-        var next = PhotoProcessor.ApplyPipeline(_source, _rotationDegrees, _flipH, _flipV, _adjustments);
+        var next = PhotoProcessor.ApplyPipeline(_source, _rotationDegrees, _flipH, _flipV, _adjustments, _markups);
         _rendered.Dispose();
         _rendered = next;
     }
@@ -520,6 +589,7 @@ public sealed class PhotoDocumentSession : IDocumentSession
                 _flipH = false;
                 _flipV = false;
                 _adjustments = PhotoAdjustments.Identity;
+                _markups = [];
                 _mutationVersion = 0;
                 _cleanMutationVersion = 0;
                 _hasUncommittedPreview = false;

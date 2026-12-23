@@ -35,6 +35,8 @@ public sealed class MarkdownPreviewControl : StackPanel
     }
 
     public event EventHandler<int>? TaskToggled;
+    public event EventHandler<string>? LinkClicked;
+    public event EventHandler<string>? WikiLinkClicked;
 
     public string Markdown
     {
@@ -92,6 +94,96 @@ public sealed class MarkdownPreviewControl : StackPanel
         {
             switch (block)
             {
+                case FrontmatterBlock fm:
+                {
+                    var wrap = new WrapPanel { Orientation = Orientation.Horizontal };
+                    foreach (var field in fm.Fields)
+                    {
+                        wrap.Children.Add(new Border
+                        {
+                            Background = accentSubtle,
+                            BorderBrush = border,
+                            BorderThickness = new Thickness(1),
+                            CornerRadius = new CornerRadius(5),
+                            Padding = new Thickness(8, 3),
+                            Margin = new Thickness(0, 0, 6, 4),
+                            Child = new TextBlock
+                            {
+                                FontSize = 11,
+                                Inlines = new InlineCollection
+                                {
+                                    new Run($"{field.Key}: ") { FontWeight = FontWeight.SemiBold, Foreground = accent },
+                                    new Run(field.Value) { Foreground = textPrimary }
+                                }
+                            }
+                        });
+                    }
+                    Children.Add(new Border
+                    {
+                        Background = surface,
+                        BorderBrush = border,
+                        BorderThickness = new Thickness(1),
+                        CornerRadius = new CornerRadius(8),
+                        Padding = new Thickness(12, 8),
+                        Child = wrap
+                    });
+                    break;
+                }
+
+                case CalloutBlock cb:
+                {
+                    var colorHex = cb.Kind switch
+                    {
+                        "TIP" => "#10B981",
+                        "WARNING" => "#D97706",
+                        "CAUTION" => "#DC2626",
+                        "IMPORTANT" => "#8B5CF6",
+                        _ => "#3B82F6"
+                    };
+                    var callBrush = new SolidColorBrush(Color.Parse(colorHex));
+                    var stack = new StackPanel { Spacing = 4 };
+                    stack.Children.Add(new TextBlock
+                    {
+                        Text = cb.Kind,
+                        FontSize = 10.5,
+                        FontWeight = FontWeight.Bold,
+                        LetterSpacing = 0.8,
+                        Foreground = callBrush
+                    });
+                    var tb = BuildInlineTextBlock(cb.Inlines, 13.5, FontWeight.Normal, textPrimary, accent, accentSubtle);
+                    tb.LineHeight = 21;
+                    stack.Children.Add(tb);
+                    Children.Add(new Border
+                    {
+                        BorderBrush = callBrush,
+                        BorderThickness = new Thickness(3.5, 0, 0, 0),
+                        Background = surface,
+                        CornerRadius = new CornerRadius(0, 7, 7, 0),
+                        Padding = new Thickness(14, 10),
+                        Child = stack
+                    });
+                    break;
+                }
+
+                case FootnoteDefinitionBlock fn:
+                {
+                    var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 8 };
+                    row.Children.Add(new TextBlock
+                    {
+                        Text = $"[{fn.Id}]",
+                        FontSize = 11.5,
+                        FontWeight = FontWeight.SemiBold,
+                        Foreground = accent,
+                        VerticalAlignment = VerticalAlignment.Top
+                    });
+                    var tb = BuildInlineTextBlock(fn.Inlines, 12.5, FontWeight.Normal, textMuted, accent, accentSubtle);
+                    tb.LineHeight = 19;
+                    Grid.SetColumn(tb, 1);
+                    row.Children.Add(tb);
+                    Children.Add(row);
+                    break;
+                }
+
                 case HeadingBlock h:
                 {
                     var size = h.Level switch { 1 => 26.0, 2 => 19.0, 3 => 15.5, _ => 14.0 };
@@ -138,18 +230,19 @@ public sealed class MarkdownPreviewControl : StackPanel
                 case BulletListBlock bl:
                 {
                     var list = new StackPanel { Spacing = 6 };
-                    foreach (var item in bl.Items)
+                    for (var idx = 0; idx < bl.Items.Count; idx++)
                     {
-                        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("18,*") };
+                        var indent = bl.IndentLevels is not null && idx < bl.IndentLevels.Count ? bl.IndentLevels[idx] : 0;
+                        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("18,*"), Margin = new Thickness(indent * 18, 0, 0, 0) };
                         var dot = new TextBlock
                         {
-                            Text = "•",
+                            Text = indent == 0 ? "•" : indent == 1 ? "◦" : "▪",
                             FontSize = 15,
                             Foreground = accent,
                             Margin = new Thickness(4, -1, 0, 0),
                             VerticalAlignment = VerticalAlignment.Top
                         };
-                        var tb = BuildInlineTextBlock(item, 14, FontWeight.Normal, textSecondary, accent, accentSubtle);
+                        var tb = BuildInlineTextBlock(bl.Items[idx], 14, FontWeight.Normal, textSecondary, accent, accentSubtle);
                         tb.LineHeight = 22;
                         Grid.SetColumn(tb, 1);
                         row.Children.Add(dot);
@@ -165,7 +258,8 @@ public sealed class MarkdownPreviewControl : StackPanel
                     var list = new StackPanel { Spacing = 6 };
                     for (var idx = 0; idx < ol.Items.Count; idx++)
                     {
-                        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("24,*") };
+                        var indent = ol.IndentLevels is not null && idx < ol.IndentLevels.Count ? ol.IndentLevels[idx] : 0;
+                        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("24,*"), Margin = new Thickness(indent * 18, 0, 0, 0) };
                         var num = new TextBlock
                         {
                             Text = string.Create(CultureInfo.InvariantCulture, $"{idx + 1}."),
@@ -389,12 +483,64 @@ public sealed class MarkdownPreviewControl : StackPanel
                 case ItalicInline it:
                     tb.Inlines.Add(new Run(it.Text) { FontStyle = FontStyle.Italic });
                     break;
+                case BoldItalicInline bi:
+                    tb.Inlines.Add(new Run(bi.Text) { FontWeight = FontWeight.SemiBold, FontStyle = FontStyle.Italic, Foreground = primaryBrush });
+                    break;
                 case StrikethroughInline st:
                     tb.Inlines.Add(new Run(st.Text) { TextDecorations = TextDecorations.Strikethrough });
                     break;
-                case LinkInline lk:
-                    tb.Inlines.Add(new Run(lk.Text) { Foreground = accentBrush, TextDecorations = TextDecorations.Underline });
+                case FootnoteRefInline fn:
+                    tb.Inlines.Add(new Run($"[{fn.Id}]") { FontSize = Math.Max(9.5, fontSize * 0.72), Foreground = accentBrush, BaselineAlignment = BaselineAlignment.Superscript });
                     break;
+                case LinkInline lk:
+                {
+                    var linkBtn = new Button
+                    {
+                        Background = Brushes.Transparent,
+                        BorderThickness = new Thickness(0),
+                        Padding = new Thickness(0),
+                        MinHeight = 0,
+                        MinWidth = 0,
+                        Cursor = new Cursor(StandardCursorType.Hand),
+                        Content = new TextBlock
+                        {
+                            Text = lk.Text,
+                            FontSize = fontSize,
+                            Foreground = accentBrush,
+                            TextDecorations = TextDecorations.Underline
+                        }
+                    };
+                    ToolTip.SetTip(linkBtn, lk.Url);
+                    var url = lk.Url;
+                    linkBtn.Click += (_, _) => LinkClicked?.Invoke(this, url);
+                    tb.Inlines.Add(new InlineUIContainer(linkBtn));
+                    break;
+                }
+                case WikiLinkInline wl:
+                {
+                    var wikiBrush = new SolidColorBrush(Color.Parse("#A78BFA"));
+                    var wikiBtn = new Button
+                    {
+                        Background = Brushes.Transparent,
+                        BorderThickness = new Thickness(0),
+                        Padding = new Thickness(0),
+                        MinHeight = 0,
+                        MinWidth = 0,
+                        Cursor = new Cursor(StandardCursorType.Hand),
+                        Content = new TextBlock
+                        {
+                            Text = wl.Display,
+                            FontSize = fontSize,
+                            Foreground = wikiBrush,
+                            TextDecorations = TextDecorations.Underline
+                        }
+                    };
+                    ToolTip.SetTip(wikiBtn, $"Open note: {wl.Target}");
+                    var target = wl.Target;
+                    wikiBtn.Click += (_, _) => WikiLinkClicked?.Invoke(this, target);
+                    tb.Inlines.Add(new InlineUIContainer(wikiBtn));
+                    break;
+                }
                 case CodeInline c:
                     tb.Inlines.Add(new Run($" {c.Text} ")
                     {

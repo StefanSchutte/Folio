@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
+using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -17,11 +18,15 @@ public sealed partial class SlidesViewModel : ObservableObject, ISessionCommandC
     private readonly SlideDocumentSession _session;
     private readonly IFileDialogService _fileDialogService;
     private readonly Func<string, Task>? _openFileInShell;
+    private readonly HashSet<string> _multiSelectedIds = new(StringComparer.Ordinal);
+    private List<SlideElement> _clipboardElements = [];
+    private string? _inspectorTextBeforeEdit;
     private bool _syncing;
 
     public static IReadOnlyList<string> ThemeNames { get; } = SlideThemePalette.All.Select(t => t.Name).ToList();
     public static IReadOnlyList<double> FontSizeOptions { get; } = [11, 13.5, 16, 19, 22, 26, 32, 38, 44, 48, 60];
-    public static IReadOnlyList<string> TransitionOptions { get; } = ["Fade", "Slide", "None"];
+    public static IReadOnlyList<string> FontFamilyOptions { get; } = ["Segoe UI", "Georgia", "Consolas", "Arial", "Calibri"];
+    public static IReadOnlyList<string> TransitionOptions { get; } = ["Fade", "Slide", "Zoom", "None"];
 
     [ObservableProperty]
     private string _selectedTransition = "Fade";
@@ -39,13 +44,31 @@ public sealed partial class SlidesViewModel : ObservableObject, ISessionCommandC
     private string? _selectedElementId;
 
     [ObservableProperty]
+    private IReadOnlyCollection<string>? _multiSelectedSnapshot;
+
+    [ObservableProperty]
     private bool _hasSelectedElement;
+
+    [ObservableProperty]
+    private bool _hasMultiSelection;
 
     [ObservableProperty]
     private bool _isSelectedTextCapable;
 
     [ObservableProperty]
+    private bool _isSelectedTable;
+
+    [ObservableProperty]
+    private bool _isSelectedChart;
+
+    [ObservableProperty]
     private string _selectedElementText = string.Empty;
+
+    [ObservableProperty]
+    private string _selectedChartDataText = string.Empty;
+
+    [ObservableProperty]
+    private string _selectedFontFamily = "Segoe UI";
 
     [ObservableProperty]
     private double _selectedFontSize = 22;
@@ -57,13 +80,52 @@ public sealed partial class SlidesViewModel : ObservableObject, ISessionCommandC
     private bool _isSelectedItalic;
 
     [ObservableProperty]
+    private bool _isSelectedUnderline;
+
+    [ObservableProperty]
+    private double _selectedCornerRadius = 10;
+
+    [ObservableProperty]
+    private double _selectedOpacity = 1.0;
+
+    [ObservableProperty]
+    private double _selectedRotation;
+
+    [ObservableProperty]
+    private int _selectedAnimationOrder;
+
+    [ObservableProperty]
     private string _selectedTheme = "Midnight";
+
+    [ObservableProperty]
+    private string _activeSlideBackgroundHex = "#0F172A";
+
+    [ObservableProperty]
+    private bool _showSlideNumbers;
+
+    [ObservableProperty]
+    private string _footerText = string.Empty;
+
+    [ObservableProperty]
+    private string? _activeSlideNumberLabel;
 
     [ObservableProperty]
     private string _speakerNotes = string.Empty;
 
     [ObservableProperty]
     private string _telemetryText = string.Empty;
+
+    [ObservableProperty]
+    private bool _isFindOpen;
+
+    [ObservableProperty]
+    private string _findQuery = string.Empty;
+
+    [ObservableProperty]
+    private string _replaceQuery = string.Empty;
+
+    [ObservableProperty]
+    private string _findStatus = string.Empty;
 
     public SlidesViewModel(
         SlideDocumentSession session,
@@ -75,6 +137,8 @@ public sealed partial class SlidesViewModel : ObservableObject, ISessionCommandC
         _openFileInShell = openFileInShell;
         _selectedTheme = session.Model.ThemeName;
         _selectedTransition = session.Model.Transition.ToString();
+        _showSlideNumbers = session.Model.ShowSlideNumbers;
+        _footerText = session.Model.FooterText;
 
         _session.DeckChanged += OnSessionDeckChanged;
         _session.StateChanged += OnSessionStateChanged;
@@ -94,6 +158,15 @@ public sealed partial class SlidesViewModel : ObservableObject, ISessionCommandC
     private SlideElement? FindSelectedElement()
         => ActiveSlide?.Elements.FirstOrDefault(e => e.Id == SelectedElementId);
 
+    private List<SlideElement> GetSelectedElements()
+    {
+        if (ActiveSlide is null) return [];
+        if (_multiSelectedIds.Count > 0)
+            return ActiveSlide.Elements.Where(e => _multiSelectedIds.Contains(e.Id)).ToList();
+        var single = FindSelectedElement();
+        return single is not null ? [single] : [];
+    }
+
     private void RefreshFromSession()
     {
         _syncing = true;
@@ -104,8 +177,21 @@ public sealed partial class SlidesViewModel : ObservableObject, ISessionCommandC
 
             ActiveSlideIndex = Math.Clamp(ActiveSlideIndex, 0, _session.Model.Slides.Count - 1);
             ActiveSlide = _session.Model.Slides[ActiveSlideIndex];
+            ActiveSlideBackgroundHex = ActiveSlide.BackgroundHex;
             SpeakerNotes = ActiveSlide.Notes;
             SelectedTheme = ThemeNames.Contains(_session.Model.ThemeName) ? _session.Model.ThemeName : "Midnight";
+            SelectedTransition = _session.Model.Transition.ToString();
+            ShowSlideNumbers = _session.Model.ShowSlideNumbers;
+            FooterText = _session.Model.FooterText;
+            ActiveSlideNumberLabel = ShowSlideNumbers
+                ? string.Create(CultureInfo.InvariantCulture, $"{ActiveSlideIndex + 1} / {_session.Model.Slides.Count}")
+                : null;
+
+            // Prune stale multi-selection IDs
+            var validIds = ActiveSlide.Elements.Select(e => e.Id).ToHashSet(StringComparer.Ordinal);
+            _multiSelectedIds.RemoveWhere(id => !validIds.Contains(id));
+            if (SelectedElementId is not null && !validIds.Contains(SelectedElementId))
+                SelectedElementId = null;
 
             RenderVersion++;
             Thumbnails.Clear();
@@ -133,11 +219,25 @@ public sealed partial class SlidesViewModel : ObservableObject, ISessionCommandC
     {
         var el = FindSelectedElement();
         HasSelectedElement = el is not null;
-        IsSelectedTextCapable = el is not null && el.Kind != SlideElementKind.Image;
+        HasMultiSelection = _multiSelectedIds.Count > 1;
+        MultiSelectedSnapshot = _multiSelectedIds.ToArray();
+        IsSelectedTable = el is { Kind: SlideElementKind.Table };
+        IsSelectedChart = el is { Kind: SlideElementKind.Chart };
+        IsSelectedTextCapable = el is not null && el.Kind is not (SlideElementKind.Image or SlideElementKind.Table or SlideElementKind.Chart);
         SelectedElementText = el?.Text ?? string.Empty;
+        _inspectorTextBeforeEdit = SelectedElementText;
+        SelectedFontFamily = el?.FontFamily is { Length: > 0 } ff && FontFamilyOptions.Contains(ff) ? ff : "Segoe UI";
         SelectedFontSize = el?.FontSize ?? 22;
         IsSelectedBold = el?.Bold == true;
         IsSelectedItalic = el?.Italic == true;
+        IsSelectedUnderline = el?.Underline == true;
+        SelectedCornerRadius = el?.CornerRadius ?? 10;
+        SelectedOpacity = el?.Opacity ?? 1.0;
+        SelectedRotation = el?.RotationDegrees ?? 0;
+        SelectedAnimationOrder = el?.AnimationOrder ?? 0;
+        SelectedChartDataText = el is { Kind: SlideElementKind.Chart }
+            ? string.Join("\n", el.ChartData.Select(d => string.Create(CultureInfo.InvariantCulture, $"{d.Label}, {d.Value}")))
+            : string.Empty;
     }
 
     public void SelectSlide(int index)
@@ -145,26 +245,45 @@ public sealed partial class SlidesViewModel : ObservableObject, ISessionCommandC
         if (index < 0 || index >= _session.Model.Slides.Count || index == ActiveSlideIndex) return;
         ActiveSlideIndex = index;
         SelectedElementId = null;
+        _multiSelectedIds.Clear();
         RefreshFromSession();
     }
 
-    public void SelectElement(SlideElement? element)
+    public void SelectElement(SlideElement? element, bool additive = false)
     {
         _syncing = true;
-        SelectedElementId = element?.Id;
+        if (element is null)
+        {
+            SelectedElementId = null;
+            _multiSelectedIds.Clear();
+        }
+        else if (additive)
+        {
+            if (!_multiSelectedIds.Add(element.Id))
+                _multiSelectedIds.Remove(element.Id);
+            if (!string.IsNullOrEmpty(SelectedElementId))
+                _multiSelectedIds.Add(SelectedElementId);
+            SelectedElementId = element.Id;
+        }
+        else
+        {
+            _multiSelectedIds.Clear();
+            _multiSelectedIds.Add(element.Id);
+            SelectedElementId = element.Id;
+        }
         SyncSelectedElementUi();
         _syncing = false;
     }
 
-    public void CommitElementTransform(SlideElement element, double x, double y, double w, double h)
+    public void CommitElementTransform(SlideElement element, double x, double y, double w, double h, double rotation)
     {
         var id = element.Id;
         var idx = ActiveSlideIndex;
-        _session.ExecuteEdit("Move/Resize Element", () =>
+        _session.ExecuteEdit("Transform Element", () =>
         {
             var target = _session.Model.Slides[idx].Elements.FirstOrDefault(e => e.Id == id);
             if (target is null) return;
-            target.X = x; target.Y = y; target.Width = w; target.Height = h;
+            target.X = x; target.Y = y; target.Width = w; target.Height = h; target.RotationDegrees = rotation;
         });
     }
 
@@ -180,19 +299,115 @@ public sealed partial class SlidesViewModel : ObservableObject, ISessionCommandC
         });
     }
 
+    public void CommitTableCell(SlideElement element, int row, int col, string nextText)
+    {
+        if (row < 0 || col < 0 || row >= element.TableRows.Count) return;
+        var prev = col < element.TableRows[row].Count ? element.TableRows[row][col] : string.Empty;
+        if (string.Equals(prev, nextText, StringComparison.Ordinal)) return;
+        var id = element.Id;
+        var idx = ActiveSlideIndex;
+        _session.ExecuteEdit("Edit Table Cell", () =>
+        {
+            var target = _session.Model.Slides[idx].Elements.FirstOrDefault(e => e.Id == id);
+            if (target is null || row >= target.TableRows.Count) return;
+            while (target.TableRows[row].Count <= col) target.TableRows[row].Add(string.Empty);
+            target.TableRows[row][col] = nextText;
+        });
+    }
+
     partial void OnSelectedElementTextChanged(string value)
     {
         if (_syncing) return;
         var el = FindSelectedElement();
         if (el is null) return;
+        // Live canvas preview without rebuilding thumbnails on every keystroke; undo is committed on LostFocus.
         el.Text = value ?? string.Empty;
-        _session.NotifyMutatedWithoutUndo();
+        RenderVersion++;
+    }
+
+    public void CommitInspectorText()
+    {
+        var el = FindSelectedElement();
+        if (el is null) return;
+        var next = SelectedElementText ?? string.Empty;
+        if (string.Equals(_inspectorTextBeforeEdit, next, StringComparison.Ordinal)) return;
+        var prev = _inspectorTextBeforeEdit ?? string.Empty;
+        el.Text = prev; // restore briefly so ExecuteEdit captures clean before->after undo snapshot
+        CommitElementText(el, next);
+        _inspectorTextBeforeEdit = next;
+    }
+
+    [RelayCommand]
+    public void ApplyChartData()
+    {
+        var el = FindSelectedElement();
+        if (el is not { Kind: SlideElementKind.Chart }) return;
+        string[] palette = ["#2DD4BF", "#4F8CFF", "#A78BFA", "#F59E0B", "#34D399", "#F87171"];
+        var parsed = new List<SlideChartItem>();
+        var lines = (SelectedChartDataText ?? string.Empty).Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var parts = lines[i].Split(',', 2);
+            var label = parts[0].Trim();
+            var val = parts.Length > 1 && double.TryParse(parts[1].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : 0;
+            parsed.Add(new SlideChartItem(string.IsNullOrEmpty(label) ? $"S{i + 1}" : label, val, palette[i % palette.Length]));
+        }
+        if (parsed.Count == 0) return;
+        MutateSelected("Update Chart Data", e =>
+        {
+            e.ChartData = parsed;
+            e.Text = SelectedElementText;
+        });
+    }
+
+    partial void OnSelectedFontFamilyChanged(string value)
+    {
+        if (_syncing || string.IsNullOrWhiteSpace(value)) return;
+        MutateSelected("Font Family", e => e.FontFamily = value);
     }
 
     partial void OnSelectedFontSizeChanged(double value)
     {
         if (_syncing || value < 6) return;
         MutateSelected("Font Size", e => e.FontSize = value);
+    }
+
+    partial void OnSelectedCornerRadiusChanged(double value)
+    {
+        if (_syncing) return;
+        MutateSelected("Corner Radius", e => e.CornerRadius = Math.Clamp(value, 0, 40));
+    }
+
+    partial void OnSelectedOpacityChanged(double value)
+    {
+        if (_syncing) return;
+        MutateSelected("Opacity", e => e.Opacity = Math.Clamp(value, 0.1, 1.0));
+    }
+
+    partial void OnSelectedRotationChanged(double value)
+    {
+        if (_syncing) return;
+        MutateSelected("Rotate Element", e => e.RotationDegrees = Math.Clamp(value, -180, 180));
+    }
+
+    partial void OnSelectedAnimationOrderChanged(int value)
+    {
+        if (_syncing) return;
+        MutateSelected("Reveal Step", e => e.AnimationOrder = Math.Clamp(value, 0, 20));
+    }
+
+    partial void OnShowSlideNumbersChanged(bool value)
+    {
+        if (_syncing) return;
+        _session.ExecuteEdit("Toggle Slide Numbers", () => _session.Model.ShowSlideNumbers = value);
+    }
+
+    partial void OnFooterTextChanged(string value)
+    {
+        if (_syncing) return;
+        _session.Model.FooterText = value ?? string.Empty;
+        _session.MarkDirtyOnly();
+        RenderVersion++;
     }
 
     partial void OnSpeakerNotesChanged(string value)
@@ -225,35 +440,195 @@ public sealed partial class SlidesViewModel : ObservableObject, ISessionCommandC
 
     private void MutateSelected(string desc, Action<SlideElement> fn)
     {
-        var id = SelectedElementId;
-        if (string.IsNullOrEmpty(id)) return;
+        var ids = _multiSelectedIds.Count > 0
+            ? _multiSelectedIds.ToList()
+            : (!string.IsNullOrEmpty(SelectedElementId) ? [SelectedElementId] : []);
+        if (ids.Count == 0) return;
         var idx = ActiveSlideIndex;
         _session.ExecuteEdit(desc, () =>
         {
-            var target = _session.Model.Slides[idx].Elements.FirstOrDefault(e => e.Id == id);
-            if (target is not null) fn(target);
+            foreach (var id in ids)
+            {
+                var target = _session.Model.Slides[idx].Elements.FirstOrDefault(e => e.Id == id);
+                if (target is not null) fn(target);
+            }
         });
     }
 
     partial void OnSelectedTransitionChanged(string value)
     {
         if (_syncing || !Enum.TryParse<SlideTransitionKind>(value, true, out var parsed)) return;
-        _session.Model.Transition = parsed;
-        _session.MarkDirtyOnly();
+        _session.ExecuteEdit($"Transition: {parsed}", () => _session.Model.Transition = parsed);
     }
 
     [RelayCommand]
-    public void AlignElement(string edge) => MutateSelected($"Align {edge}", e =>
+    public void SetSlideBackground(string hex)
     {
-        switch (edge)
+        var idx = ActiveSlideIndex;
+        _session.ExecuteEdit("Slide Background", () => _session.Model.Slides[idx].BackgroundHex = hex);
+    }
+
+    [RelayCommand]
+    public void AlignElement(string edge)
+    {
+        var selected = GetSelectedElements();
+        if (selected.Count == 0) return;
+        var ids = selected.Select(e => e.Id).ToHashSet(StringComparer.Ordinal);
+        var idx = ActiveSlideIndex;
+
+        _session.ExecuteEdit($"Align {edge}", () =>
         {
-            case "Left": e.X = 0.06; break;
-            case "CenterH": e.X = Math.Clamp((1.0 - e.Width) / 2.0, 0, 1.0 - e.Width); break;
-            case "Right": e.X = Math.Max(0, 0.94 - e.Width); break;
-            case "Top": e.Y = 0.08; break;
-            case "CenterV": e.Y = Math.Clamp((1.0 - e.Height) / 2.0, 0, 1.0 - e.Height); break;
-            case "Bottom": e.Y = Math.Max(0, 0.92 - e.Height); break;
-        }
+            var targets = _session.Model.Slides[idx].Elements.Where(e => ids.Contains(e.Id)).ToList();
+            if (targets.Count == 1)
+            {
+                var e = targets[0];
+                switch (edge)
+                {
+                    case "Left": e.X = 0.06; break;
+                    case "CenterH": e.X = Math.Clamp((1.0 - e.Width) / 2.0, 0, 1.0 - e.Width); break;
+                    case "Right": e.X = Math.Max(0, 0.94 - e.Width); break;
+                    case "Top": e.Y = 0.08; break;
+                    case "CenterV": e.Y = Math.Clamp((1.0 - e.Height) / 2.0, 0, 1.0 - e.Height); break;
+                    case "Bottom": e.Y = Math.Max(0, 0.92 - e.Height); break;
+                }
+            }
+            else if (targets.Count > 1)
+            {
+                switch (edge)
+                {
+                    case "Left":
+                        var minX = targets.Min(e => e.X);
+                        foreach (var e in targets) e.X = minX;
+                        break;
+                    case "CenterH":
+                        var avgCx = targets.Average(e => e.X + e.Width / 2);
+                        foreach (var e in targets) e.X = Math.Clamp(avgCx - e.Width / 2, 0, 1 - e.Width);
+                        break;
+                    case "Right":
+                        var maxR = targets.Max(e => e.X + e.Width);
+                        foreach (var e in targets) e.X = Math.Max(0, maxR - e.Width);
+                        break;
+                    case "Top":
+                        var minY = targets.Min(e => e.Y);
+                        foreach (var e in targets) e.Y = minY;
+                        break;
+                    case "CenterV":
+                        var avgCy = targets.Average(e => e.Y + e.Height / 2);
+                        foreach (var e in targets) e.Y = Math.Clamp(avgCy - e.Height / 2, 0, 1 - e.Height);
+                        break;
+                    case "Bottom":
+                        var maxB = targets.Max(e => e.Y + e.Height);
+                        foreach (var e in targets) e.Y = Math.Max(0, maxB - e.Height);
+                        break;
+                }
+            }
+        });
+    }
+
+    [RelayCommand]
+    public void DistributeElements(string axis)
+    {
+        var selected = GetSelectedElements();
+        if (selected.Count < 3) return;
+        var ids = selected.Select(e => e.Id).ToHashSet(StringComparer.Ordinal);
+        var idx = ActiveSlideIndex;
+        _session.ExecuteEdit($"Distribute {axis}", () =>
+        {
+            var targets = _session.Model.Slides[idx].Elements.Where(e => ids.Contains(e.Id)).ToList();
+            if (axis == "H")
+            {
+                targets.Sort((a, b) => a.X.CompareTo(b.X));
+                var first = targets[0].X;
+                var last = targets[^1].X + targets[^1].Width;
+                var totalW = targets.Sum(e => e.Width);
+                var gap = (last - first - totalW) / (targets.Count - 1);
+                var cursor = first;
+                foreach (var e in targets) { e.X = Math.Clamp(cursor, 0, 1 - e.Width); cursor += e.Width + gap; }
+            }
+            else
+            {
+                targets.Sort((a, b) => a.Y.CompareTo(b.Y));
+                var first = targets[0].Y;
+                var last = targets[^1].Y + targets[^1].Height;
+                var totalH = targets.Sum(e => e.Height);
+                var gap = (last - first - totalH) / (targets.Count - 1);
+                var cursor = first;
+                foreach (var e in targets) { e.Y = Math.Clamp(cursor, 0, 1 - e.Height); cursor += e.Height + gap; }
+            }
+        });
+    }
+
+    public void CopySelectedElements()
+    {
+        var sel = GetSelectedElements();
+        if (sel.Count > 0)
+            _clipboardElements = sel.Select(e => e.Clone(newId: true)).ToList();
+    }
+
+    public void PasteElements()
+    {
+        if (_clipboardElements.Count == 0) return;
+        var idx = ActiveSlideIndex;
+        var clones = _clipboardElements.Select(e =>
+        {
+            var c = e.Clone(newId: true);
+            c.X = Math.Min(0.92, c.X + 0.03);
+            c.Y = Math.Min(0.90, c.Y + 0.03);
+            return c;
+        }).ToList();
+        _session.ExecuteEdit("Paste Elements", () => _session.Model.Slides[idx].Elements.AddRange(clones));
+        _multiSelectedIds.Clear();
+        foreach (var c in clones) _multiSelectedIds.Add(c.Id);
+        SelectedElementId = clones[^1].Id;
+        RefreshFromSession();
+    }
+
+    [RelayCommand]
+    public void DuplicateSelectedElements()
+    {
+        CopySelectedElements();
+        PasteElements();
+    }
+
+    public void NudgeSelected(double dx, double dy)
+    {
+        if (GetSelectedElements().Count == 0) return;
+        MutateSelected("Nudge", e =>
+        {
+            e.X = Math.Clamp(e.X + dx, 0, Math.Max(0, 1.0 - e.Width));
+            e.Y = Math.Clamp(e.Y + dy, 0, Math.Max(0, 1.0 - e.Height));
+        });
+    }
+
+    [RelayCommand]
+    public void AddTableRow() => MutateSelected("Add Table Row", e =>
+    {
+        if (e.Kind != SlideElementKind.Table) return;
+        var cols = Math.Max(1, e.TableRows.Count > 0 ? e.TableRows[0].Count : 3);
+        e.TableRows.Add(Enumerable.Repeat("—", cols).ToList());
+    });
+
+    [RelayCommand]
+    public void RemoveTableRow() => MutateSelected("Remove Table Row", e =>
+    {
+        if (e.Kind == SlideElementKind.Table && e.TableRows.Count > 1)
+            e.TableRows.RemoveAt(e.TableRows.Count - 1);
+    });
+
+    [RelayCommand]
+    public void AddTableColumn() => MutateSelected("Add Table Column", e =>
+    {
+        if (e.Kind != SlideElementKind.Table) return;
+        for (var r = 0; r < e.TableRows.Count; r++)
+            e.TableRows[r].Add(r == 0 ? $"Col {e.TableRows[r].Count + 1}" : "—");
+    });
+
+    [RelayCommand]
+    public void RemoveTableColumn() => MutateSelected("Remove Table Column", e =>
+    {
+        if (e.Kind != SlideElementKind.Table) return;
+        if (e.TableRows.All(r => r.Count > 1))
+            foreach (var r in e.TableRows) r.RemoveAt(r.Count - 1);
     });
 
     [RelayCommand]
@@ -264,10 +639,7 @@ public sealed partial class SlidesViewModel : ObservableObject, ISessionCommandC
         var el = new SlideElement
         {
             Kind = SlideElementKind.Table,
-            X = 0.10,
-            Y = 0.30,
-            Width = 0.80,
-            Height = 0.42,
+            X = 0.10, Y = 0.30, Width = 0.80, Height = 0.42,
             FontSize = 14,
             TextColorHex = theme.TitleHex,
             FillColorHex = theme.SurfaceHex,
@@ -280,7 +652,55 @@ public sealed partial class SlidesViewModel : ObservableObject, ISessionCommandC
                 ["Cost Saved", "$12K", "$28K", "$45K"]
             ]
         };
-        _session.ExecuteEdit("Insert Table", () => _session.Model.Slides[idx].Elements.Add(el));
+        InsertAndSelect(idx, el, "Insert Table");
+    }
+
+    [RelayCommand]
+    public void AddChart()
+    {
+        var theme = SlideThemePalette.Get(_session.Model.ThemeName);
+        var idx = ActiveSlideIndex;
+        var el = new SlideElement
+        {
+            Kind = SlideElementKind.Chart,
+            X = 0.12, Y = 0.24, Width = 0.76, Height = 0.56,
+            Text = "Quarterly Growth",
+            FontSize = 13,
+            TextColorHex = theme.TitleHex,
+            FillColorHex = theme.SurfaceHex,
+            StrokeColorHex = "#334155",
+            ChartData =
+            [
+                new("Q1", 42, "#2DD4BF"),
+                new("Q2", 68, "#4F8CFF"),
+                new("Q3", 84, "#A78BFA"),
+                new("Q4", 112, "#F59E0B")
+            ]
+        };
+        InsertAndSelect(idx, el, "Insert Chart");
+    }
+
+    [RelayCommand]
+    public void AddShape(string kindName)
+    {
+        var theme = SlideThemePalette.Get(_session.Model.ThemeName);
+        var idx = ActiveSlideIndex;
+        var el = kindName switch
+        {
+            "Line" => new SlideElement { Kind = SlideElementKind.Line, X = 0.25, Y = 0.48, Width = 0.50, Height = 0.04, StrokeColorHex = theme.AccentHex },
+            "Arrow" => new SlideElement { Kind = SlideElementKind.Arrow, X = 0.25, Y = 0.46, Width = 0.36, Height = 0.08, StrokeColorHex = theme.AccentHex, FillColorHex = theme.AccentHex },
+            "Triangle" => new SlideElement { Kind = SlideElementKind.Triangle, X = 0.38, Y = 0.30, Width = 0.24, Height = 0.34, FillColorHex = theme.SurfaceHex, StrokeColorHex = theme.AccentHex, TextColorHex = theme.TitleHex },
+            "Callout" => new SlideElement { Kind = SlideElementKind.Callout, X = 0.30, Y = 0.30, Width = 0.36, Height = 0.24, FillColorHex = theme.SurfaceHex, StrokeColorHex = theme.AccentHex, CornerRadius = 10, Text = "Key insight", FontSize = 16, TextColorHex = theme.TitleHex, Alignment = SlideAlignment.Center },
+            _ => new SlideElement { Kind = SlideElementKind.Rectangle, X = 0.30, Y = 0.35, Width = 0.32, Height = 0.24, FillColorHex = theme.SurfaceHex, StrokeColorHex = theme.AccentHex, CornerRadius = 10, Text = "Card", FontSize = 18, TextColorHex = theme.TitleHex, Alignment = SlideAlignment.Center }
+        };
+        InsertAndSelect(idx, el, $"Insert {kindName}");
+    }
+
+    private void InsertAndSelect(int slideIdx, SlideElement el, string desc)
+    {
+        _session.ExecuteEdit(desc, () => _session.Model.Slides[slideIdx].Elements.Add(el));
+        _multiSelectedIds.Clear();
+        _multiSelectedIds.Add(el.Id);
         SelectedElementId = el.Id;
         RefreshFromSession();
     }
@@ -294,46 +714,50 @@ public sealed partial class SlidesViewModel : ObservableObject, ISessionCommandC
         _session.ExecuteEdit($"Add {layout} Slide", () => _session.Model.Slides.Insert(insertAt, page));
         ActiveSlideIndex = insertAt;
         SelectedElementId = null;
+        _multiSelectedIds.Clear();
         RefreshFromSession();
     }
 
     [RelayCommand] public void ToggleBold() => MutateSelected("Toggle Bold", e => e.Bold = !e.Bold);
     [RelayCommand] public void ToggleItalic() => MutateSelected("Toggle Italic", e => e.Italic = !e.Italic);
+    [RelayCommand] public void ToggleUnderline() => MutateSelected("Toggle Underline", e => e.Underline = !e.Underline);
+
+    [RelayCommand]
+    public void ToggleBullets() => MutateSelected("Toggle Bullets", e =>
+    {
+        var lines = (e.Text ?? string.Empty).Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+        var allBulleted = lines.Where(l => !string.IsNullOrWhiteSpace(l)).All(l => l.TrimStart().StartsWith("• ", StringComparison.Ordinal));
+        for (var i = 0; i < lines.Length; i++)
+        {
+            if (string.IsNullOrWhiteSpace(lines[i])) continue;
+            lines[i] = allBulleted
+                ? lines[i].TrimStart()[2..]
+                : "• " + lines[i].TrimStart();
+        }
+        e.Text = string.Join("\n", lines);
+    });
+
     [RelayCommand] public void SetAlignment(string align) => MutateSelected("Align", e => e.Alignment = align switch { "Center" => SlideAlignment.Center, "Right" => SlideAlignment.Right, _ => SlideAlignment.Left });
     [RelayCommand] public void SetTextColor(string hex) => MutateSelected("Text Color", e => e.TextColorHex = hex);
     [RelayCommand] public void SetFillColor(string hex) => MutateSelected("Fill Color", e => e.FillColorHex = hex == "none" ? null : hex);
+    [RelayCommand] public void SetStrokeColor(string hex) => MutateSelected("Stroke Color", e => e.StrokeColorHex = hex == "none" ? null : hex);
 
     [RelayCommand]
     public void AddText()
     {
         var theme = SlideThemePalette.Get(_session.Model.ThemeName);
-        var idx = ActiveSlideIndex;
         var el = new SlideElement { Kind = SlideElementKind.Text, X = 0.2, Y = 0.4, Width = 0.6, Height = 0.14, Text = "New text block", FontSize = 24, TextColorHex = theme.TitleHex };
-        _session.ExecuteEdit("Add Text", () => _session.Model.Slides[idx].Elements.Add(el));
-        SelectedElementId = el.Id;
-        RefreshFromSession();
+        InsertAndSelect(ActiveSlideIndex, el, "Add Text");
     }
 
-    [RelayCommand]
-    public void AddRectangle()
-    {
-        var theme = SlideThemePalette.Get(_session.Model.ThemeName);
-        var idx = ActiveSlideIndex;
-        var el = new SlideElement { Kind = SlideElementKind.Rectangle, X = 0.3, Y = 0.35, Width = 0.32, Height = 0.24, FillColorHex = theme.SurfaceHex, StrokeColorHex = theme.AccentHex, CornerRadius = 10, Text = "Card", FontSize = 18, TextColorHex = theme.TitleHex, Alignment = SlideAlignment.Center };
-        _session.ExecuteEdit("Add Box", () => _session.Model.Slides[idx].Elements.Add(el));
-        SelectedElementId = el.Id;
-        RefreshFromSession();
-    }
+    [RelayCommand] public void AddRectangle() => AddShape("Rectangle");
 
     [RelayCommand]
     public void AddEllipse()
     {
         var theme = SlideThemePalette.Get(_session.Model.ThemeName);
-        var idx = ActiveSlideIndex;
         var el = new SlideElement { Kind = SlideElementKind.Ellipse, X = 0.42, Y = 0.36, Width = 0.16, Height = 0.28, FillColorHex = theme.AccentHex, TextColorHex = "#0F172A", Text = "", Alignment = SlideAlignment.Center };
-        _session.ExecuteEdit("Add Circle", () => _session.Model.Slides[idx].Elements.Add(el));
-        SelectedElementId = el.Id;
-        RefreshFromSession();
+        InsertAndSelect(ActiveSlideIndex, el, "Add Circle");
     }
 
     [RelayCommand]
@@ -342,11 +766,85 @@ public sealed partial class SlidesViewModel : ObservableObject, ISessionCommandC
         var path = await _fileDialogService.ShowOpenFileAsync([".png", ".jpg", ".jpeg"]);
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
         var bytes = await File.ReadAllBytesAsync(path);
-        var idx = ActiveSlideIndex;
-        var el = new SlideElement { Kind = SlideElementKind.Image, X = 0.25, Y = 0.22, Width = 0.50, Height = 0.52, ImageBytes = bytes };
-        _session.ExecuteEdit("Add Image", () => _session.Model.Slides[idx].Elements.Add(el));
-        SelectedElementId = el.Id;
+
+        // Preserve original image aspect ratio on the 16:9 (960x540) canvas
+        double nw = 0.48, nh = 0.48;
+        try
+        {
+            using var ms = new MemoryStream(bytes);
+            using var bmp = new Bitmap(ms);
+            if (bmp.PixelSize.Width > 0 && bmp.PixelSize.Height > 0)
+            {
+                var imgAspect = bmp.PixelSize.Width / (double)bmp.PixelSize.Height;
+                const double slideAspect = 16.0 / 9.0;
+                nh = Math.Clamp(nw * slideAspect / imgAspect, 0.12, 0.72);
+                nw = Math.Clamp(nh * imgAspect / slideAspect, 0.12, 0.80);
+            }
+        }
+        catch { /* fallback */ }
+
+        var el = new SlideElement
+        {
+            Kind = SlideElementKind.Image,
+            X = (1.0 - nw) / 2.0,
+            Y = (1.0 - nh) / 2.0,
+            Width = nw,
+            Height = nh,
+            ImageBytes = bytes
+        };
+        InsertAndSelect(ActiveSlideIndex, el, "Add Image");
+    }
+
+    [RelayCommand]
+    public async Task ImportMarkdownDeckAsync()
+    {
+        var path = await _fileDialogService.ShowOpenFileAsync([".md", ".markdown", ".txt"]);
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
+        var md = await File.ReadAllTextAsync(path);
+        var count = _session.ImportFromMarkdown(md, replaceExisting: true);
+        ActiveSlideIndex = 0;
+        SelectedElementId = null;
+        _multiSelectedIds.Clear();
         RefreshFromSession();
+        TelemetryText = string.Create(CultureInfo.InvariantCulture, $"Generated {count} slide(s) from {Path.GetFileName(path)}");
+    }
+
+    [RelayCommand]
+    public void OpenFind() => IsFindOpen = true;
+
+    [RelayCommand]
+    public void CloseFind() { IsFindOpen = false; FindStatus = string.Empty; }
+
+    [RelayCommand]
+    public void FindNext()
+    {
+        if (string.IsNullOrWhiteSpace(FindQuery) || _session.Model.Slides.Count == 0) return;
+        for (var offset = 0; offset < _session.Model.Slides.Count; offset++)
+        {
+            var idx = (ActiveSlideIndex + offset) % _session.Model.Slides.Count;
+            var hit = _session.Model.Slides[idx].Elements.FirstOrDefault(e =>
+                (!string.IsNullOrEmpty(e.Text) && e.Text.Contains(FindQuery, StringComparison.OrdinalIgnoreCase)) ||
+                e.TableRows.Any(r => r.Any(c => c.Contains(FindQuery, StringComparison.OrdinalIgnoreCase))));
+            if (hit is not null)
+            {
+                ActiveSlideIndex = idx;
+                SelectedElementId = hit.Id;
+                _multiSelectedIds.Clear();
+                _multiSelectedIds.Add(hit.Id);
+                RefreshFromSession();
+                FindStatus = string.Create(CultureInfo.InvariantCulture, $"Found on slide {idx + 1}");
+                return;
+            }
+        }
+        FindStatus = "No match";
+    }
+
+    [RelayCommand]
+    public void ReplaceAll()
+    {
+        if (string.IsNullOrWhiteSpace(FindQuery)) return;
+        var n = _session.ReplaceAllText(FindQuery, ReplaceQuery);
+        FindStatus = string.Create(CultureInfo.InvariantCulture, $"Replaced {n} item(s)");
     }
 
     [RelayCommand]
@@ -388,11 +886,12 @@ public sealed partial class SlidesViewModel : ObservableObject, ISessionCommandC
     [RelayCommand]
     public void DeleteSelectedElement()
     {
-        var id = SelectedElementId;
-        if (string.IsNullOrEmpty(id)) return;
+        var ids = GetSelectedElements().Select(e => e.Id).ToHashSet(StringComparer.Ordinal);
+        if (ids.Count == 0) return;
         var idx = ActiveSlideIndex;
         SelectedElementId = null;
-        _session.ExecuteEdit("Delete Element", () => _session.Model.Slides[idx].Elements.RemoveAll(e => e.Id == id));
+        _multiSelectedIds.Clear();
+        _session.ExecuteEdit("Delete Element", () => _session.Model.Slides[idx].Elements.RemoveAll(e => ids.Contains(e.Id)));
     }
 
     [RelayCommand]
@@ -400,12 +899,11 @@ public sealed partial class SlidesViewModel : ObservableObject, ISessionCommandC
     {
         var theme = SlideThemePalette.Get(_session.Model.ThemeName);
         var insertAt = ActiveSlideIndex + 1;
-        var page = new SlidePage { BackgroundHex = theme.BackgroundHex };
-        page.Elements.Add(new SlideElement { Kind = SlideElementKind.Text, X = 0.08, Y = 0.12, Width = 0.84, Height = 0.12, Text = "Slide Title", FontSize = 34, Bold = true, TextColorHex = theme.TitleHex });
-        page.Elements.Add(new SlideElement { Kind = SlideElementKind.Text, X = 0.08, Y = 0.28, Width = 0.84, Height = 0.52, Text = "Double-click any text to edit, or drag to reposition.", FontSize = 18, TextColorHex = theme.BodyHex });
+        var page = SlideLayoutFactory.Create("titlebody", theme);
         _session.ExecuteEdit("Add Slide", () => _session.Model.Slides.Insert(insertAt, page));
         ActiveSlideIndex = insertAt;
         SelectedElementId = null;
+        _multiSelectedIds.Clear();
         RefreshFromSession();
     }
 
@@ -418,6 +916,7 @@ public sealed partial class SlidesViewModel : ObservableObject, ISessionCommandC
         _session.ExecuteEdit("Duplicate Slide", () => _session.Model.Slides.Insert(insertAt, copy));
         ActiveSlideIndex = insertAt;
         SelectedElementId = null;
+        _multiSelectedIds.Clear();
         RefreshFromSession();
     }
 
@@ -429,6 +928,7 @@ public sealed partial class SlidesViewModel : ObservableObject, ISessionCommandC
         _session.ExecuteEdit("Delete Slide", () => _session.Model.Slides.RemoveAt(idx));
         ActiveSlideIndex = Math.Max(0, idx - 1);
         SelectedElementId = null;
+        _multiSelectedIds.Clear();
         RefreshFromSession();
     }
 
@@ -510,6 +1010,10 @@ public sealed partial class SlidesViewModel : ObservableObject, ISessionCommandC
         new("slides.text", "Slides: Insert Text Box", "Slides", null, _ => { AddText(); return Task.CompletedTask; }),
         new("slides.box", "Slides: Insert Card / Shape", "Slides", null, _ => { AddRectangle(); return Task.CompletedTask; }),
         new("slides.table", "Slides: Insert Table", "Slides", null, _ => { AddTable(); return Task.CompletedTask; }),
+        new("slides.chart", "Slides: Insert Bar Chart", "Slides", null, _ => { AddChart(); return Task.CompletedTask; }),
+        new("slides.importMd", "Slides: Generate Deck from Markdown...", "Slides", null, _ => ImportMarkdownDeckAsync()),
+        new("slides.find", "Slides: Find & Replace", "Slides", "Ctrl+F", _ => { OpenFind(); return Task.CompletedTask; }),
+        new("slides.duplicate", "Slides: Duplicate Selected Element", "Slides", "Ctrl+D", _ => { DuplicateSelectedElements(); return Task.CompletedTask; }),
         new("slides.bringForward", "Slides: Bring Element Forward", "Slides", null, _ => { BringForward(); return Task.CompletedTask; }),
         new("slides.sendBackward", "Slides: Send Element Backward", "Slides", null, _ => { SendBackward(); return Task.CompletedTask; }),
         new("slides.exportPdf", "Export Presentation to PDF...", "Slides", null, _ => ExportPdfAsync())

@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.RegularExpressions;
 using Folio.Pdf.Core.Models;
 using UglyToad.PdfPig;
 
@@ -10,11 +11,23 @@ public interface IPdfSearchService
         PdfDocumentModel model,
         string query,
         CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<PdfSearchMatch>> SearchAsync(
+        PdfDocumentModel model,
+        string query,
+        bool useRegex,
+        CancellationToken cancellationToken = default);
+
+    Task<PdfTextSelectionResult?> ExtractTextInRegionAsync(
+        PdfDocumentModel model,
+        string pageId,
+        NormalizedRect region,
+        CancellationToken cancellationToken = default);
 }
 
 /// <summary>
-/// Full-text search backed by PdfPig with normalized top-left bounding boxes.
-/// Handles multi-word phrase queries across page order and user delta rotation.
+/// Full-text &amp; regex search plus region-based text extraction backed by PdfPig with normalized top-left bounding boxes.
+/// Handles multi-word phrase queries, regex patterns (SSN/emails/IBANs), page order, and user delta rotation.
 /// </summary>
 public sealed class PdfSearchService : IPdfSearchService
 {
@@ -28,13 +41,27 @@ public sealed class PdfSearchService : IPdfSearchService
         PdfDocumentModel model,
         string query,
         CancellationToken cancellationToken = default)
+        => SearchAsync(model, query, useRegex: false, cancellationToken);
+
+    public Task<IReadOnlyList<PdfSearchMatch>> SearchAsync(
+        PdfDocumentModel model,
+        string query,
+        bool useRegex,
+        CancellationToken cancellationToken = default)
     {
         var term = query.Trim();
         if (string.IsNullOrEmpty(term))
             return Task.FromResult<IReadOnlyList<PdfSearchMatch>>(Array.Empty<PdfSearchMatch>());
 
+        Regex? regex = null;
+        if (useRegex)
+        {
+            try { regex = new Regex(term, RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1)); }
+            catch { return Task.FromResult<IReadOnlyList<PdfSearchMatch>>(Array.Empty<PdfSearchMatch>()); }
+        }
+
         var pagesSnapshot = model.Pages
-            .Select(p => (p.Id, SourcePath: p.SourceFilePath ?? model.FilePath, p.SourcePageIndex, p.RotationDegrees))
+            .Select(p => (p.Id, SourcePath: p.SourceFilePath ?? model.FilePath, p.SourcePageIndex, p.RotationDegrees, p.IsBlankPage))
             .ToList();
 
         return Task.Run<IReadOnlyList<PdfSearchMatch>>(() =>
@@ -46,38 +73,100 @@ public sealed class PdfSearchService : IPdfSearchService
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var pageInfo = pagesSnapshot[i];
+                if (pageInfo.IsBlankPage || pageInfo.SourcePageIndex < 0) continue;
+
                 var indexed = GetOrBuildPageIndex(pageInfo.SourcePath, pageInfo.SourcePageIndex, cancellationToken);
 
-                var searchStart = 0;
-                while (searchStart < indexed.FullText.Length)
+                if (regex is not null)
                 {
-                    var found = indexed.FullText.IndexOf(term, searchStart, StringComparison.OrdinalIgnoreCase);
-                    if (found < 0)
-                        break;
-
-                    var foundEnd = found + term.Length;
-                    var rects = new List<NormalizedRect>();
-                    foreach (var word in indexed.Words)
+                    foreach (Match m in regex.Matches(indexed.FullText))
                     {
-                        if (word.EndChar <= found) continue;
-                        if (word.StartChar >= foundEnd) break;
-                        rects.Add(RotateNormalizedRect(word.Rect, pageInfo.RotationDegrees));
+                        if (!m.Success || m.Length == 0) continue;
+                        AddMatch(indexed, pageInfo.Id, i, pageInfo.RotationDegrees, m.Index, m.Length, results, ref globalIndex);
                     }
-
-                    if (rects.Count > 0)
+                }
+                else
+                {
+                    var searchStart = 0;
+                    while (searchStart < indexed.FullText.Length)
                     {
-                        var snippetStart = Math.Max(0, found - 24);
-                        var snippetLen = Math.Min(indexed.FullText.Length - snippetStart, term.Length + 48);
-                        var snippet = indexed.FullText.Substring(snippetStart, snippetLen).Trim();
-                        results.Add(new PdfSearchMatch(pageInfo.Id, i, globalIndex++, snippet, rects));
+                        var found = indexed.FullText.IndexOf(term, searchStart, StringComparison.OrdinalIgnoreCase);
+                        if (found < 0) break;
+                        AddMatch(indexed, pageInfo.Id, i, pageInfo.RotationDegrees, found, term.Length, results, ref globalIndex);
+                        searchStart = found + Math.Max(1, term.Length);
                     }
-
-                    searchStart = found + Math.Max(1, term.Length);
                 }
             }
 
             return results;
         }, cancellationToken);
+    }
+
+    public Task<PdfTextSelectionResult?> ExtractTextInRegionAsync(
+        PdfDocumentModel model,
+        string pageId,
+        NormalizedRect region,
+        CancellationToken cancellationToken = default)
+    {
+        var pageInfo = model.Pages.FirstOrDefault(p => p.Id == pageId);
+        if (pageInfo is null || pageInfo.IsBlankPage || pageInfo.SourcePageIndex < 0)
+            return Task.FromResult<PdfTextSelectionResult?>(null);
+
+        var sourcePath = pageInfo.SourceFilePath ?? model.FilePath;
+        var sourceIdx = pageInfo.SourcePageIndex;
+        var rot = pageInfo.RotationDegrees;
+
+        return Task.Run<PdfTextSelectionResult?>(() =>
+        {
+            var indexed = GetOrBuildPageIndex(sourcePath, sourceIdx, cancellationToken);
+            var matchedWords = new List<(string Text, NormalizedRect Rect)>();
+            foreach (var word in indexed.Words)
+            {
+                var wr = RotateNormalizedRect(word.Rect, rot);
+                var overlaps = wr.X <= region.Right && wr.Right >= region.X &&
+                               wr.Y <= region.Bottom && wr.Bottom >= region.Y;
+                if (overlaps)
+                    matchedWords.Add((word.Text, wr));
+            }
+
+            if (matchedWords.Count == 0) return null;
+
+            var text = string.Join(" ", matchedWords.Select(w => w.Text));
+            var rects = matchedWords.Select(w => w.Rect).ToList();
+            var minX = rects.Min(r => r.X);
+            var minY = rects.Min(r => r.Y);
+            var maxR = rects.Max(r => r.Right);
+            var maxB = rects.Max(r => r.Bottom);
+            return new PdfTextSelectionResult(pageId, text, rects, new NormalizedRect(minX, minY, maxR - minX, maxB - minY));
+        }, cancellationToken);
+    }
+
+    private static void AddMatch(
+        IndexedPage indexed,
+        string pageId,
+        int logicalPageIndex,
+        int rotationDegrees,
+        int found,
+        int matchLen,
+        List<PdfSearchMatch> results,
+        ref int globalIndex)
+    {
+        var foundEnd = found + matchLen;
+        var rects = new List<NormalizedRect>();
+        foreach (var word in indexed.Words)
+        {
+            if (word.EndChar <= found) continue;
+            if (word.StartChar >= foundEnd) break;
+            rects.Add(RotateNormalizedRect(word.Rect, rotationDegrees));
+        }
+
+        if (rects.Count > 0)
+        {
+            var snippetStart = Math.Max(0, found - 24);
+            var snippetLen = Math.Min(indexed.FullText.Length - snippetStart, matchLen + 48);
+            var snippet = indexed.FullText.Substring(snippetStart, snippetLen).Trim();
+            results.Add(new PdfSearchMatch(pageId, logicalPageIndex, globalIndex++, snippet, rects));
+        }
     }
 
     private IndexedPage GetOrBuildPageIndex(string filePath, int sourcePageIndex, CancellationToken cancellationToken)
@@ -113,7 +202,6 @@ public sealed class PdfSearchService : IPdfSearchService
                     var end = sb.Length;
 
                     var box = word.BoundingBox;
-                    // PdfPig uses bottom-left origin; convert relative to CropBox to normalized top-left [0..1].
                     var nx = Math.Clamp((box.Left - originX) / w, 0, 1);
                     var ny = Math.Clamp((h - (box.Top - originY)) / h, 0, 1);
                     var nw = Math.Clamp(box.Width / w, 0, 1 - nx);
@@ -128,9 +216,7 @@ public sealed class PdfSearchService : IPdfSearchService
         lock (_cacheGate)
         {
             foreach (var (idx, ip) in batch)
-            {
                 _pageCache[(filePath, idx)] = ip;
-            }
             return _pageCache[key];
         }
     }

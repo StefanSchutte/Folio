@@ -113,7 +113,63 @@ public sealed class SheetModel
     public IEnumerable<KeyValuePair<CellAddress, CellStyle>> GetAllStyles() => _styles;
 
     public string GetFormattedValue(CellAddress address)
-        => GetValue(address).FormatDisplay(GetStyle(address).NumberFormat);
+    {
+        var st = GetStyle(address);
+        return GetValue(address).FormatDisplay(st.NumberFormat, st.DecimalPlaces);
+    }
+
+    public void SetCellsBatch(IReadOnlyDictionary<CellAddress, string> updates)
+    {
+        if (updates.Count == 0) return;
+        var sw = Stopwatch.StartNew();
+        var roots = new HashSet<CellAddress>();
+        foreach (var (address, rawInput) in updates)
+        {
+            foreach (var oldP in _graph.GetPrecedents(address)) roots.Add(oldP);
+            roots.Add(address);
+            var trimmed = rawInput ?? string.Empty;
+            if (string.IsNullOrEmpty(trimmed))
+            {
+                _raw.Remove(address);
+                _asts.Remove(address);
+                _parseErrors.Remove(address);
+                _values.Remove(address);
+                _graph.SetPrecedents(address, Array.Empty<CellAddress>());
+            }
+            else
+            {
+                _raw[address] = trimmed;
+                if (trimmed.StartsWith('='))
+                {
+                    try
+                    {
+                        var ast = FormulaParser.Parse(trimmed);
+                        _asts[address] = ast;
+                        _parseErrors.Remove(address);
+                        _graph.SetPrecedents(address, FormulaParser.CollectReferences(ast));
+                    }
+                    catch
+                    {
+                        _asts.Remove(address);
+                        _parseErrors[address] = "#ERROR!";
+                        _graph.SetPrecedents(address, Array.Empty<CellAddress>());
+                    }
+                }
+                else
+                {
+                    _asts.Remove(address);
+                    _parseErrors.Remove(address);
+                    _graph.SetPrecedents(address, Array.Empty<CellAddress>());
+                }
+            }
+        }
+        var plan = _graph.BuildRecalcPlan(roots);
+        foreach (var cell in plan.OrderedCells) EvaluateSingle(cell);
+        foreach (var cyclicCell in plan.CyclicCells) _values[cyclicCell] = CellValue.FromError("#CYCLE!");
+        sw.Stop();
+        LastRecalcMilliseconds = sw.Elapsed.TotalMilliseconds;
+        LastRecalcCellCount = plan.OrderedCells.Count + plan.CyclicCells.Count;
+    }
 
     public IEnumerable<KeyValuePair<CellAddress, string>> GetAllRawCells() => _raw;
 

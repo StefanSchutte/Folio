@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using Folio.Archive.Core.Models;
 using Folio.Core.Abstractions;
 using Folio.Core.Services;
@@ -8,6 +9,8 @@ public sealed class ArchiveDocumentSession : IDocumentSession
 {
     private readonly bool _deleteSourceOnDispose;
     private readonly string _tempPreviewDir;
+    private readonly List<FileSystemWatcher> _repackWatchers = [];
+    private readonly object _repackLock = new();
     private IReadOnlyList<ArchiveEntryInfo> _entries = [];
 
     public ArchiveDocumentSession(string filePath, bool deleteSourceOnDispose = false, string? displayTitle = null)
@@ -38,6 +41,7 @@ public sealed class ArchiveDocumentSession : IDocumentSession
 
     public event EventHandler? StateChanged;
     public event EventHandler? EntriesChanged;
+    public event EventHandler<string>? EntryAutoRepacked;
 
     public void Reload()
     {
@@ -53,6 +57,9 @@ public sealed class ArchiveDocumentSession : IDocumentSession
     public Task ExtractEntryAsync(ArchiveEntryInfo entry, string destinationFile, CancellationToken ct = default)
         => Task.Run(() => ArchiveService.ExtractEntryToFile(FilePath, entry.FullName, destinationFile), ct);
 
+    public Task<int> ExtractEntriesAsync(IReadOnlyList<ArchiveEntryInfo> entries, string destinationFolder, CancellationToken ct = default)
+        => Task.Run(() => ArchiveService.ExtractEntries(FilePath, entries, destinationFolder), ct);
+
     public Task<string> ExtractEntryForPreviewAsync(ArchiveEntryInfo entry, CancellationToken ct = default)
     {
         return Task.Run(() =>
@@ -61,14 +68,70 @@ public sealed class ArchiveDocumentSession : IDocumentSession
             var subDir = Path.Combine(_tempPreviewDir, Guid.NewGuid().ToString("N")[..8]);
             var dest = Path.Combine(subDir, safeName);
             ArchiveService.ExtractEntryToFile(FilePath, entry.FullName, dest);
+            if (CanModify)
+                WatchForAutoRepack(subDir, safeName, entry.FullName);
             return dest;
         }, ct);
     }
 
-    public async Task AddFileAsync(string sourceFilePath, string folderPrefix, CancellationToken ct = default)
+    private void WatchForAutoRepack(string dir, string fileName, string entryFullName)
+    {
+        try
+        {
+            var watcher = new FileSystemWatcher(dir, fileName)
+            {
+                NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.FileName,
+                EnableRaisingEvents = true
+            };
+            var lastRepackUtc = DateTime.MinValue;
+            void OnChanged(object sender, FileSystemEventArgs e)
+            {
+                var now = DateTime.UtcNow;
+                if ((now - lastRepackUtc).TotalMilliseconds < 350) return;
+                lastRepackUtc = now;
+                var fullExtracted = Path.Combine(dir, fileName);
+                _ = Task.Run(async () =>
+                {
+                    await Task.Delay(180);
+                    if (!File.Exists(fullExtracted)) return;
+                    lock (_repackLock)
+                    {
+                        try
+                        {
+                            ArchiveService.ReplaceEntryInZip(FilePath, entryFullName, fullExtracted);
+                        }
+                        catch { return; }
+                    }
+                    Reload();
+                    EntryAutoRepacked?.Invoke(this, entryFullName);
+                });
+            }
+            watcher.Changed += OnChanged;
+            watcher.Created += OnChanged;
+            watcher.Renamed += (s, e) => OnChanged(s, e);
+            lock (_repackLock) _repackWatchers.Add(watcher);
+        }
+        catch { /* best-effort watcher */ }
+    }
+
+    public async Task AddFileAsync(string sourceFilePath, string folderPrefix, CompressionLevel level = CompressionLevel.Optimal, CancellationToken ct = default)
     {
         if (!CanModify) throw new InvalidOperationException("Only .zip archives support adding files.");
-        await Task.Run(() => ArchiveService.AddFileToZip(FilePath, sourceFilePath, folderPrefix), ct);
+        await Task.Run(() => ArchiveService.AddFileToZip(FilePath, sourceFilePath, folderPrefix, level), ct);
+        Reload();
+    }
+
+    public async Task CreateFolderAsync(string parentPrefix, string folderName, CancellationToken ct = default)
+    {
+        if (!CanModify) throw new InvalidOperationException("Only .zip archives support creating folders.");
+        await Task.Run(() => ArchiveService.CreateFolderInZip(FilePath, parentPrefix, folderName), ct);
+        Reload();
+    }
+
+    public async Task RenameEntryAsync(ArchiveEntryInfo entry, string newName, CancellationToken ct = default)
+    {
+        if (!CanModify) throw new InvalidOperationException("Only .zip archives support renaming entries.");
+        await Task.Run(() => ArchiveService.RenameEntryInZip(FilePath, entry.FullName, newName, entry.IsDirectory), ct);
         Reload();
     }
 
@@ -78,6 +141,20 @@ public sealed class ArchiveDocumentSession : IDocumentSession
         await Task.Run(() => ArchiveService.DeleteEntryFromZip(FilePath, entry.FullName, entry.IsDirectory), ct);
         Reload();
     }
+
+    public async Task DeleteEntriesAsync(IReadOnlyList<ArchiveEntryInfo> entries, CancellationToken ct = default)
+    {
+        if (!CanModify) throw new InvalidOperationException("Only .zip archives support deleting entries.");
+        var pairs = entries.Select(e => (e.FullName, e.IsDirectory)).ToList();
+        await Task.Run(() => ArchiveService.DeleteEntriesFromZip(FilePath, pairs), ct);
+        Reload();
+    }
+
+    public Task<ArchiveEntryChecksum> ComputeChecksumAsync(ArchiveEntryInfo entry, CancellationToken ct = default)
+        => Task.Run(() => ArchiveService.ComputeEntryChecksum(FilePath, entry.FullName), ct);
+
+    public Task ConvertFormatAsync(string destinationPath, CompressionLevel level = CompressionLevel.Optimal, CancellationToken ct = default)
+        => Task.Run(() => ArchiveService.ConvertArchiveFormat(FilePath, destinationPath, level), ct);
 
     public Task<ArchiveVerifyResult> VerifyIntegrityAsync(CancellationToken ct = default)
         => Task.Run(() => ArchiveService.VerifyIntegrity(FilePath, ct), ct);
@@ -90,6 +167,14 @@ public sealed class ArchiveDocumentSession : IDocumentSession
 
     public ValueTask DisposeAsync()
     {
+        lock (_repackLock)
+        {
+            foreach (var w in _repackWatchers)
+            {
+                try { w.EnableRaisingEvents = false; w.Dispose(); } catch { /* ignore */ }
+            }
+            _repackWatchers.Clear();
+        }
         if (Directory.Exists(_tempPreviewDir))
         {
             try { Directory.Delete(_tempPreviewDir, recursive: true); } catch { /* ignore */ }

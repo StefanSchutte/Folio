@@ -8,7 +8,9 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Folio.Diff.UI;
 
-public sealed class DiffDocumentViewFactory(IFileDialogService fileDialogService) : IDocumentViewFactory
+public sealed class DiffDocumentViewFactory(
+    IFileDialogService fileDialogService,
+    Func<string, Task>? openFileInShell = null) : IDocumentViewFactory
 {
     public bool CanCreate(IDocumentSession session) => session is DiffDocumentSession;
 
@@ -19,16 +21,21 @@ public sealed class DiffDocumentViewFactory(IFileDialogService fileDialogService
 
         return new DiffView
         {
-            DataContext = new DiffViewModel(diffSession, fileDialogService)
+            DataContext = new DiffViewModel(diffSession, fileDialogService, openFileInShell)
         };
     }
 }
 
 public static class ServiceCollectionExtensions
 {
-    public static IServiceCollection AddFolioDiffUI(this IServiceCollection services)
+    public static IServiceCollection AddFolioDiffUI(
+        this IServiceCollection services,
+        Func<IServiceProvider, Func<string, Task>>? openFileFactory = null)
     {
-        services.AddSingleton<IDocumentViewFactory, DiffDocumentViewFactory>();
+        services.AddSingleton<IDocumentViewFactory>(sp =>
+            new DiffDocumentViewFactory(
+                sp.GetRequiredService<IFileDialogService>(),
+                openFileFactory?.Invoke(sp)));
         return services;
     }
 }

@@ -49,3 +49,9 @@ public sealed record ArchiveVerifyResult(
 {
     public bool IsValid => FailedEntries.Count == 0;
 }
+
+public sealed record ArchiveEntryChecksum(
+    string EntryFullName,
+    string Sha256Hex,
+    string Crc32Hex,
+    long SizeBytes);

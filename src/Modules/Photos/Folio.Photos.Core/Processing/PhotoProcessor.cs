@@ -39,7 +39,8 @@ public static class PhotoProcessor
         int rotationDegrees,
         bool flipHorizontal,
         bool flipVertical,
-        PhotoAdjustments adjustments)
+        PhotoAdjustments adjustments,
+        IReadOnlyList<PhotoMarkupItem>? markups = null)
     {
         var normRot = NormalizeRotation(rotationDegrees);
         var swap = normRot is 90 or 270;
@@ -57,11 +58,22 @@ public static class PhotoProcessor
             // Apply flip in output/screen space (before rotation in pre-multiplied matrix order)
             // so Flip Horizontal/Vertical always matches screen axes even after 90/270 rotation.
             canvas.Scale(flipHorizontal ? -1f : 1f, flipVertical ? -1f : 1f);
+            if (MathF.Abs(adjustments.StraightenDegrees) >= 0.05f)
+            {
+                var deg = Math.Clamp(adjustments.StraightenDegrees, -45f, 45f);
+                var rad = MathF.Abs(deg) * MathF.PI / 180f;
+                var aspect = outW > 0 && outH > 0 ? MathF.Max(outW / (float)outH, outH / (float)outW) : 1f;
+                var zoomCover = MathF.Cos(rad) + MathF.Sin(rad) * aspect;
+                canvas.Scale(zoomCover, zoomCover);
+                canvas.RotateDegrees(deg);
+            }
             if (normRot != 0) canvas.RotateDegrees(normRot);
             canvas.Translate(-source.Width / 2f, -source.Height / 2f);
 
             using var paint = new SKPaint { IsAntialias = true };
             SKColorFilter? colorFilter = null;
+            SKColorFilter? lutFilter = null;
+            SKColorFilter? composedColor = null;
             SKImageFilter? blurFilter = null;
             SKImageFilter? sharpenFilter = null;
             SKImageFilter? composedFilter = null;
@@ -71,7 +83,18 @@ public static class PhotoProcessor
                 {
                     var matrix = BuildColorMatrix(adjustments);
                     colorFilter = SKColorFilter.CreateColorMatrix(matrix);
-                    paint.ColorFilter = colorFilter;
+                    if (adjustments.HasToneCurve)
+                    {
+                        var lut = BuildToneCurveLut(adjustments);
+                        lutFilter = SKColorFilter.CreateTable(IdentityAlphaLut, lut, lut, lut);
+                        composedColor = SKColorFilter.CreateCompose(lutFilter, colorFilter);
+                        paint.ColorFilter = composedColor;
+                    }
+                    else
+                    {
+                        paint.ColorFilter = colorFilter;
+                    }
+
                     if (adjustments.Sharpen >= 0.01f)
                     {
                         var s = adjustments.Sharpen * 1.25f;
@@ -120,10 +143,18 @@ public static class PhotoProcessor
                     canvas.DrawRect(0, 0, outW, outH, vigPaint);
                 }
 
+                if (markups is { Count: > 0 })
+                {
+                    canvas.ResetMatrix();
+                    DrawMarkups(canvas, outW, outH, markups);
+                }
+
                 canvas.Flush();
             }
             finally
             {
+                composedColor?.Dispose();
+                lutFilter?.Dispose();
                 colorFilter?.Dispose();
                 composedFilter?.Dispose();
                 blurFilter?.Dispose();
@@ -135,6 +166,121 @@ public static class PhotoProcessor
         {
             result.Dispose();
             throw;
+        }
+    }
+
+    private static readonly byte[] IdentityAlphaLut = Enumerable.Range(0, 256).Select(i => (byte)i).ToArray();
+
+    private static byte[] BuildToneCurveLut(PhotoAdjustments adj)
+    {
+        var lut = new byte[256];
+        var black = Math.Clamp(adj.LevelsBlack, 0f, 0.45f);
+        var white = Math.Clamp(adj.LevelsWhite, MathF.Max(black + 0.05f, 0.55f), 1.0f);
+        var gamma = Math.Clamp(adj.LevelsGamma, 0.3f, 3.0f);
+        var invGamma = 1f / gamma;
+
+        for (var i = 0; i < 256; i++)
+        {
+            var x = i / 255f;
+            // 3-point Levels
+            x = Math.Clamp((x - black) / (white - black), 0f, 1f);
+            if (MathF.Abs(gamma - 1f) >= 0.005f)
+                x = MathF.Pow(x, invGamma);
+
+            // Shadows lift/crush (peaks in dark tones)
+            if (MathF.Abs(adj.Shadows) >= 0.005f)
+            {
+                var wShadow = (1f - x) * (1f - x);
+                x += adj.Shadows * 0.28f * wShadow;
+            }
+            // Highlights recover/boost (peaks in bright tones)
+            if (MathF.Abs(adj.Highlights) >= 0.005f)
+            {
+                var wHigh = x * x;
+                x += adj.Highlights * 0.28f * wHigh;
+            }
+            lut[i] = (byte)Math.Clamp((int)MathF.Round(x * 255f), 0, 255);
+        }
+        return lut;
+    }
+
+    private static void DrawMarkups(SKCanvas canvas, int w, int h, IReadOnlyList<PhotoMarkupItem> markups)
+    {
+        var scale = MathF.Max(1f, MathF.Min(w, h) / 720f);
+        using var font = new SKFont(SKTypeface.Default, 18f * scale);
+
+        foreach (var item in markups)
+        {
+            var color = SKColor.TryParse(item.ColorHex, out var parsed) ? parsed : SKColor.Parse("#EF4444");
+            var p1 = new SKPoint((float)(item.X1 * w), (float)(item.Y1 * h));
+            var p2 = new SKPoint((float)(item.X2 * w), (float)(item.Y2 * h));
+
+            switch (item.Kind)
+            {
+                case PhotoMarkupKind.Arrow:
+                {
+                    var sw = MathF.Max(2f, item.StrokeWidth * scale);
+                    using var paint = new SKPaint { Color = color, StrokeWidth = sw, Style = SKPaintStyle.Stroke, StrokeCap = SKStrokeCap.Round, IsAntialias = true };
+                    canvas.DrawLine(p1, p2, paint);
+                    var angle = MathF.Atan2(p2.Y - p1.Y, p2.X - p1.X);
+                    var headLen = MathF.Max(12f * scale, sw * 4.2f);
+                    const float spread = 0.52f;
+                    using var builder = new SKPathBuilder();
+                    builder.MoveTo(p2);
+                    builder.LineTo(p2.X - headLen * MathF.Cos(angle - spread), p2.Y - headLen * MathF.Sin(angle - spread));
+                    builder.LineTo(p2.X - headLen * MathF.Cos(angle + spread), p2.Y - headLen * MathF.Sin(angle + spread));
+                    builder.Close();
+                    using var head = builder.Detach();
+                    using var fill = new SKPaint { Color = color, Style = SKPaintStyle.Fill, IsAntialias = true };
+                    canvas.DrawPath(head, fill);
+                    break;
+                }
+                case PhotoMarkupKind.Rectangle:
+                {
+                    var rect = SKRect.Create(MathF.Min(p1.X, p2.X), MathF.Min(p1.Y, p2.Y), MathF.Abs(p2.X - p1.X), MathF.Abs(p2.Y - p1.Y));
+                    using var paint = new SKPaint { Color = color, StrokeWidth = MathF.Max(2f, item.StrokeWidth * scale), Style = SKPaintStyle.Stroke, IsAntialias = true };
+                    canvas.DrawRoundRect(rect, 6f * scale, 6f * scale, paint);
+                    break;
+                }
+                case PhotoMarkupKind.StepBadge:
+                {
+                    var rad = 16f * scale;
+                    using var bg = new SKPaint { Color = color, Style = SKPaintStyle.Fill, IsAntialias = true };
+                    using var rim = new SKPaint { Color = SKColors.White, StrokeWidth = 2.2f * scale, Style = SKPaintStyle.Stroke, IsAntialias = true };
+                    canvas.DrawCircle(p1, rad, bg);
+                    canvas.DrawCircle(p1, rad, rim);
+                    using var badgeFont = new SKFont(SKTypeface.Default, 17f * scale) { Embolden = true };
+                    using var fg = new SKPaint { Color = SKColors.White, IsAntialias = true };
+                    var label = item.StepNumber.ToString(CultureInfo.InvariantCulture);
+                    canvas.DrawText(label, p1.X, p1.Y + 6f * scale, SKTextAlign.Center, badgeFont, fg);
+                    break;
+                }
+                case PhotoMarkupKind.Text when !string.IsNullOrWhiteSpace(item.Text):
+                {
+                    var tw = font.MeasureText(item.Text);
+                    var padX = 10f * scale;
+                    var padY = 6f * scale;
+                    var box = new SKRect(p1.X, p1.Y, p1.X + tw + padX * 2, p1.Y + font.Size + padY * 2);
+                    using var bg = new SKPaint { Color = new SKColor(15, 23, 42, 220), IsAntialias = true };
+                    using var border = new SKPaint { Color = color, StrokeWidth = 1.6f * scale, Style = SKPaintStyle.Stroke, IsAntialias = true };
+                    using var fg = new SKPaint { Color = SKColors.White, IsAntialias = true };
+                    canvas.DrawRoundRect(box, 6f * scale, 6f * scale, bg);
+                    canvas.DrawRoundRect(box, 6f * scale, 6f * scale, border);
+                    canvas.DrawText(item.Text, box.Left + padX, box.Top + padY + font.Size * 0.82f, SKTextAlign.Left, font, fg);
+                    break;
+                }
+                case PhotoMarkupKind.Watermark when !string.IsNullOrWhiteSpace(item.Text):
+                {
+                    using var wmFont = new SKFont(SKTypeface.Default, MathF.Max(22f, w * 0.045f));
+                    using var wmPaint = new SKPaint { Color = new SKColor(255, 255, 255, 115), IsAntialias = true };
+                    canvas.Save();
+                    canvas.Translate(w * 0.5f, h * 0.5f);
+                    canvas.RotateDegrees(-24f);
+                    canvas.DrawText(item.Text, 0, 0, SKTextAlign.Center, wmFont, wmPaint);
+                    canvas.Restore();
+                    break;
+                }
+            }
         }
     }
 
@@ -239,14 +385,21 @@ public static class PhotoProcessor
     }
 
     public static int BatchConvertFolder(string sourceFolder, string destFolder, string targetExt, int? maxWidth = null, CancellationToken cancellationToken = default)
+        => BatchProcessFolder(sourceFolder, destFolder, new PhotoBatchOptions(targetExt, 92, maxWidth), cancellationToken);
+
+    public static int BatchProcessFolder(string sourceFolder, string destFolder, PhotoBatchOptions options, CancellationToken cancellationToken = default)
     {
         if (!Directory.Exists(sourceFolder))
             throw new DirectoryNotFoundException($"Source folder not found: {sourceFolder}");
 
         Directory.CreateDirectory(destFolder);
-        var ext = "." + targetExt.TrimStart('.').ToLowerInvariant();
+        var ext = "." + options.TargetExt.TrimStart('.').ToLowerInvariant();
         var supported = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".png", ".jpg", ".jpeg", ".webp", ".bmp" };
         var count = 0;
+        var markups = !string.IsNullOrWhiteSpace(options.WatermarkText)
+            ? new List<PhotoMarkupItem> { new("wm", PhotoMarkupKind.Watermark, 0.5, 0.5, 0.5, 0.5, options.WatermarkText.Trim()) }
+            : null;
+        var adj = options.Adjustments ?? PhotoAdjustments.Identity;
 
         foreach (var file in Directory.EnumerateFiles(sourceFolder))
         {
@@ -254,27 +407,50 @@ public static class PhotoProcessor
             if (!supported.Contains(Path.GetExtension(file))) continue;
 
             using var bmp = LoadBitmap(file);
-            SKBitmap output = bmp;
-            var disposeOutput = false;
-            if (maxWidth is > 0 && bmp.Width > maxWidth.Value)
+            SKBitmap working = bmp;
+            var disposeWorking = false;
+            if (!adj.IsIdentity || markups is not null)
             {
-                var targetH = Math.Max(1, (int)Math.Round(bmp.Height * (maxWidth.Value / (double)bmp.Width)));
-                output = Resize(bmp, maxWidth.Value, targetH);
+                working = ApplyPipeline(bmp, 0, false, false, adj, markups);
+                disposeWorking = true;
+            }
+            SKBitmap output = working;
+            var disposeOutput = false;
+            if (options.MaxWidth is > 0 && working.Width > options.MaxWidth.Value)
+            {
+                var targetH = Math.Max(1, (int)Math.Round(working.Height * (options.MaxWidth.Value / (double)working.Width)));
+                output = Resize(working, options.MaxWidth.Value, targetH);
                 disposeOutput = true;
             }
             try
             {
                 var outPath = Path.Combine(destFolder, Path.GetFileNameWithoutExtension(file) + ext);
-                EncodeToFile(output, outPath);
+                EncodeToFile(output, outPath, options.Quality);
                 count++;
             }
             finally
             {
                 if (disposeOutput) output.Dispose();
+                if (disposeWorking) working.Dispose();
             }
         }
 
         return count;
+    }
+
+    public static long EstimateEncodedByteSize(SKBitmap bitmap, string ext, int quality = 90)
+    {
+        var cleanExt = "." + ext.TrimStart('.').ToLowerInvariant();
+        if (cleanExt == ".bmp") return 54L + bitmap.Width * (long)bitmap.Height * 4L;
+        var fmt = cleanExt switch
+        {
+            ".jpg" or ".jpeg" => SKEncodedImageFormat.Jpeg,
+            ".webp" => SKEncodedImageFormat.Webp,
+            _ => SKEncodedImageFormat.Png
+        };
+        using var img = SKImage.FromBitmap(bitmap);
+        using var data = img.Encode(fmt, Math.Clamp(quality, 10, 100));
+        return data?.Size ?? 0;
     }
 
     public static PhotoFrame ToFrame(SKBitmap bitmap)
@@ -477,6 +653,19 @@ public static class PhotoProcessor
         // Identity 5x4 matrix (row-major)
         var m = IdentityMatrix();
 
+        // Exposure (EV stops: 2^ev)
+        if (MathF.Abs(adj.Exposure) > 0.001f)
+        {
+            var gain = MathF.Pow(2f, Math.Clamp(adj.Exposure, -2f, 2f));
+            m = Multiply(new[]
+            {
+                gain, 0, 0, 0, 0,
+                0, gain, 0, 0, 0,
+                0, 0, gain, 0, 0,
+                0, 0, 0, 1, 0
+            }, m);
+        }
+
         // Saturation
         if (MathF.Abs(adj.Saturation) > 0.001f)
         {
@@ -494,15 +683,16 @@ public static class PhotoProcessor
             }, m);
         }
 
-        // Temperature (warm / cool)
-        if (MathF.Abs(adj.Temperature) > 0.001f)
+        // Temperature (warm / cool) & Tint (green / magenta)
+        if (MathF.Abs(adj.Temperature) > 0.001f || MathF.Abs(adj.Tint) > 0.001f)
         {
             var t = adj.Temperature * 0.14f;
+            var tn = adj.Tint * 0.12f;
             m = Multiply(new[]
             {
-                1 + t, 0, 0, 0, t * 0.25f,
-                0, 1 + t * 0.15f, 0, 0, 0,
-                0, 0, 1 - t, 0, -t * 0.25f,
+                1 + t + tn * 0.4f, 0, 0, 0, t * 0.25f,
+                0, 1 + t * 0.15f - tn, 0, 0, -tn * 0.15f,
+                0, 0, 1 - t + tn * 0.4f, 0, -t * 0.25f,
                 0, 0, 0, 1, 0
             }, m);
         }

@@ -82,4 +82,86 @@ public sealed class PhotoToPdfConverter(string sourceExtension) : IDocumentConve
             throw;
         }
     }
+
+    public static void ExportContactSheetToPdf(
+        IReadOnlyList<string> imagePaths,
+        string title,
+        string destinationPath,
+        int columns = 3,
+        CancellationToken cancellationToken = default)
+    {
+        if (imagePaths.Count == 0)
+            throw new InvalidOperationException("No images provided for contact sheet.");
+
+        var fullDest = Path.GetFullPath(destinationPath);
+        var dir = Path.GetDirectoryName(fullDest) ?? ".";
+        Directory.CreateDirectory(dir);
+        var tempPath = Path.Combine(dir, $".{Path.GetFileName(fullDest)}.{Guid.NewGuid():N}.folio.tmp");
+
+        try
+        {
+            using var doc = new PdfDocument();
+            doc.Info.Title = title;
+            doc.Info.Creator = "Folio Photos";
+
+            const double pageW = 595.0;
+            const double pageH = 842.0;
+            const double margin = 32.0;
+            const double gap = 14.0;
+            var cols = Math.Clamp(columns, 2, 4);
+            var rows = cols + 1;
+            var perPage = cols * rows;
+            var cellW = (pageW - margin * 2 - gap * (cols - 1)) / cols;
+            var cellH = (pageH - margin * 2 - gap * (rows - 1)) / rows;
+
+            for (var start = 0; start < imagePaths.Count; start += perPage)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var page = doc.AddPage();
+                page.Width = XUnit.FromPoint(pageW);
+                page.Height = XUnit.FromPoint(pageH);
+                using var gfx = XGraphics.FromPdfPage(page);
+                var borderPen = new XPen(XColor.FromArgb(203, 213, 225), 0.7);
+
+                for (var slot = 0; slot < perPage && start + slot < imagePaths.Count; slot++)
+                {
+                    var path = imagePaths[start + slot];
+                    if (!File.Exists(path)) continue;
+                    var r = slot / cols;
+                    var c = slot % cols;
+                    var cx = margin + c * (cellW + gap);
+                    var cy = margin + r * (cellH + gap);
+
+                    try
+                    {
+                        using var bmp = PhotoProcessor.LoadBitmap(path);
+                        using var thumb = bmp.Width > 480 ? PhotoProcessor.Resize(bmp, 480, Math.Max(1, (int)Math.Round(bmp.Height * 480.0 / bmp.Width))) : PhotoProcessor.CloneBitmap(bmp);
+                        using var img = SKImage.FromBitmap(thumb);
+                        using var data = img.Encode(SKEncodedImageFormat.Jpeg, 85);
+                        if (data is null) continue;
+                        using var ms = new MemoryStream(data.ToArray());
+                        using var xImg = XImage.FromStream(ms);
+
+                        var scale = Math.Min((cellW - 8) / thumb.Width, (cellH - 8) / thumb.Height);
+                        var dw = thumb.Width * scale;
+                        var dh = thumb.Height * scale;
+                        gfx.DrawRectangle(borderPen, new XSolidBrush(XColor.FromArgb(248, 250, 252)), cx, cy, cellW, cellH);
+                        gfx.DrawImage(xImg, cx + (cellW - dw) / 2, cy + (cellH - dh) / 2, dw, dh);
+                    }
+                    catch { /* skip corrupt image */ }
+                }
+            }
+
+            doc.Save(tempPath);
+            File.Move(tempPath, fullDest, overwrite: true);
+        }
+        catch
+        {
+            if (File.Exists(tempPath))
+            {
+                try { File.Delete(tempPath); } catch { /* best-effort */ }
+            }
+            throw;
+        }
+    }
 }

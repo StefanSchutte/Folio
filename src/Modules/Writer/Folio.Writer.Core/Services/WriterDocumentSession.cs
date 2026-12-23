@@ -17,7 +17,7 @@ public static class SampleWriterFactory
             ShowPageNumbers = true
         };
         model.Blocks.Add(WriterBlock.Create(WriterBlockKind.Title, "Q3 Platform Modernization Proposal"));
-        model.Blocks.Add(WriterBlock.Create(WriterBlockKind.Subtitle, "Prepared in Folio Writer  ·  Standard OpenXML (.docx)  ·  v6.0"));
+        model.Blocks.Add(WriterBlock.Create(WriterBlockKind.Subtitle, "Prepared in Folio Writer  ·  Standard OpenXML (.docx)  ·  v7.0"));
         model.Blocks.Add(WriterBlock.Create(WriterBlockKind.Divider));
 
         model.Blocks.Add(WriterBlock.Create(WriterBlockKind.Heading1, "Executive Summary"));
@@ -92,10 +92,14 @@ public sealed class WriterDocumentSession : IDocumentSession
         var before = Model.Blocks.Select(b => b.Clone()).ToList();
         var beforeSpacing = Model.LineSpacing;
         var beforeSetup = Model.PageSetup with { };
+        var beforeComments = Model.Comments.Select(c => c with { }).ToList();
+        var beforeFootnotes = Model.Footnotes.Select(f => f with { }).ToList();
         mutate();
         var after = Model.Blocks.Select(b => b.Clone()).ToList();
         var afterSpacing = Model.LineSpacing;
         var afterSetup = Model.PageSetup with { };
+        var afterComments = Model.Comments.Select(c => c with { }).ToList();
+        var afterFootnotes = Model.Footnotes.Select(f => f with { }).ToList();
 
         CommandHistory.Execute(new DelegateWriterCommand(
             description,
@@ -103,6 +107,10 @@ public sealed class WriterDocumentSession : IDocumentSession
             {
                 Model.Blocks.Clear();
                 Model.Blocks.AddRange(after.Select(b => b.Clone()));
+                Model.Comments.Clear();
+                Model.Comments.AddRange(afterComments.Select(c => c with { }));
+                Model.Footnotes.Clear();
+                Model.Footnotes.AddRange(afterFootnotes.Select(f => f with { }));
                 Model.LineSpacing = afterSpacing;
                 Model.PageSetup = afterSetup with { };
                 _mutationVersion++;
@@ -111,6 +119,10 @@ public sealed class WriterDocumentSession : IDocumentSession
             {
                 Model.Blocks.Clear();
                 Model.Blocks.AddRange(before.Select(b => b.Clone()));
+                Model.Comments.Clear();
+                Model.Comments.AddRange(beforeComments.Select(c => c with { }));
+                Model.Footnotes.Clear();
+                Model.Footnotes.AddRange(beforeFootnotes.Select(f => f with { }));
                 Model.LineSpacing = beforeSpacing;
                 Model.PageSetup = beforeSetup with { };
                 _mutationVersion--;
@@ -166,6 +178,7 @@ public sealed class WriterDocumentSession : IDocumentSession
         };
         snapshot.Blocks.AddRange(Model.Blocks.Select(b => b.Clone()));
         snapshot.Comments.AddRange(Model.Comments.Select(c => c with { }));
+        snapshot.Footnotes.AddRange(Model.Footnotes.Select(f => f with { }));
 
         return Task.Run(() =>
         {
@@ -179,6 +192,19 @@ public sealed class WriterDocumentSession : IDocumentSession
 
     public Task ExportPdfAsync(string destinationPath, CancellationToken cancellationToken = default)
     {
+        var snapshot = CreateSnapshot();
+        var docTitle = Path.GetFileNameWithoutExtension(Title);
+        return Task.Run(() => WriterToPdfConverter.ExportToPdf(snapshot, docTitle, destinationPath, cancellationToken), cancellationToken);
+    }
+
+    public Task ExportMarkdownAsync(string destinationPath, CancellationToken cancellationToken = default)
+    {
+        var snapshot = CreateSnapshot();
+        return Task.Run(() => WriterToMarkdownConverter.ExportToMarkdown(snapshot, destinationPath), cancellationToken);
+    }
+
+    private WriterDocumentModel CreateSnapshot()
+    {
         var snapshot = new WriterDocumentModel
         {
             Title = Model.Title,
@@ -186,11 +212,13 @@ public sealed class WriterDocumentSession : IDocumentSession
             FooterText = Model.FooterText,
             ShowPageNumbers = Model.ShowPageNumbers,
             LineSpacing = Model.LineSpacing,
+            TrackChangesEnabled = Model.TrackChangesEnabled,
             PageSetup = Model.PageSetup with { }
         };
         snapshot.Blocks.AddRange(Model.Blocks.Select(b => b.Clone()));
-        var docTitle = Path.GetFileNameWithoutExtension(Title);
-        return Task.Run(() => WriterToPdfConverter.ExportToPdf(snapshot, docTitle, destinationPath, cancellationToken), cancellationToken);
+        snapshot.Comments.AddRange(Model.Comments.Select(c => c with { }));
+        snapshot.Footnotes.AddRange(Model.Footnotes.Select(f => f with { }));
+        return snapshot;
     }
 
     public async Task<PrintableDocument?> PrepareForPrintAsync(CancellationToken cancellationToken = default)

@@ -1,5 +1,7 @@
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -10,25 +12,50 @@ using Folio.UI.Abstractions;
 
 namespace Folio.UI.ViewModels;
 
-public sealed partial class MainWindowViewModel : ObservableObject
+public sealed record ConverterCardViewModel(
+    IDocumentConverter Converter,
+    string SourceBadge,
+    string TargetBadge,
+    string DisplayName,
+    string Subtitle);
+
+public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 {
     private static readonly StringComparison PathComparison =
         OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
     private readonly List<string> _tempPrintFiles = [];
+    private readonly Stack<string> _closedFileHistory = new();
     private readonly IModuleRegistry _moduleRegistry;
     private readonly IReadOnlyList<IDocumentViewFactory> _viewFactories;
     private readonly IFileDialogService _fileDialogService;
     private readonly IRecentFilesService _recentFilesService;
     private readonly IBackgroundJobService _jobService;
     private readonly IPrintService _printService;
+    private readonly IConversionRegistry? _conversionRegistry;
+    private readonly IUserSettingsService? _settingsService;
+
+    private DispatcherTimer? _autosaveTimer;
+    private CancellationTokenSource? _activeJobCts;
+    private bool _suppressSettingsPersist;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasOpenTabs))]
     [NotifyPropertyChangedFor(nameof(ShowWelcome))]
     [NotifyPropertyChangedFor(nameof(WindowTitle))]
     [NotifyPropertyChangedFor(nameof(CanPrintActive))]
+    [NotifyPropertyChangedFor(nameof(IsSplitViewOpen))]
+    [NotifyPropertyChangedFor(nameof(SecondaryContent))]
+    [NotifyPropertyChangedFor(nameof(HasExternalFileChange))]
+    [NotifyPropertyChangedFor(nameof(ExternalFileChangeBannerText))]
+    [NotifyPropertyChangedFor(nameof(CanSaveAsTemplate))]
     private DocumentTabViewModel? _activeTab;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsSplitViewOpen))]
+    [NotifyPropertyChangedFor(nameof(SecondaryContent))]
+    [NotifyPropertyChangedFor(nameof(SecondaryTabTitle))]
+    private DocumentTabViewModel? _secondaryTab;
 
     [ObservableProperty]
     private string _statusMessage = "Ready — open a file or press Ctrl+K for commands";
@@ -39,6 +66,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsLightTheme))]
     [NotifyPropertyChangedFor(nameof(ThemeTooltip))]
+    [NotifyPropertyChangedFor(nameof(ThemeModeLabel))]
     private bool _isDarkTheme = true;
 
     [ObservableProperty]
@@ -47,10 +75,42 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsHomeSection))]
     [NotifyPropertyChangedFor(nameof(IsNewSection))]
+    [NotifyPropertyChangedFor(nameof(IsConvertSection))]
     private string _activeHomeSection = "Home";
 
     [ObservableProperty]
     private string _recentSearchQuery = string.Empty;
+
+    [ObservableProperty]
+    private bool _isSettingsOpen;
+
+    [ObservableProperty]
+    private bool _restoreSessionOnStartup = true;
+
+    [ObservableProperty]
+    private bool _autosaveEnabled = true;
+
+    [ObservableProperty]
+    private int _autosaveIntervalSeconds = 60;
+
+    [ObservableProperty]
+    private bool _hasActiveJob;
+
+    [ObservableProperty]
+    private string _activeJobTitle = string.Empty;
+
+    [ObservableProperty]
+    private double _activeJobPercent;
+
+    [ObservableProperty]
+    private bool _isActiveJobIndeterminate = true;
+
+    [ObservableProperty]
+    private bool _canCancelActiveJob;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasRecoveryFiles))]
+    private int _recoveryFileCount;
 
     public MainWindowViewModel(
         IModuleRegistry moduleRegistry,
@@ -58,7 +118,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
         IFileDialogService fileDialogService,
         IRecentFilesService recentFilesService,
         IBackgroundJobService jobService,
-        IPrintService printService)
+        IPrintService printService,
+        IConversionRegistry? conversionRegistry = null,
+        IUserSettingsService? settingsService = null)
     {
         _moduleRegistry = moduleRegistry;
         _viewFactories = viewFactories.ToList();
@@ -66,15 +128,27 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _recentFilesService = recentFilesService;
         _jobService = jobService;
         _printService = printService;
+        _conversionRegistry = conversionRegistry;
+        _settingsService = settingsService;
 
         _jobService.ProgressChanged += OnJobProgressChanged;
+        CommandPalette.CommandExecuted += OnCommandPaletteExecuted;
+
+        LoadPersistedSettings();
         RefreshRecentFiles();
+        RefreshConverters();
+        RefreshUserTemplates();
+        CheckRecoveryManifest();
+        ConfigureAutosaveTimer();
     }
 
     public ObservableCollection<DocumentTabViewModel> Tabs { get; } = [];
     public ObservableCollection<RecentFileEntry> RecentFiles { get; } = [];
     public ObservableCollection<RecentFileEntry> FilteredRecentFiles { get; } = [];
+    public ObservableCollection<ConverterCardViewModel> AvailableConverters { get; } = [];
+    public ObservableCollection<UserTemplateEntry> UserTemplates { get; } = [];
     public CommandPaletteViewModel CommandPalette { get; } = new();
+
     public Func<bool, IDocumentSession>? NewSpreadsheetFactory { get; set; }
     public Func<bool, IDocumentSession>? NewDocumentFactory { get; set; }
     public Func<bool, IDocumentSession>? NewWriterFactory { get; set; }
@@ -88,28 +162,67 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public bool HasRecentFiles => RecentFiles.Count > 0;
     public bool HasFilteredRecentFiles => FilteredRecentFiles.Count > 0;
     public bool ShowNoRecentPlaceholder => FilteredRecentFiles.Count == 0;
+    public bool HasUserTemplates => UserTemplates.Count > 0;
+    public bool HasConverters => AvailableConverters.Count > 0;
     public bool IsHomeSection => string.Equals(ActiveHomeSection, "Home", StringComparison.Ordinal);
     public bool IsNewSection => string.Equals(ActiveHomeSection, "New", StringComparison.Ordinal);
+    public bool IsConvertSection => string.Equals(ActiveHomeSection, "Convert", StringComparison.Ordinal);
     public string ThemeModeLabel => IsDarkTheme ? "Dark" : "Light";
     public bool CanPrintActive => ActiveTab?.Session.CanPrint == true;
+    public bool CanSaveAsTemplate => ActiveTab is { IsHome: false } t && !string.IsNullOrWhiteSpace(t.FilePath);
     public bool IsLightTheme => !IsDarkTheme;
     public string ThemeTooltip => IsDarkTheme ? "Switch to Light Theme" : "Switch to Dark Theme";
     public string WindowTitle => ActiveTab is { IsHome: false } tab ? $"{tab.DisplayTitle} — Folio" : "Folio";
+
+    public bool IsSplitViewOpen =>
+        HasOpenTabs && SecondaryTab is { IsHome: false } sec && !ReferenceEquals(sec, ActiveTab);
+
+    public Control? SecondaryContent => IsSplitViewOpen ? SecondaryTab?.Content : null;
+    public string SecondaryTabTitle => SecondaryTab?.DisplayTitle ?? string.Empty;
+
+    public bool HasExternalFileChange => ActiveTab is { IsHome: false, HasExternalChange: true };
+    public string ExternalFileChangeBannerText => ActiveTab is { } t
+        ? $"\"{t.Title}\" was modified outside Folio."
+        : string.Empty;
+
+    public bool HasRecoveryFiles => RecoveryFileCount > 0;
+    public bool CanReopenClosedTab => _closedFileHistory.Count > 0;
+    public string SettingsPathDisplay => _settingsService?.SettingsPath ?? "In-memory";
+    public string TemplatesDirDisplay => _settingsService?.TemplatesDirectory ?? "Unavailable";
 
     partial void OnActiveTabChanged(DocumentTabViewModel? oldValue, DocumentTabViewModel? newValue)
     {
         if (oldValue is not null)
             oldValue.PropertyChanged -= OnActiveTabPropertyChanged;
+
+        // Maintain Avalonia single-visual-parent invariant: SecondaryTab must never equal ActiveTab.
+        if (newValue is not null && ReferenceEquals(newValue, SecondaryTab))
+        {
+            SecondaryTab = oldValue is { IsHome: false } && Tabs.Contains(oldValue) && !ReferenceEquals(oldValue, newValue)
+                ? oldValue
+                : null;
+        }
+
         if (newValue is not null)
             newValue.PropertyChanged += OnActiveTabPropertyChanged;
         else if (Tabs.Count > 0)
             ActiveTab = Tabs[0];
+
+        CheckActiveTabExternalModification();
     }
 
     private void OnActiveTabPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(DocumentTabViewModel.DisplayTitle) or nameof(DocumentTabViewModel.Title))
+        if (e.PropertyName is nameof(DocumentTabViewModel.DisplayTitle) or nameof(DocumentTabViewModel.Title) or nameof(DocumentTabViewModel.FilePath))
+        {
             OnPropertyChanged(nameof(WindowTitle));
+            OnPropertyChanged(nameof(CanSaveAsTemplate));
+        }
+        else if (e.PropertyName == nameof(DocumentTabViewModel.HasExternalChange))
+        {
+            OnPropertyChanged(nameof(HasExternalFileChange));
+            OnPropertyChanged(nameof(ExternalFileChangeBannerText));
+        }
     }
 
     partial void OnIsDarkThemeChanged(bool value)
@@ -118,16 +231,616 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             Application.Current.RequestedThemeVariant = value ? ThemeVariant.Dark : ThemeVariant.Light;
         }
-        OnPropertyChanged(nameof(ThemeModeLabel));
+        PersistSettingsIfEnabled();
+    }
+
+    partial void OnRestoreSessionOnStartupChanged(bool value) => PersistSettingsIfEnabled();
+
+    partial void OnAutosaveEnabledChanged(bool value)
+    {
+        PersistSettingsIfEnabled();
+        ConfigureAutosaveTimer();
+    }
+
+    partial void OnAutosaveIntervalSecondsChanged(int value)
+    {
+        PersistSettingsIfEnabled();
+        ConfigureAutosaveTimer();
     }
 
     partial void OnRecentSearchQueryChanged(string value) => ApplyRecentFilter();
+
+    private void LoadPersistedSettings()
+    {
+        if (_settingsService is null) return;
+        _suppressSettingsPersist = true;
+        try
+        {
+            var s = _settingsService.Load();
+            IsDarkTheme = s.IsDarkTheme;
+            RestoreSessionOnStartup = s.RestoreSessionOnStartup;
+            AutosaveEnabled = s.AutosaveEnabled;
+            AutosaveIntervalSeconds = s.AutosaveIntervalSeconds;
+            CommandPalette.LoadMru(s.RecentCommandIds);
+        }
+        finally
+        {
+            _suppressSettingsPersist = false;
+        }
+    }
+
+    private void PersistSettingsIfEnabled()
+    {
+        if (_suppressSettingsPersist || _settingsService is null) return;
+        _settingsService.Update(s => s with
+        {
+            IsDarkTheme = IsDarkTheme,
+            RestoreSessionOnStartup = RestoreSessionOnStartup,
+            AutosaveEnabled = AutosaveEnabled,
+            AutosaveIntervalSeconds = AutosaveIntervalSeconds
+        });
+    }
+
+    private void OnCommandPaletteExecuted(object? sender, string commandId)
+    {
+        _settingsService?.Update(s => s with
+        {
+            RecentCommandIds = CommandPalette.RecentCommandIds.ToList()
+        });
+    }
+
+    private void ConfigureAutosaveTimer()
+    {
+        if (Application.Current is null)
+            return;
+
+        _autosaveTimer?.Stop();
+        _autosaveTimer = null;
+
+        if (!AutosaveEnabled)
+            return;
+
+        var seconds = Math.Clamp(AutosaveIntervalSeconds, 15, 600);
+        _autosaveTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromSeconds(seconds)
+        };
+        _autosaveTimer.Tick += (_, _) => OnAutosaveTick();
+        _autosaveTimer.Start();
+    }
+
+    private void OnAutosaveTick()
+    {
+        if (_settingsService is not null)
+        {
+            var openFiles = Tabs
+                .Where(t => !t.IsHome && !string.IsNullOrWhiteSpace(t.FilePath))
+                .Select(t => t.FilePath!)
+                .ToList();
+            if (openFiles.Count > 0)
+                _settingsService.WriteRecoveryManifest(openFiles);
+        }
+
+        CheckActiveTabExternalModification();
+    }
+
+    private void CheckRecoveryManifest()
+    {
+        if (_settingsService is null) return;
+        RecoveryFileCount = _settingsService.ReadRecoveryManifest().Count;
+    }
+
+    public void SaveSessionState()
+    {
+        if (_settingsService is null) return;
+        var openPaths = Tabs
+            .Where(t => !t.IsHome && !string.IsNullOrWhiteSpace(t.FilePath) && File.Exists(t.FilePath))
+            .Select(t => t.FilePath!)
+            .Distinct(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal)
+            .ToList();
+
+        _settingsService.Update(s => s with { OpenFilePaths = openPaths });
+        _settingsService.ClearRecoveryManifest();
+        RecoveryFileCount = 0;
+    }
+
+    public async Task RestoreSavedSessionAsync()
+    {
+        if (_settingsService is null || !RestoreSessionOnStartup)
+            return;
+
+        var paths = _settingsService.Load().OpenFilePaths;
+        if (paths is null || paths.Count == 0)
+            return;
+
+        var opened = 0;
+        foreach (var path in paths)
+        {
+            if (File.Exists(path))
+            {
+                await OpenFileAsync(path);
+                opened++;
+            }
+        }
+
+        if (opened > 0)
+            StatusMessage = $"Restored {opened} tab{(opened == 1 ? "" : "s")} from previous session";
+    }
+
+    [RelayCommand]
+    public async Task RecoverPreviousSessionAsync()
+    {
+        if (_settingsService is null) return;
+        var files = _settingsService.ReadRecoveryManifest();
+        _settingsService.ClearRecoveryManifest();
+        RecoveryFileCount = 0;
+
+        foreach (var path in files)
+            await OpenFileAsync(path);
+
+        StatusMessage = files.Count > 0
+            ? $"Recovered {files.Count} document{(files.Count == 1 ? "" : "s")} from last session"
+            : "No recovery files found";
+    }
+
+    [RelayCommand]
+    public void DismissRecovery()
+    {
+        _settingsService?.ClearRecoveryManifest();
+        RecoveryFileCount = 0;
+    }
+
+    public void CheckActiveTabExternalModification()
+    {
+        if (ActiveTab is { IsHome: false } tab && tab.CheckExternalModification())
+        {
+            OnPropertyChanged(nameof(HasExternalFileChange));
+            OnPropertyChanged(nameof(ExternalFileChangeBannerText));
+        }
+    }
+
+    [RelayCommand]
+    public async Task ReloadActiveTabAsync()
+    {
+        if (ActiveTab is not { IsHome: false } tab || string.IsNullOrWhiteSpace(tab.FilePath))
+            return;
+
+        var path = tab.FilePath;
+        var wasPinned = tab.IsPinned;
+        tab.HasExternalChange = false;
+
+        if (ReferenceEquals(SecondaryTab, tab))
+            SecondaryTab = null;
+
+        var idx = Tabs.IndexOf(tab);
+        if (idx >= 0)
+        {
+            Tabs.RemoveAt(idx);
+            await tab.DisposeAsync();
+        }
+
+        await OpenFileAsync(path);
+        if (ActiveTab is not null && string.Equals(ActiveTab.FilePath, path, PathComparison))
+            ActiveTab.IsPinned = wasPinned;
+        StatusMessage = $"Reloaded {Path.GetFileName(path)} from disk";
+    }
+
+    [RelayCommand]
+    public void DismissExternalChange()
+    {
+        if (ActiveTab is not null)
+        {
+            ActiveTab.RefreshFileTimestamp();
+            OnPropertyChanged(nameof(HasExternalFileChange));
+        }
+    }
 
     [RelayCommand]
     public void SelectHomeSection(string section)
     {
         if (!string.IsNullOrWhiteSpace(section))
+        {
             ActiveHomeSection = section;
+            if (string.Equals(section, "Convert", StringComparison.Ordinal))
+                RefreshConverters();
+            else if (string.Equals(section, "New", StringComparison.Ordinal))
+                RefreshUserTemplates();
+        }
+    }
+
+    [RelayCommand]
+    public void ToggleSettings() => IsSettingsOpen = !IsSettingsOpen;
+
+    [RelayCommand]
+    public void CloseSettings() => IsSettingsOpen = false;
+
+    [RelayCommand]
+    public void SetAutosaveInterval(string? secondsText)
+    {
+        if (int.TryParse(secondsText, out var secs))
+            AutosaveIntervalSeconds = Math.Clamp(secs, 15, 600);
+    }
+
+    [RelayCommand]
+    public void ClearRecentFiles()
+    {
+        _recentFilesService.Clear();
+        RefreshRecentFiles();
+        StatusMessage = "Cleared recent files list";
+    }
+
+    [RelayCommand]
+    public void ToggleSplitView()
+    {
+        if (IsSplitViewOpen)
+        {
+            CloseSplitView();
+            return;
+        }
+
+        if (ActiveTab is null || ActiveTab.IsHome)
+        {
+            StatusMessage = "Open a document before enabling Split View";
+            return;
+        }
+
+        var candidate = Tabs.FirstOrDefault(t => !t.IsHome && !ReferenceEquals(t, ActiveTab));
+        if (candidate is null)
+        {
+            StatusMessage = "Open a second document tab to compare side-by-side (Ctrl+\\)";
+            return;
+        }
+
+        SecondaryTab = candidate;
+        StatusMessage = $"Split View: {ActiveTab.Title} | {candidate.Title}";
+    }
+
+    [RelayCommand]
+    public void SplitTabRight(DocumentTabViewModel? tab)
+    {
+        if (tab is null || tab.IsHome)
+            return;
+
+        if (ReferenceEquals(tab, ActiveTab))
+        {
+            var other = Tabs.FirstOrDefault(t => !t.IsHome && !ReferenceEquals(t, tab));
+            if (other is null)
+            {
+                StatusMessage = "Open another document tab to split side-by-side";
+                return;
+            }
+            ActiveTab = other;
+        }
+
+        SecondaryTab = tab;
+        StatusMessage = $"Split Right: {tab.Title}";
+    }
+
+    [RelayCommand]
+    public void SwapSplitPanes()
+    {
+        if (!IsSplitViewOpen || ActiveTab is null || SecondaryTab is null)
+            return;
+
+        var left = ActiveTab;
+        var right = SecondaryTab;
+        // Clear SecondaryTab first so its Control detaches before ActiveTab attaches it.
+        SecondaryTab = null;
+        ActiveTab = right;
+        SecondaryTab = left;
+        StatusMessage = $"Swapped panes: {ActiveTab.Title} | {SecondaryTab.Title}";
+    }
+
+    [RelayCommand]
+    public void CloseSplitView()
+    {
+        SecondaryTab = null;
+        StatusMessage = "Closed Split View";
+    }
+
+    [RelayCommand]
+    public void TogglePinTab(DocumentTabViewModel? tab)
+    {
+        tab ??= ActiveTab;
+        if (tab is null || tab.IsHome)
+            return;
+
+        tab.IsPinned = !tab.IsPinned;
+        var currentIndex = Tabs.IndexOf(tab);
+        if (currentIndex >= 0)
+        {
+            var pinnedCount = Tabs.Count(t => t.IsPinned && !ReferenceEquals(t, tab));
+            var targetIndex = tab.IsPinned ? pinnedCount : Math.Min(Tabs.Count - 1, pinnedCount);
+            if (targetIndex != currentIndex)
+                Tabs.Move(currentIndex, targetIndex);
+        }
+
+        StatusMessage = tab.IsPinned ? $"Pinned {tab.Title}" : $"Unpinned {tab.Title}";
+    }
+
+    [RelayCommand]
+    public async Task CloseOtherTabsAsync(DocumentTabViewModel? keepTab)
+    {
+        keepTab ??= ActiveTab;
+        if (keepTab is null) return;
+
+        var toClose = Tabs.Where(t => !ReferenceEquals(t, keepTab) && !t.IsPinned).ToList();
+        foreach (var tab in toClose)
+        {
+            if (!await CloseTabAsync(tab))
+                break;
+        }
+    }
+
+    [RelayCommand]
+    public async Task CloseTabsToRightAsync(DocumentTabViewModel? anchorTab)
+    {
+        anchorTab ??= ActiveTab;
+        if (anchorTab is null) return;
+
+        var idx = Tabs.IndexOf(anchorTab);
+        if (idx < 0 || idx >= Tabs.Count - 1) return;
+
+        var toClose = Tabs.Skip(idx + 1).Where(t => !t.IsPinned).ToList();
+        foreach (var tab in toClose)
+        {
+            if (!await CloseTabAsync(tab))
+                break;
+        }
+    }
+
+    [RelayCommand]
+    public async Task ReopenLastClosedTabAsync()
+    {
+        while (_closedFileHistory.Count > 0)
+        {
+            var path = _closedFileHistory.Pop();
+            OnPropertyChanged(nameof(CanReopenClosedTab));
+            if (File.Exists(path))
+            {
+                await OpenFileAsync(path);
+                return;
+            }
+        }
+
+        StatusMessage = "No recently closed files to reopen";
+    }
+
+    [RelayCommand]
+    public void SelectNextTab()
+    {
+        if (Tabs.Count < 2 || ActiveTab is null) return;
+        var idx = Tabs.IndexOf(ActiveTab);
+        ActiveTab = Tabs[(idx + 1) % Tabs.Count];
+    }
+
+    [RelayCommand]
+    public void SelectPreviousTab()
+    {
+        if (Tabs.Count < 2 || ActiveTab is null) return;
+        var idx = Tabs.IndexOf(ActiveTab);
+        ActiveTab = Tabs[(idx - 1 + Tabs.Count) % Tabs.Count];
+    }
+
+    public void SelectTabByIndex(int zeroBasedIndex)
+    {
+        if (zeroBasedIndex >= 0 && zeroBasedIndex < Tabs.Count)
+            ActiveTab = Tabs[zeroBasedIndex];
+    }
+
+    [RelayCommand]
+    public void RevealInExplorer(DocumentTabViewModel? tab)
+    {
+        tab ??= ActiveTab;
+        var path = tab?.FilePath;
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+        {
+            StatusMessage = "Save this document first to reveal it on disk";
+            return;
+        }
+
+        try
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true });
+            }
+            else if (OperatingSystem.IsMacOS())
+            {
+                Process.Start(new ProcessStartInfo("open", $"-R \"{path}\"") { UseShellExecute = true });
+            }
+            else
+            {
+                var dir = Path.GetDirectoryName(path) ?? ".";
+                Process.Start(new ProcessStartInfo("xdg-open", dir) { UseShellExecute = true });
+            }
+            StatusMessage = $"Revealed {Path.GetFileName(path)}";
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"Could not open file manager: {ex.Message}";
+        }
+    }
+
+    [RelayCommand]
+    public async Task SaveActiveAsTemplateAsync()
+    {
+        if (_settingsService is null || ActiveTab is not { IsHome: false } tab)
+            return;
+
+        if (string.IsNullOrWhiteSpace(tab.FilePath))
+        {
+            await SaveActiveAsAsync();
+            if (string.IsNullOrWhiteSpace(tab.FilePath))
+                return;
+        }
+        else if (tab.IsDirty && tab.Session.CanSave)
+        {
+            await SaveActiveAsync();
+        }
+
+        try
+        {
+            var dest = _settingsService.SaveAsTemplate(tab.FilePath!);
+            RefreshUserTemplates();
+            StatusMessage = $"Saved template \"{Path.GetFileName(dest)}\" — available in New & Templates";
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"Save template failed: {ex.Message}";
+        }
+    }
+
+    [RelayCommand]
+    public void DeleteUserTemplate(string? templatePath)
+    {
+        if (_settingsService is null || string.IsNullOrWhiteSpace(templatePath))
+            return;
+
+        _settingsService.DeleteTemplate(templatePath);
+        RefreshUserTemplates();
+        StatusMessage = "Removed template";
+    }
+
+    [RelayCommand]
+    public async Task ConvertSingleFileAsync(ConverterCardViewModel? card)
+    {
+        if (card is null) return;
+        try
+        {
+            var source = await _fileDialogService.ShowOpenFileAsync([card.Converter.SourceExtension]);
+            if (string.IsNullOrWhiteSpace(source)) return;
+
+            var suggested = Path.ChangeExtension(Path.GetFileName(source), card.Converter.TargetExtension);
+            var dest = await _fileDialogService.ShowSaveFileAsync(suggested, card.Converter.TargetExtension);
+            if (string.IsNullOrWhiteSpace(dest)) return;
+
+            await RunCancellableJobAsync(
+                $"Converting {Path.GetFileName(source)} → {card.TargetBadge}",
+                async (progress, ct) =>
+                {
+                    var req = new ConversionRequest(
+                        source,
+                        dest,
+                        card.Converter.SourceExtension,
+                        card.Converter.TargetExtension);
+                    var subProgress = new Progress<double>(f => progress.Report(f));
+                    await card.Converter.ConvertAsync(req, subProgress, ct);
+                });
+
+            StatusMessage = $"Converted to {Path.GetFileName(dest)}";
+            if (File.Exists(dest) && _moduleRegistry.FindForFile(dest) is not null)
+                await OpenFileAsync(dest);
+        }
+        catch (OperationCanceledException)
+        {
+            StatusMessage = "Conversion cancelled";
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"Conversion failed: {ex.Message}";
+        }
+    }
+
+    [RelayCommand]
+    public async Task BatchConvertFolderAsync(ConverterCardViewModel? card)
+    {
+        if (card is null) return;
+        try
+        {
+            var folder = await _fileDialogService.ShowOpenFolderAsync(
+                $"Select Folder of {card.SourceBadge} Files to Convert to {card.TargetBadge}");
+            if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder))
+                return;
+
+            var srcExt = card.Converter.SourceExtension;
+            var files = Directory.EnumerateFiles(folder, $"*{srcExt}", SearchOption.TopDirectoryOnly)
+                .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            if (files.Count == 0)
+            {
+                StatusMessage = $"No {srcExt} files found in {Path.GetFileName(folder)}";
+                return;
+            }
+
+            var outDir = Path.Combine(folder, $"converted_{card.TargetBadge.ToLowerInvariant()}");
+            Directory.CreateDirectory(outDir);
+
+            var succeeded = 0;
+            var failed = 0;
+            await RunCancellableJobAsync(
+                $"Batch converting {files.Count} {card.SourceBadge} → {card.TargetBadge}",
+                async (progress, ct) =>
+                {
+                    for (var i = 0; i < files.Count; i++)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        var src = files[i];
+                        var dest = Path.Combine(outDir, Path.ChangeExtension(Path.GetFileName(src), card.Converter.TargetExtension));
+                        try
+                        {
+                            var req = new ConversionRequest(src, dest, srcExt, card.Converter.TargetExtension);
+                            await card.Converter.ConvertAsync(req, null, ct);
+                            succeeded++;
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            throw;
+                        }
+                        catch
+                        {
+                            failed++;
+                        }
+                        progress.Report((double)(i + 1) / files.Count);
+                    }
+                });
+
+            StatusMessage = failed == 0
+                ? $"Batch converted {succeeded} file{(succeeded == 1 ? "" : "s")} into {Path.GetFileName(outDir)}"
+                : $"Batch finished: {succeeded} converted, {failed} failed — output in {Path.GetFileName(outDir)}";
+        }
+        catch (OperationCanceledException)
+        {
+            StatusMessage = "Batch conversion cancelled";
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"Batch conversion failed: {ex.Message}";
+        }
+    }
+
+    [RelayCommand]
+    public void CancelActiveJob()
+    {
+        try
+        {
+            _activeJobCts?.Cancel();
+            StatusMessage = "Cancelling background task…";
+        }
+        catch
+        {
+            // ignore
+        }
+    }
+
+    private async Task RunCancellableJobAsync(string title, Func<IProgress<double?>, CancellationToken, Task> work)
+    {
+        _activeJobCts?.Dispose();
+        _activeJobCts = new CancellationTokenSource();
+        CanCancelActiveJob = true;
+        IsBusy = true;
+        try
+        {
+            await _jobService.RunAsync(title, work, _activeJobCts.Token);
+        }
+        finally
+        {
+            CanCancelActiveJob = false;
+            IsBusy = false;
+            _activeJobCts.Dispose();
+            _activeJobCts = null;
+        }
     }
 
     [RelayCommand]
@@ -291,14 +1004,22 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 ActiveTab = tab;
                 await SaveActiveAsync();
                 if (tab.IsDirty)
-                    return false; // user cancelled Save As or save failed
+                    return false;
             }
         }
 
-        // Re-query index after async prompts in case the tab collection changed.
         index = Tabs.IndexOf(tab);
         if (index < 0)
             return true;
+
+        if (!tab.IsHome && !string.IsNullOrWhiteSpace(tab.FilePath))
+        {
+            _closedFileHistory.Push(tab.FilePath);
+            OnPropertyChanged(nameof(CanReopenClosedTab));
+        }
+
+        if (ReferenceEquals(SecondaryTab, tab))
+            SecondaryTab = null;
 
         Tabs.RemoveAt(index);
         if (ReferenceEquals(ActiveTab, tab))
@@ -326,11 +1047,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
             return;
         }
 
-        // If already on the initial empty welcome screen (0 tabs), stay there.
         if (Tabs.Count == 0)
             return;
 
-        var homeTab = new DocumentTabViewModel(new HomeDocumentSession(), new Avalonia.Controls.Border());
+        var homeTab = new DocumentTabViewModel(new HomeDocumentSession(), new Border());
         Tabs.Add(homeTab);
         ActiveTab = homeTab;
         NotifyTabCollectionState();
@@ -442,7 +1162,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
             {
                 var pathToDelete = payload.PdfFilePath;
                 lock (_tempPrintFiles) _tempPrintFiles.Add(pathToDelete);
-                // Delay cleanup so the OS print spooler / viewer finishes reading the temp PDF.
                 _ = Task.Run(async () =>
                 {
                     await Task.Delay(TimeSpan.FromMinutes(2));
@@ -486,12 +1205,22 @@ public sealed partial class MainWindowViewModel : ObservableObject
             new("file.sampleDiff", "Open Sample Code Diff", "File", null, _ => { OpenSampleDiff(); return Task.CompletedTask; }, () => NewDiffFactory is not null),
             new("file.save", "Save", "File", "Ctrl+S", _ => SaveActiveAsync(), () => ActiveTab?.Session.CanSave == true),
             new("file.saveAs", "Save As...", "File", "Ctrl+Shift+S", _ => SaveActiveAsAsync(), () => ActiveTab?.Session.CanSave == true),
+            new("file.saveTemplate", "Save Active Document as Template", "File", null, _ => SaveActiveAsTemplateAsync(), () => ActiveTab is { IsHome: false } && _settingsService is not null),
             new("file.print", "Print...", "File", "Ctrl+P", _ => PrintActiveAsync(), () => ActiveTab?.Session.CanPrint == true),
+            new("file.reveal", "Reveal Active File in Explorer", "File", null, _ => { RevealInExplorer(ActiveTab); return Task.CompletedTask; }, () => CanSaveAsTemplate),
             new("file.close", "Close Active Tab", "File", "Ctrl+W", _ => CloseTabAsync(ActiveTab), () => ActiveTab is not null),
+            new("file.reopenClosed", "Reopen Last Closed Tab", "File", "Ctrl+Shift+T", _ => ReopenLastClosedTabAsync(), () => CanReopenClosedTab),
+            new("file.convertHub", "Open Universal Convert & Batch Hub", "Tools", null, _ => { OpenHomeTab(); SelectHomeSection("Convert"); return Task.CompletedTask; }),
             new("edit.undo", "Undo", "Edit", "Ctrl+Z", _ => { Undo(); return Task.CompletedTask; }, () => ActiveTab?.Session.CommandHistory.CanUndo == true),
             new("edit.redo", "Redo", "Edit", "Ctrl+Y", _ => { Redo(); return Task.CompletedTask; }, () => ActiveTab?.Session.CommandHistory.CanRedo == true),
+            new("view.split", IsSplitViewOpen ? "Close Side-by-Side Split View" : "Toggle Side-by-Side Split View", "View", "Ctrl+\\", _ => { ToggleSplitView(); return Task.CompletedTask; }, () => HasOpenTabs),
+            new("view.swapSplit", "Swap Split View Panes", "View", null, _ => { SwapSplitPanes(); return Task.CompletedTask; }, () => IsSplitViewOpen),
+            new("view.pinTab", ActiveTab?.IsPinned == true ? "Unpin Active Tab" : "Pin Active Tab", "View", null, _ => { TogglePinTab(ActiveTab); return Task.CompletedTask; }, () => HasOpenTabs),
+            new("view.nextTab", "Switch to Next Tab", "View", "Ctrl+Tab", _ => { SelectNextTab(); return Task.CompletedTask; }, () => Tabs.Count > 1),
+            new("view.prevTab", "Switch to Previous Tab", "View", "Ctrl+Shift+Tab", _ => { SelectPreviousTab(); return Task.CompletedTask; }, () => Tabs.Count > 1),
+            new("view.settings", "Open Folio Settings", "View", "Ctrl+,", _ => { ToggleSettings(); return Task.CompletedTask; }),
             new("view.theme", $"Switch to {(IsDarkTheme ? "Light" : "Dark")} Theme", "View", null, _ => { ToggleTheme(); return Task.CompletedTask; }),
-            new("file.clearRecent", "Clear Recent Files", "File", null, _ => { _recentFilesService.Clear(); RefreshRecentFiles(); return Task.CompletedTask; }, () => RecentFiles.Count > 0)
+            new("file.clearRecent", "Clear Recent Files", "File", null, _ => { ClearRecentFiles(); return Task.CompletedTask; }, () => RecentFiles.Count > 0)
         };
 
         if (ActiveTab?.Content.DataContext is ISessionCommandContributor contributor)
@@ -519,8 +1248,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             IsBusy = true;
             await _jobService.RunAsync($"Saving {tab.Title}...", (_, ct) => tab.Session.SaveAsync(ct));
+            tab.RefreshFileTimestamp();
             StatusMessage = $"Saved {tab.Title}";
             OnPropertyChanged(nameof(WindowTitle));
+            OnPropertyChanged(nameof(HasExternalFileChange));
         }
         catch (Exception ex)
         {
@@ -575,10 +1306,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             IsBusy = true;
             await _jobService.RunAsync($"Saving {Path.GetFileName(dest)}...", (_, ct) => tab.Session.SaveAsAsync(dest, ct));
+            tab.RefreshFileTimestamp();
             _recentFilesService.RecordOpened(dest);
             RefreshRecentFiles();
             StatusMessage = $"Saved {Path.GetFileName(dest)}";
             OnPropertyChanged(nameof(WindowTitle));
+            OnPropertyChanged(nameof(CanSaveAsTemplate));
         }
         catch (Exception ex)
         {
@@ -612,6 +1345,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     public async Task CloseAllTabsAsync()
     {
+        _autosaveTimer?.Stop();
+        _autosaveTimer = null;
+
+        SecondaryTab = null;
         var snapshot = Tabs.ToList();
         Tabs.Clear();
         ActiveTab = null;
@@ -632,6 +1369,47 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
 
         NotifyTabCollectionState();
+    }
+
+    public void Dispose()
+    {
+        _autosaveTimer?.Stop();
+        _autosaveTimer = null;
+        _activeJobCts?.Dispose();
+        _activeJobCts = null;
+    }
+
+    private void RefreshConverters()
+    {
+        AvailableConverters.Clear();
+        if (_conversionRegistry is null)
+            return;
+
+        foreach (var conv in _conversionRegistry.GetAll())
+        {
+            var src = conv.SourceExtension.TrimStart('.').ToUpperInvariant();
+            var dst = conv.TargetExtension.TrimStart('.').ToUpperInvariant();
+            AvailableConverters.Add(new ConverterCardViewModel(
+                conv,
+                src,
+                dst,
+                conv.DisplayName,
+                $"Convert {conv.SourceExtension} files to {conv.TargetExtension} — single file or entire folder"));
+        }
+
+        OnPropertyChanged(nameof(HasConverters));
+    }
+
+    private void RefreshUserTemplates()
+    {
+        UserTemplates.Clear();
+        if (_settingsService is null)
+            return;
+
+        foreach (var entry in _settingsService.GetUserTemplates())
+            UserTemplates.Add(entry);
+
+        OnPropertyChanged(nameof(HasUserTemplates));
     }
 
     private void RefreshRecentFiles()
@@ -668,7 +1446,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
         OnPropertyChanged(nameof(HasOpenTabs));
         OnPropertyChanged(nameof(ShowWelcome));
         OnPropertyChanged(nameof(CanPrintActive));
+        OnPropertyChanged(nameof(CanSaveAsTemplate));
+        OnPropertyChanged(nameof(IsSplitViewOpen));
+        OnPropertyChanged(nameof(SecondaryContent));
         OnPropertyChanged(nameof(WindowTitle));
+        OnPropertyChanged(nameof(HasExternalFileChange));
     }
 
     private void OnJobProgressChanged(object? sender, JobProgress progress)
@@ -677,13 +1459,22 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             if (!progress.IsCompleted)
             {
-                StatusMessage = progress.Fraction is { } f
-                    ? $"{progress.Title} ({f:P0})"
+                HasActiveJob = true;
+                ActiveJobTitle = progress.Title;
+                IsActiveJobIndeterminate = progress.Fraction is null;
+                ActiveJobPercent = progress.Fraction is { } f ? Math.Clamp(f * 100.0, 0, 100) : 0;
+                StatusMessage = progress.Fraction is { } frac
+                    ? $"{progress.Title} ({frac:P0})"
                     : progress.Title;
             }
-            else if (progress.ErrorMessage is not null)
+            else
             {
-                StatusMessage = $"Error: {progress.ErrorMessage}";
+                HasActiveJob = false;
+                ActiveJobTitle = string.Empty;
+                ActiveJobPercent = 0;
+                IsActiveJobIndeterminate = true;
+                if (progress.ErrorMessage is not null)
+                    StatusMessage = $"Error: {progress.ErrorMessage}";
             }
         }
 

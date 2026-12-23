@@ -22,9 +22,20 @@ public static class DocToHtmlExporter
         {
             switch (b)
             {
+                case FrontmatterBlock fm:
+                    sb.AppendLine("<div style=\"background:#f1f5f9;border-radius:8px;padding:10px 14px;margin-bottom:16px;font-size:.88em;color:#475569\">");
+                    sb.AppendLine(string.Join(" &middot; ", fm.Fields.Select(f => $"<strong>{WebUtility.HtmlEncode(f.Key)}:</strong> {WebUtility.HtmlEncode(f.Value)}")));
+                    sb.AppendLine("</div>");
+                    break;
                 case HeadingBlock h: sb.AppendLine(inv, $"<h{h.Level}>{RenderInlines(h.Inlines)}</h{h.Level}>"); break;
                 case ParagraphBlock p: sb.AppendLine(inv, $"<p>{RenderInlines(p.Inlines)}</p>"); break;
                 case QuoteBlock q: sb.AppendLine(inv, $"<blockquote>{RenderInlines(q.Inlines)}</blockquote>"); break;
+                case CalloutBlock cb:
+                    sb.AppendLine(inv, $"<blockquote style=\"border-left-width:4px\"><strong>{WebUtility.HtmlEncode(cb.Kind)}</strong><br>{RenderInlines(cb.Inlines)}</blockquote>");
+                    break;
+                case FootnoteDefinitionBlock fn:
+                    sb.AppendLine(inv, $"<p style=\"font-size:.88em;color:#64748b\"><sup>[{WebUtility.HtmlEncode(fn.Id)}]</sup> {RenderInlines(fn.Inlines)}</p>");
+                    break;
                 case BulletListBlock bl:
                     sb.AppendLine("<ul>");
                     foreach (var it in bl.Items) sb.AppendLine(inv, $"<li>{RenderInlines(it)}</li>");
@@ -107,9 +118,12 @@ public static class DocToHtmlExporter
                 TextInline t => WebUtility.HtmlEncode(t.Text),
                 BoldInline b => $"<strong>{WebUtility.HtmlEncode(b.Text)}</strong>",
                 ItalicInline it => $"<em>{WebUtility.HtmlEncode(it.Text)}</em>",
+                BoldItalicInline bi => $"<strong><em>{WebUtility.HtmlEncode(bi.Text)}</em></strong>",
                 StrikethroughInline st => $"<del>{WebUtility.HtmlEncode(st.Text)}</del>",
                 CodeInline c => $"<code>{WebUtility.HtmlEncode(c.Text)}</code>",
                 LinkInline lk => $"<a href=\"{WebUtility.HtmlEncode(SanitizeHref(lk.Url))}\">{WebUtility.HtmlEncode(lk.Text)}</a>",
+                WikiLinkInline wl => $"<a href=\"#{WebUtility.HtmlEncode(wl.Target)}\">{WebUtility.HtmlEncode(wl.Display)}</a>",
+                FootnoteRefInline fn => $"<sup>[{WebUtility.HtmlEncode(fn.Id)}]</sup>",
                 _ => string.Empty
             });
         }

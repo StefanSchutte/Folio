@@ -27,4 +27,5 @@ public interface IConversionRegistry
     void Register(IDocumentConverter converter);
     IDocumentConverter? Find(string sourceExtension, string targetExtension);
     IReadOnlyList<IDocumentConverter> GetTargetsFor(string sourceExtension);
+    IReadOnlyList<IDocumentConverter> GetAll();
 }

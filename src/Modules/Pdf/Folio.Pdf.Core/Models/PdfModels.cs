@@ -48,6 +48,26 @@ public sealed record PdfBatesOptions(
     int StartNumber = 1,
     int Digits = 6);
 
+public sealed record PdfHeaderFooterOptions(
+    string LeftHeader = "",
+    string CenterHeader = "",
+    string RightHeader = "",
+    string LeftFooter = "",
+    string CenterFooter = "",
+    string RightFooter = "",
+    double FontSize = 9.0)
+{
+    public bool IsEmpty =>
+        string.IsNullOrWhiteSpace(LeftHeader) && string.IsNullOrWhiteSpace(CenterHeader) && string.IsNullOrWhiteSpace(RightHeader) &&
+        string.IsNullOrWhiteSpace(LeftFooter) && string.IsNullOrWhiteSpace(CenterFooter) && string.IsNullOrWhiteSpace(RightFooter);
+}
+
+public sealed record PdfTextSelectionResult(
+    string PageId,
+    string Text,
+    IReadOnlyList<NormalizedRect> Rects,
+    NormalizedRect BoundingRect);
+
 public sealed record PdfBatchPipelineOptions(
     bool Optimize = true,
     string? WatermarkText = null,
@@ -167,7 +187,8 @@ public sealed record PdfPageInfo(
     int RotationDegrees = 0,
     string? SourceFilePath = null,
     string? PageId = null,
-    NormalizedRect? CropBox = null)
+    NormalizedRect? CropBox = null,
+    bool IsBlankPage = false)
 {
     public string Id { get; init; } = PageId ?? Guid.NewGuid().ToString("N");
 
@@ -268,6 +289,7 @@ public sealed class PdfDocumentModel
     public List<PdfFormFieldInfo> FormFields { get; } = [];
     public PdfWatermarkOptions? Watermark { get; set; }
     public PdfBatesOptions? Bates { get; set; }
+    public PdfHeaderFooterOptions? HeaderFooter { get; set; }
     public bool AddPageNumbers { get; set; }
     public string? UserPassword { get; set; }
     public string? OwnerPassword { get; set; }

@@ -12,5 +12,7 @@ public enum PdfEditTool
     Whiteout,
     Crop,
     Stamp,
-    Redact
+    Redact,
+    TextSelect,
+    Measure
 }

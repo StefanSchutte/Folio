@@ -11,15 +11,15 @@ namespace Folio.Sheets.UI.Controls;
 
 /// <summary>
 /// High-performance, virtualized spreadsheet grid drawn directly with Avalonia's DrawingContext.
-/// Renders only visible cells with frozen A-Z column headers and 1-N row headers.
+/// Supports dynamic grid bounds past A-Z (AA..ZZ), working drag-to-AutoFill handle, row-collapsing AutoFilter,
+/// styled frozen rows &amp; columns, AutoFit column dividers, row height resizing, header full-row/col selection,
+/// Shift+Arrow range extension, Ctrl+Arrow jump, and in-cell Data Validation indicators.
 /// </summary>
 public sealed class SheetGridControl : Control, ICustomHitTest
 {
-    public const int TotalRows = 500;
-    public const int TotalColumns = 26;
-    public const double RowHeaderWidth = 48;
+    public const double RowHeaderWidth = 50;
     public const double ColHeaderHeight = 28;
-    public const double RowHeight = 28;
+    public const double DefaultRowHeight = 28;
     private const double FirstColWidth = 176;
     private const double DefaultColWidth = 120;
 
@@ -68,15 +68,24 @@ public sealed class SheetGridControl : Control, ICustomHitTest
     public static readonly StyledProperty<IBrush?> ErrorBrushProperty =
         AvaloniaProperty.Register<SheetGridControl, IBrush?>(nameof(ErrorBrush));
 
-    private readonly double[] _colWidths;
+    private readonly List<double> _colWidths = [];
+    private readonly Dictionary<int, double> _rowHeights = [];
+    private int _totalRows = 1000;
+    private int _totalColumns = 52; // A..AZ default, auto-expands dynamically
+
     private double _scrollX;
     private double _scrollY;
     private bool _isSelectingRange;
+    private bool _isAutoFilling;
+    private CellRange _autoFillTarget;
     private int _resizingCol = -1;
-    private double _resizeStartX;
-    private double _resizeStartWidth;
+    private int _resizingRow = -1;
+    private double _resizeStartCoord;
+    private double _resizeStartSize;
     private DateTime _lastClickUtc;
     private CellAddress _lastClickCell = new(-1, -1);
+    private DateTime _lastColEdgeClickUtc;
+    private int _lastColEdgeIndex = -1;
 
     static SheetGridControl()
     {
@@ -100,17 +109,22 @@ public sealed class SheetGridControl : Control, ICustomHitTest
 
     public SheetGridControl()
     {
-        _colWidths = new double[TotalColumns];
-        _colWidths[0] = FirstColWidth;
-        for (var i = 1; i < TotalColumns; i++) _colWidths[i] = DefaultColWidth;
+        EnsureCapacity(_totalRows, _totalColumns);
         Focusable = true;
         ClipToBounds = true;
     }
 
+    public int TotalRows => _totalRows;
+    public int TotalColumns => _totalColumns;
+
     public event EventHandler<CellAddress>? CellSelected;
     public event EventHandler<CellRange>? SelectionChanged;
     public event EventHandler<(CellAddress Cell, Rect Bounds, string? InitialChar)>? EditRequested;
-    public event EventHandler<CellAddress>? ClearCellRequested;
+    public event EventHandler<CellRange>? ClearRangeRequested;
+    public event EventHandler<(CellRange Source, CellRange Target)>? AutoFillRequested;
+    public event EventHandler<CellAddress>? FormulaReferenceClicked;
+
+    public bool IsFormulaReferencePickMode { get; set; }
 
     public SheetModel? Model { get => GetValue(ModelProperty); set => SetValue(ModelProperty, value); }
     public CellAddress SelectedCell { get => GetValue(SelectedCellProperty); set => SetValue(SelectedCellProperty, value); }
@@ -130,14 +144,47 @@ public sealed class SheetGridControl : Control, ICustomHitTest
 
     public bool HitTest(Point point) => new Rect(Bounds.Size).Contains(point);
 
-    public double GetColumnWidth(int col) => col >= 0 && col < TotalColumns ? _colWidths[col] : DefaultColWidth;
+    private void EnsureCapacity(int rows, int cols)
+    {
+        if (rows > _totalRows) _totalRows = rows;
+        if (cols > _totalColumns) _totalColumns = cols;
+        while (_colWidths.Count < _totalColumns)
+            _colWidths.Add(_colWidths.Count == 0 ? FirstColWidth : DefaultColWidth);
+    }
+
+    private void SyncCapacityFromModel()
+    {
+        if (Model is null) return;
+        var (maxR, maxC) = Model.GetUsedBounds();
+        if (maxR + 100 > _totalRows || maxC + 16 > _totalColumns)
+            EnsureCapacity(Math.Max(_totalRows, maxR + 100), Math.Max(_totalColumns, maxC + 16));
+    }
+
+    public double GetColumnWidth(int col) => col >= 0 && col < _colWidths.Count ? _colWidths[col] : DefaultColWidth;
+    public double GetRowHeight(int row) => _rowHeights.TryGetValue(row, out var h) ? h : DefaultRowHeight;
+
+    private bool IsRowHidden(int row) => HiddenRows is { Count: > 0 } h && h.Contains(row);
 
     public double GetColumnLeft(int col)
     {
         double sum = 0;
-        var lim = Math.Min(col, TotalColumns);
+        var lim = Math.Min(col, _colWidths.Count);
         for (var i = 0; i < lim; i++) sum += _colWidths[i];
         return sum;
+    }
+
+    private double GetRowTop(int row)
+    {
+        if (HiddenRows is null or { Count: 0 } && _rowHeights.Count == 0)
+            return row * DefaultRowHeight;
+
+        double y = 0;
+        for (var r = 0; r < row && r < _totalRows; r++)
+        {
+            if (IsRowHidden(r)) continue;
+            y += GetRowHeight(r);
+        }
+        return y;
     }
 
     public double TotalContentWidth
@@ -145,55 +192,132 @@ public sealed class SheetGridControl : Control, ICustomHitTest
         get
         {
             double sum = 0;
-            for (var i = 0; i < TotalColumns; i++) sum += _colWidths[i];
+            for (var i = 0; i < _colWidths.Count; i++) sum += _colWidths[i];
             return sum;
         }
     }
 
-    public static double TotalContentHeight => TotalRows * RowHeight;
+    public double TotalContentHeight
+    {
+        get
+        {
+            if (HiddenRows is null or { Count: 0 } && _rowHeights.Count == 0)
+                return _totalRows * DefaultRowHeight;
+            var hiddenCount = HiddenRows?.Count ?? 0;
+            double extra = 0;
+            foreach (var (r, h) in _rowHeights)
+            {
+                if (!IsRowHidden(r)) extra += h - DefaultRowHeight;
+            }
+            return Math.Max(DefaultRowHeight, (_totalRows - hiddenCount) * DefaultRowHeight + extra);
+        }
+    }
+
+    private int ColumnFromScreenX(double screenX)
+    {
+        var freezeCols = Math.Clamp(FreezeColumns, 0, _totalColumns);
+        if (freezeCols > 0 && _scrollX > 0)
+        {
+            var freezeW = GetColumnLeft(freezeCols);
+            if (screenX - RowHeaderWidth < freezeW)
+                return ColumnFromContentX(screenX - RowHeaderWidth);
+        }
+        return ColumnFromContentX(screenX - RowHeaderWidth + _scrollX);
+    }
 
     private int ColumnFromContentX(double contentX)
     {
         double acc = 0;
-        for (var c = 0; c < TotalColumns; c++)
+        for (var c = 0; c < _totalColumns; c++)
         {
-            acc += _colWidths[c];
+            acc += GetColumnWidth(c);
             if (contentX < acc) return c;
         }
-        return TotalColumns - 1;
+        return _totalColumns - 1;
+    }
+
+    private int RowFromScreenY(double screenY)
+    {
+        if (FreezeTopRow && !IsRowHidden(0) && screenY < ColHeaderHeight + GetRowHeight(0))
+            return 0;
+
+        var contentY = Math.Max(0, screenY - ColHeaderHeight + _scrollY);
+        if (HiddenRows is null or { Count: 0 } && _rowHeights.Count == 0)
+            return Math.Clamp((int)(contentY / DefaultRowHeight), 0, _totalRows - 1);
+
+        double acc = 0;
+        for (var r = 0; r < _totalRows; r++)
+        {
+            if (IsRowHidden(r)) continue;
+            var rh = GetRowHeight(r);
+            if (contentY < acc + rh) return r;
+            acc += rh;
+        }
+        return _totalRows - 1;
     }
 
     private int HitTestColumnResizeEdge(Point pos)
     {
         if (pos.Y < 0 || pos.Y > ColHeaderHeight || pos.X < RowHeaderWidth) return -1;
-        var contentX = pos.X - RowHeaderWidth + _scrollX;
+        var freezeCols = Math.Clamp(FreezeColumns, 0, _totalColumns);
         double acc = 0;
-        for (var c = 0; c < TotalColumns; c++)
+        for (var c = 0; c < _totalColumns; c++)
         {
-            acc += _colWidths[c];
-            if (Math.Abs(contentX - acc) <= 5.0)
+            acc += GetColumnWidth(c);
+            var edgeScreenX = (c < freezeCols && _scrollX > 0)
+                ? RowHeaderWidth + acc
+                : RowHeaderWidth + acc - _scrollX;
+            if (Math.Abs(pos.X - edgeScreenX) <= 5.0)
                 return c;
         }
         return -1;
     }
 
+    private int HitTestRowResizeEdge(Point pos)
+    {
+        if (pos.X < 0 || pos.X > RowHeaderWidth || pos.Y < ColHeaderHeight) return -1;
+        var r = RowFromScreenY(pos.Y);
+        var screenBottom = ColHeaderHeight + GetRowTop(r) + GetRowHeight(r) - _scrollY;
+        if (FreezeTopRow && r == 0 && _scrollY > 0) screenBottom = ColHeaderHeight + GetRowHeight(0);
+        return Math.Abs(pos.Y - screenBottom) <= 4.5 ? r : -1;
+    }
+
+    private bool HitTestFillHandle(Point pos)
+    {
+        var rect = GetSelectionScreenRect();
+        var handle = new Rect(rect.Right - 6, rect.Bottom - 6, 12, 12);
+        return handle.Contains(pos);
+    }
+
     public Rect GetCellScreenRect(CellAddress cell)
     {
-        var x = RowHeaderWidth + GetColumnLeft(cell.Column) - _scrollX;
+        var freezeCols = Math.Clamp(FreezeColumns, 0, _totalColumns);
+        var x = (cell.Column < freezeCols && _scrollX > 0)
+            ? RowHeaderWidth + GetColumnLeft(cell.Column)
+            : RowHeaderWidth + GetColumnLeft(cell.Column) - _scrollX;
         var y = (FreezeTopRow && cell.Row == 0)
             ? ColHeaderHeight
-            : ColHeaderHeight + cell.Row * RowHeight - _scrollY;
-        return new Rect(x, y, GetColumnWidth(cell.Column), RowHeight);
+            : ColHeaderHeight + GetRowTop(cell.Row) - _scrollY;
+        return new Rect(x, y, GetColumnWidth(cell.Column), GetRowHeight(cell.Row));
+    }
+
+    private Rect GetSelectionScreenRect()
+    {
+        var norm = new CellRange(SelectedCell, SelectionEnd).Normalize();
+        var tl = GetCellScreenRect(norm.Start);
+        var br = GetCellScreenRect(norm.End);
+        return new Rect(tl.X, tl.Y, Math.Max(tl.Width, br.Right - tl.X), Math.Max(tl.Height, br.Bottom - tl.Y));
     }
 
     public void EnsureCellVisible(CellAddress cell)
     {
+        SyncCapacityFromModel();
         var viewW = Math.Max(1, Bounds.Width - RowHeaderWidth);
         var viewH = Math.Max(1, Bounds.Height - ColHeaderHeight);
         var left = GetColumnLeft(cell.Column);
         var right = left + GetColumnWidth(cell.Column);
-        var top = cell.Row * RowHeight;
-        var bottom = top + RowHeight;
+        var top = GetRowTop(cell.Row);
+        var bottom = top + GetRowHeight(cell.Row);
 
         if (left < _scrollX) _scrollX = left;
         else if (right > _scrollX + viewW) _scrollX = right - viewW;
@@ -205,22 +329,92 @@ public sealed class SheetGridControl : Control, ICustomHitTest
         InvalidateVisual();
     }
 
+    public void AutoFitColumn(int col)
+    {
+        if (Model is null || col < 0 || col >= _totalColumns) return;
+        var (maxR, _) = Model.GetUsedBounds();
+        var tf = new Typeface(FontFamily.Default, FontStyle.Normal, FontWeight.SemiBold);
+        double maxW = 64;
+        var limit = Math.Min(maxR, 300);
+        for (var r = 0; r <= limit; r++)
+        {
+            var txt = Model.GetFormattedValue(new CellAddress(r, col));
+            if (string.IsNullOrEmpty(txt)) continue;
+            var ft = new FormattedText(txt, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, tf, 12.5, Brushes.White);
+            if (ft.Width + 26 > maxW) maxW = ft.Width + 26;
+        }
+        _colWidths[col] = Math.Clamp(maxW, 64, 420);
+        InvalidateVisual();
+    }
+
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
         base.OnPointerPressed(e);
         Focus();
 
-        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+        var pt = e.GetCurrentPoint(this);
+        if (!pt.Properties.IsLeftButtonPressed)
             return;
 
+        SyncCapacityFromModel();
         var pos = e.GetPosition(this);
+
+        // 1. Column divider resize or double-click AutoFit
         var resizeCol = HitTestColumnResizeEdge(pos);
         if (resizeCol >= 0)
         {
+            var nowEdge = DateTime.UtcNow;
+            if (resizeCol == _lastColEdgeIndex && (nowEdge - _lastColEdgeClickUtc).TotalMilliseconds < 380)
+            {
+                AutoFitColumn(resizeCol);
+                _lastColEdgeIndex = -1;
+                e.Handled = true;
+                return;
+            }
+            _lastColEdgeIndex = resizeCol;
+            _lastColEdgeClickUtc = nowEdge;
             _resizingCol = resizeCol;
-            _resizeStartX = pos.X;
-            _resizeStartWidth = _colWidths[resizeCol];
+            _resizeStartCoord = pos.X;
+            _resizeStartSize = GetColumnWidth(resizeCol);
             e.Pointer.Capture(this);
+            e.Handled = true;
+            return;
+        }
+
+        // 2. Row divider resize
+        var resizeRow = HitTestRowResizeEdge(pos);
+        if (resizeRow >= 0)
+        {
+            _resizingRow = resizeRow;
+            _resizeStartCoord = pos.Y;
+            _resizeStartSize = GetRowHeight(resizeRow);
+            e.Pointer.Capture(this);
+            e.Handled = true;
+            return;
+        }
+
+        // 3. Column header click -> select whole used column
+        if (pos.Y < ColHeaderHeight && pos.X >= RowHeaderWidth)
+        {
+            var c = Math.Clamp(ColumnFromScreenX(pos.X), 0, _totalColumns - 1);
+            var maxR = Math.Max(15, Model?.GetUsedBounds().MaxRow ?? 15);
+            SelectedCell = new CellAddress(0, c);
+            SelectionEnd = new CellAddress(maxR, c);
+            CellSelected?.Invoke(this, SelectedCell);
+            SelectionChanged?.Invoke(this, new CellRange(SelectedCell, SelectionEnd));
+            e.Handled = true;
+            return;
+        }
+
+        // 4. Row header click -> select whole used row
+        if (pos.X < RowHeaderWidth && pos.Y >= ColHeaderHeight)
+        {
+            var r = Math.Clamp(RowFromScreenY(pos.Y), 0, _totalRows - 1);
+            var maxC = Math.Max(8, Model?.GetUsedBounds().MaxCol ?? 8);
+            SelectedCell = new CellAddress(r, 0);
+            SelectionEnd = new CellAddress(r, maxC);
+            CellSelected?.Invoke(this, SelectedCell);
+            SelectionChanged?.Invoke(this, new CellRange(SelectedCell, SelectionEnd));
             e.Handled = true;
             return;
         }
@@ -228,20 +422,41 @@ public sealed class SheetGridControl : Control, ICustomHitTest
         if (pos.X < RowHeaderWidth || pos.Y < ColHeaderHeight)
             return;
 
-        var contentX = pos.X - RowHeaderWidth + _scrollX;
-        var col = ColumnFromContentX(contentX);
-        var row = (FreezeTopRow && pos.Y < ColHeaderHeight + RowHeight)
-            ? 0
-            : (int)((pos.Y - ColHeaderHeight + _scrollY) / RowHeight);
-
-        if (col < 0 || col >= TotalColumns || row < 0 || row >= TotalRows)
+        // 5. Drag-to-AutoFill handle hit test
+        if (!IsFormulaReferencePickMode && HitTestFillHandle(pos))
+        {
+            _isAutoFilling = true;
+            _autoFillTarget = new CellRange(SelectedCell, SelectionEnd).Normalize();
+            e.Pointer.Capture(this);
+            e.Handled = true;
+            InvalidateVisual();
             return;
+        }
 
+        var col = Math.Clamp(ColumnFromScreenX(pos.X), 0, _totalColumns - 1);
+        var row = Math.Clamp(RowFromScreenY(pos.Y), 0, _totalRows - 1);
         var hit = new CellAddress(row, col);
+
+        // Point-and-click formula cell reference insertion!
+        if (IsFormulaReferencePickMode)
+        {
+            FormulaReferenceClicked?.Invoke(this, hit);
+            e.Handled = true;
+            return;
+        }
+
         var now = DateTime.UtcNow;
         var isDouble = hit == _lastClickCell && (now - _lastClickUtc).TotalMilliseconds < 380;
         _lastClickCell = hit;
         _lastClickUtc = now;
+
+        if (e.KeyModifiers.HasFlag(KeyModifiers.Shift))
+        {
+            SelectionEnd = hit;
+            SelectionChanged?.Invoke(this, new CellRange(SelectedCell, hit));
+            e.Handled = true;
+            return;
+        }
 
         SelectedCell = hit;
         SelectionEnd = hit;
@@ -259,24 +474,52 @@ public sealed class SheetGridControl : Control, ICustomHitTest
     {
         base.OnPointerMoved(e);
         var pos = e.GetPosition(this);
+
         if (_resizingCol >= 0)
         {
-            _colWidths[_resizingCol] = Math.Clamp(_resizeStartWidth + (pos.X - _resizeStartX), 44, 480);
+            _colWidths[_resizingCol] = Math.Clamp(_resizeStartSize + (pos.X - _resizeStartCoord), 44, 480);
+            InvalidateVisual();
+            return;
+        }
+
+        if (_resizingRow >= 0)
+        {
+            _rowHeights[_resizingRow] = Math.Clamp(_resizeStartSize + (pos.Y - _resizeStartCoord), 20, 180);
+            InvalidateVisual();
+            return;
+        }
+
+        if (_isAutoFilling)
+        {
+            var col = Math.Clamp(ColumnFromScreenX(pos.X), 0, _totalColumns - 1);
+            var row = Math.Clamp(RowFromScreenY(pos.Y), 0, _totalRows - 1);
+            var src = new CellRange(SelectedCell, SelectionEnd).Normalize();
+            var dRow = row > src.End.Row ? row - src.End.Row : (row < src.Start.Row ? src.Start.Row - row : 0);
+            var dCol = col > src.End.Column ? col - src.End.Column : (col < src.Start.Column ? src.Start.Column - col : 0);
+
+            _autoFillTarget = dRow >= dCol
+                ? new CellRange(new CellAddress(Math.Min(src.Start.Row, row), src.Start.Column), new CellAddress(Math.Max(src.End.Row, row), src.End.Column))
+                : new CellRange(new CellAddress(src.Start.Row, Math.Min(src.Start.Column, col)), new CellAddress(src.End.Row, Math.Max(src.End.Column, col)));
             InvalidateVisual();
             return;
         }
 
         if (!_isSelectingRange)
         {
-            Cursor = HitTestColumnResizeEdge(pos) >= 0 ? new Cursor(StandardCursorType.SizeWestEast) : Cursor.Default;
+            if (HitTestColumnResizeEdge(pos) >= 0)
+                Cursor = new Cursor(StandardCursorType.SizeWestEast);
+            else if (HitTestRowResizeEdge(pos) >= 0)
+                Cursor = new Cursor(StandardCursorType.SizeNorthSouth);
+            else if (HitTestFillHandle(pos))
+                Cursor = new Cursor(StandardCursorType.Cross);
+            else
+                Cursor = Cursor.Default;
             return;
         }
 
-        var contentX = Math.Max(0, pos.X - RowHeaderWidth + _scrollX);
-        var contentY = Math.Max(0, pos.Y - ColHeaderHeight + _scrollY);
-        var col = Math.Clamp(ColumnFromContentX(contentX), 0, TotalColumns - 1);
-        var row = Math.Clamp((int)(contentY / RowHeight), 0, TotalRows - 1);
-        var end = new CellAddress(row, col);
+        var sc = Math.Clamp(ColumnFromScreenX(pos.X), 0, _totalColumns - 1);
+        var sr = Math.Clamp(RowFromScreenY(pos.Y), 0, _totalRows - 1);
+        var end = new CellAddress(sr, sc);
         if (end != SelectionEnd)
         {
             SelectionEnd = end;
@@ -287,10 +530,22 @@ public sealed class SheetGridControl : Control, ICustomHitTest
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
         base.OnPointerReleased(e);
-        if (_resizingCol >= 0)
+        if (_resizingCol >= 0) { _resizingCol = -1; e.Pointer.Capture(null); return; }
+        if (_resizingRow >= 0) { _resizingRow = -1; e.Pointer.Capture(null); return; }
+        if (_isAutoFilling)
         {
-            _resizingCol = -1;
+            _isAutoFilling = false;
             e.Pointer.Capture(null);
+            var src = new CellRange(SelectedCell, SelectionEnd).Normalize();
+            var dst = _autoFillTarget.Normalize();
+            if (dst != src)
+            {
+                AutoFillRequested?.Invoke(this, (src, dst));
+                SelectedCell = dst.Start;
+                SelectionEnd = dst.End;
+                SelectionChanged?.Invoke(this, dst);
+            }
+            InvalidateVisual();
             return;
         }
         if (_isSelectingRange)
@@ -315,46 +570,129 @@ public sealed class SheetGridControl : Control, ICustomHitTest
         e.Handled = true;
     }
 
+    private CellAddress JumpEdge(CellAddress start, int dr, int dc)
+    {
+        if (Model is null) return start;
+        var r = start.Row;
+        var c = start.Column;
+        var hasVal = !string.IsNullOrEmpty(Model.GetRaw(start));
+        var (maxR, maxC) = Model.GetUsedBounds();
+        var limR = Math.Max(maxR, r);
+        var limC = Math.Max(maxC, c);
+
+        int nr = r + dr, nc = c + dc;
+        if (nr < 0 || nr >= _totalRows || nc < 0 || nc >= _totalColumns) return start;
+        var nextHasVal = !string.IsNullOrEmpty(Model.GetRaw(new CellAddress(nr, nc)));
+
+        if (hasVal && nextHasVal)
+        {
+            while (nr + dr >= 0 && nr + dr <= limR && nc + dc >= 0 && nc + dc <= limC &&
+                   !string.IsNullOrEmpty(Model.GetRaw(new CellAddress(nr + dr, nc + dc))))
+            {
+                nr += dr;
+                nc += dc;
+            }
+            return new CellAddress(nr, nc);
+        }
+        else
+        {
+            while (nr >= 0 && nr <= limR && nc >= 0 && nc <= limC &&
+                   string.IsNullOrEmpty(Model.GetRaw(new CellAddress(nr, nc))))
+            {
+                nr += dr;
+                nc += dc;
+            }
+            return new CellAddress(Math.Clamp(nr, 0, Math.Max(0, limR)), Math.Clamp(nc, 0, Math.Max(0, limC)));
+        }
+    }
+
+    private int NextVisibleRow(int fromRow, int dir)
+    {
+        var r = fromRow + dir;
+        while (r >= 0 && r < _totalRows && IsRowHidden(r)) r += dir;
+        return Math.Clamp(r, 0, _totalRows - 1);
+    }
+
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
         var ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Meta);
+        var shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
+
+        if (ctrl && e.Key is Key.Up or Key.Down or Key.Left or Key.Right)
+        {
+            var anchor = shift ? SelectionEnd : SelectedCell;
+            var jumped = e.Key switch
+            {
+                Key.Up => JumpEdge(anchor, -1, 0),
+                Key.Down => JumpEdge(anchor, 1, 0),
+                Key.Left => JumpEdge(anchor, 0, -1),
+                Key.Right => JumpEdge(anchor, 0, 1),
+                _ => anchor
+            };
+            if (shift)
+            {
+                SelectionEnd = jumped;
+                EnsureCellVisible(jumped);
+                SelectionChanged?.Invoke(this, new CellRange(SelectedCell, jumped));
+            }
+            else
+            {
+                SelectedCell = jumped;
+                SelectionEnd = jumped;
+                EnsureCellVisible(jumped);
+                CellSelected?.Invoke(this, jumped);
+                SelectionChanged?.Invoke(this, new CellRange(jumped, jumped));
+            }
+            e.Handled = true;
+            return;
+        }
+
         if (ctrl) return;
 
-        var cur = SelectedCell;
+        var cur = shift ? SelectionEnd : SelectedCell;
         CellAddress? next = e.Key switch
         {
-            Key.Up => new CellAddress(Math.Max(0, cur.Row - 1), cur.Column),
-            Key.Down => new CellAddress(Math.Min(TotalRows - 1, cur.Row + 1), cur.Column),
+            Key.Up => new CellAddress(NextVisibleRow(cur.Row, -1), cur.Column),
+            Key.Down => new CellAddress(NextVisibleRow(cur.Row, +1), cur.Column),
             Key.Left => new CellAddress(cur.Row, Math.Max(0, cur.Column - 1)),
-            Key.Right => new CellAddress(cur.Row, Math.Min(TotalColumns - 1, cur.Column + 1)),
-            Key.Tab when e.KeyModifiers.HasFlag(KeyModifiers.Shift) => new CellAddress(cur.Row, Math.Max(0, cur.Column - 1)),
-            Key.Tab => new CellAddress(cur.Row, Math.Min(TotalColumns - 1, cur.Column + 1)),
-            Key.Enter => new CellAddress(Math.Min(TotalRows - 1, cur.Row + 1), cur.Column),
+            Key.Right => new CellAddress(cur.Row, Math.Min(_totalColumns - 1, cur.Column + 1)),
+            Key.Tab when shift => new CellAddress(SelectedCell.Row, Math.Max(0, SelectedCell.Column - 1)),
+            Key.Tab => new CellAddress(SelectedCell.Row, Math.Min(_totalColumns - 1, SelectedCell.Column + 1)),
+            Key.Enter => new CellAddress(NextVisibleRow(SelectedCell.Row, +1), SelectedCell.Column),
             _ => null
         };
 
         if (next is { } target)
         {
-            SelectedCell = target;
-            SelectionEnd = target;
-            EnsureCellVisible(target);
-            CellSelected?.Invoke(this, target);
-            SelectionChanged?.Invoke(this, new CellRange(target, target));
+            if (shift && e.Key is Key.Up or Key.Down or Key.Left or Key.Right)
+            {
+                SelectionEnd = target;
+                EnsureCellVisible(target);
+                SelectionChanged?.Invoke(this, new CellRange(SelectedCell, target));
+            }
+            else
+            {
+                SelectedCell = target;
+                SelectionEnd = target;
+                EnsureCellVisible(target);
+                CellSelected?.Invoke(this, target);
+                SelectionChanged?.Invoke(this, new CellRange(target, target));
+            }
             e.Handled = true;
             return;
         }
 
         if (e.Key == Key.F2)
         {
-            EditRequested?.Invoke(this, (cur, GetCellScreenRect(cur), null));
+            EditRequested?.Invoke(this, (SelectedCell, GetCellScreenRect(SelectedCell), null));
             e.Handled = true;
             return;
         }
 
         if (e.Key is Key.Delete or Key.Back)
         {
-            ClearCellRequested?.Invoke(this, cur);
+            ClearRangeRequested?.Invoke(this, new CellRange(SelectedCell, SelectionEnd).Normalize());
             e.Handled = true;
         }
     }
@@ -379,6 +717,7 @@ public sealed class SheetGridControl : Control, ICustomHitTest
 
     public override void Render(DrawingContext context)
     {
+        SyncCapacityFromModel();
         var w = Bounds.Width;
         var h = Bounds.Height;
         if (w <= RowHeaderWidth || h <= ColHeaderHeight)
@@ -396,293 +735,357 @@ public sealed class SheetGridControl : Control, ICustomHitTest
 
         context.DrawRectangle(bg, null, new Rect(0, 0, w, h));
 
-        var firstRow = Math.Max(0, (int)(_scrollY / RowHeight));
-        var lastRow = Math.Min(TotalRows - 1, (int)((_scrollY + h - ColHeaderHeight) / RowHeight) + 1);
-        var firstCol = Math.Clamp(ColumnFromContentX(_scrollX), 0, TotalColumns - 1);
+        // Build list of visible rows on screen (collapsing hidden AutoFilter rows!)
+        var visibleScreenRows = new List<(int Row, double Y, double Height, bool HasHiddenGapAbove)>();
+        {
+            double accY = 0;
+            var prevRow = -1;
+            for (var r = 0; r < _totalRows; r++)
+            {
+                if (IsRowHidden(r)) continue;
+                var rh = GetRowHeight(r);
+                var sy = ColHeaderHeight + accY - _scrollY;
+                if (sy + rh >= ColHeaderHeight && sy <= h)
+                    visibleScreenRows.Add((r, sy, rh, prevRow >= 0 && r > prevRow + 1));
+                accY += rh;
+                prevRow = r;
+                if (sy > h) break;
+            }
+        }
+
+        var firstCol = Math.Clamp(ColumnFromContentX(_scrollX), 0, _totalColumns - 1);
         var lastCol = firstCol;
-        while (lastCol + 1 < TotalColumns && RowHeaderWidth + GetColumnLeft(lastCol) - _scrollX < w)
+        while (lastCol + 1 < _totalColumns && RowHeaderWidth + GetColumnLeft(lastCol) - _scrollX < w)
             lastCol++;
 
+        var freezeCols = Math.Clamp(FreezeColumns, 0, _totalColumns);
         var typeface = new Typeface(FontFamily.Default);
         var boldTypeface = new Typeface(FontFamily.Default, FontStyle.Normal, FontWeight.SemiBold);
+        var model = Model;
 
-        // 1. Cells area (clipped below headers)
+        // Precompute ColorScale min/max
+        var scaleBounds = new Dictionary<ConditionalFormatRule, (double Min, double Max)>();
+        if (model is not null)
+        {
+            foreach (var rule in model.ConditionalFormats)
+            {
+                if (rule.Kind != ConditionalFormatKind.ColorScale) continue;
+                double mn = double.MaxValue, mx = double.MinValue;
+                foreach (var cell in rule.Range.Expand())
+                {
+                    var cv = model.GetValue(cell);
+                    if (cv.IsNumber)
+                    {
+                        if (cv.Number < mn) mn = cv.Number;
+                        if (cv.Number > mx) mx = cv.Number;
+                    }
+                }
+                if (mn <= mx) scaleBounds[rule] = (mn, mx);
+            }
+        }
+
+        void DrawSingleCell(int r, int c, double x, double y, double rowH)
+        {
+            if (model is null) return;
+            var addr = new CellAddress(r, c);
+            double mergeW = GetColumnWidth(c);
+            double mergeH = rowH;
+            var isMergedAnchor = false;
+            if (model.TryGetMergedRange(addr, out var mr))
+            {
+                if (mr.Start != addr) return;
+                isMergedAnchor = true;
+                mergeW = 0;
+                for (var mc = mr.Start.Column; mc <= mr.End.Column && mc < _totalColumns; mc++)
+                    mergeW += GetColumnWidth(mc);
+                mergeH = 0;
+                for (var mrRow = mr.Start.Row; mrRow <= mr.End.Row && mrRow < _totalRows; mrRow++)
+                    if (!IsRowHidden(mrRow)) mergeH += GetRowHeight(mrRow);
+            }
+
+            var val = model.GetValue(addr);
+            var style = model.GetStyle(addr);
+            var hasValidation = model.GetValidationOptions(addr) is { Count: > 0 };
+
+            IBrush? condFill = null;
+            IBrush? condText = null;
+            if (model.ConditionalFormats.Count > 0)
+            {
+                var disp = val.FormatDisplay(style.NumberFormat, style.DecimalPlaces);
+                foreach (var rule in model.ConditionalFormats)
+                {
+                    if (!rule.Contains(addr)) continue;
+                    if (rule.Kind == ConditionalFormatKind.LessThan && val.IsNumber && val.Number < rule.Threshold)
+                    {
+                        if (Color.TryParse(rule.FillHex, out var cf)) condFill = new SolidColorBrush(Color.FromArgb(78, cf.R, cf.G, cf.B));
+                        if (rule.TextHex is not null && Color.TryParse(rule.TextHex, out var ct)) condText = new SolidColorBrush(ct);
+                    }
+                    else if (rule.Kind == ConditionalFormatKind.GreaterThan && val.IsNumber && val.Number > rule.Threshold)
+                    {
+                        if (Color.TryParse(rule.FillHex, out var cf)) condFill = new SolidColorBrush(Color.FromArgb(78, cf.R, cf.G, cf.B));
+                        if (rule.TextHex is not null && Color.TryParse(rule.TextHex, out var ct)) condText = new SolidColorBrush(ct);
+                    }
+                    else if (rule.Kind == ConditionalFormatKind.Equal && val.IsNumber && Math.Abs(val.Number - rule.Threshold) < 1e-9)
+                    {
+                        if (Color.TryParse(rule.FillHex, out var cf)) condFill = new SolidColorBrush(Color.FromArgb(78, cf.R, cf.G, cf.B));
+                        if (rule.TextHex is not null && Color.TryParse(rule.TextHex, out var ct)) condText = new SolidColorBrush(ct);
+                    }
+                    else if (rule.Kind == ConditionalFormatKind.TextContains && !string.IsNullOrEmpty(rule.TextCriteria) &&
+                             disp.Contains(rule.TextCriteria, StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (Color.TryParse(rule.FillHex, out var cf)) condFill = new SolidColorBrush(Color.FromArgb(78, cf.R, cf.G, cf.B));
+                        if (rule.TextHex is not null && Color.TryParse(rule.TextHex, out var ct)) condText = new SolidColorBrush(ct);
+                    }
+                    else if (rule.Kind == ConditionalFormatKind.ColorScale && val.IsNumber && scaleBounds.TryGetValue(rule, out var mm))
+                    {
+                        var t = Math.Abs(mm.Max - mm.Min) < 1e-9 ? 0.5 : Math.Clamp((val.Number - mm.Min) / (mm.Max - mm.Min), 0, 1);
+                        var rr = (byte)(239 + (16 - 239) * t);
+                        var gg = (byte)(68 + (185 - 68) * t);
+                        var bb = (byte)(68 + (129 - 68) * t);
+                        condFill = new SolidColorBrush(Color.FromArgb(68, rr, gg, bb));
+                    }
+                }
+            }
+
+            if (val.Kind == CellValueKind.Empty && style.FillColorHex is null && condFill is null && style.BorderStyle is null && !isMergedAnchor && !hasValidation)
+                return;
+
+            var cw = mergeW;
+            if (isMergedAnchor)
+                context.DrawRectangle(bg, gridPen, new Rect(x, y, cw, mergeH));
+            if (condFill is not null)
+                context.DrawRectangle(condFill, null, new Rect(x, y, cw, mergeH));
+            else if (style.FillColorHex is not null && Color.TryParse(style.FillColorHex, out var fillCol))
+                context.DrawRectangle(new SolidColorBrush(Color.FromArgb(70, fillCol.R, fillCol.G, fillCol.B)), null, new Rect(x, y, cw, mergeH));
+
+            if (style.BorderStyle is not null)
+            {
+                var bPen = new Pen(textMuted, 1.2);
+                if (style.BorderStyle == "box")
+                    context.DrawRectangle(null, bPen, new Rect(x + 0.5, y + 0.5, cw - 1, mergeH - 1));
+                else if (style.BorderStyle == "bottom")
+                    context.DrawLine(bPen, new Point(x, y + mergeH - 1), new Point(x + cw, y + mergeH - 1));
+                else if (style.BorderStyle == "double")
+                {
+                    context.DrawLine(bPen, new Point(x, y + mergeH - 3.5), new Point(x + cw, y + mergeH - 3.5));
+                    context.DrawLine(bPen, new Point(x, y + mergeH - 1), new Point(x + cw, y + mergeH - 1));
+                }
+            }
+
+            // Validation dropdown indicator
+            if (hasValidation)
+            {
+                var chev = new FormattedText("▾", CultureInfo.InvariantCulture, FlowDirection.LeftToRight, typeface, 10, accent);
+                context.DrawText(chev, new Point(x + cw - 14, y + (mergeH - chev.Height) / 2.0));
+            }
+
+            if (val.Kind == CellValueKind.Empty) return;
+
+            var isHeaderRow = r == 0;
+            var isTotalRow = model.GetValue(new CellAddress(r, 0)).Text == "Total";
+            var brush = val.IsError
+                ? errorBrush
+                : condText ?? (style.TextColorHex is not null && Color.TryParse(style.TextColorHex, out var tc) ? new SolidColorBrush(tc) : textPrimary);
+            var weight = (isHeaderRow || isTotalRow || val.IsError || style.Bold) ? FontWeight.SemiBold : FontWeight.Normal;
+            var fStyle = style.Italic ? FontStyle.Italic : FontStyle.Normal;
+            var tf = new Typeface(FontFamily.Default, fStyle, weight);
+
+            var ft = new FormattedText(
+                val.FormatDisplay(style.NumberFormat, style.DecimalPlaces),
+                CultureInfo.InvariantCulture,
+                FlowDirection.LeftToRight,
+                tf,
+                12.5,
+                brush);
+            if (style.WrapText) ft.MaxTextWidth = Math.Max(20, cw - 16);
+
+            var textY = y + (mergeH - ft.Height) / 2.0;
+            var align = style.Alignment ?? (val.IsNumber ? "right" : val.Kind == CellValueKind.Boolean ? "center" : "left");
+            var rightPad = hasValidation ? 18 : 10;
+            var textX = align == "right"
+                ? x + cw - ft.Width - rightPad
+                : align == "center"
+                    ? x + (cw - ft.Width) / 2.0
+                    : x + 10;
+
+            var clipWidth = val.Kind == CellValueKind.Text && !style.WrapText && c + 1 < _totalColumns && model.GetValue(new CellAddress(r, c + 1)).Kind == CellValueKind.Empty
+                ? w - x
+                : cw - 4;
+
+            using (context.PushClip(new Rect(x + 2, y, Math.Max(0, clipWidth), mergeH)))
+            {
+                context.DrawText(ft, new Point(textX, textY));
+                if (style.Underline)
+                    context.DrawLine(new Pen(brush, 1.0), new Point(textX, textY + ft.Height - 1), new Point(textX + ft.Width, textY + ft.Height - 1));
+            }
+        }
+
+        // 1. Cells area
         using (context.PushClip(new Rect(RowHeaderWidth, ColHeaderHeight, w - RowHeaderWidth, h - ColHeaderHeight)))
         {
-            // Subtle band for row 0 header row
+            var row0H = GetRowHeight(0);
             var row0Y = ColHeaderHeight - _scrollY;
-            if (row0Y + RowHeight > ColHeaderHeight)
-                context.DrawRectangle(hdrBg, null, new Rect(RowHeaderWidth, row0Y, w - RowHeaderWidth, RowHeight));
+            if (!IsRowHidden(0) && row0Y + row0H > ColHeaderHeight)
+                context.DrawRectangle(hdrBg, null, new Rect(RowHeaderWidth, row0Y, w - RowHeaderWidth, row0H));
 
-            // Horizontal gridlines
-            for (var r = firstRow; r <= lastRow + 1; r++)
+            // Horizontal gridlines along visible collapsed rows
+            foreach (var (r, sy, rh, hasGap) in visibleScreenRows)
             {
-                var y = Math.Floor(ColHeaderHeight + r * RowHeight - _scrollY) + 0.5;
-                context.DrawLine(gridPen, new Point(RowHeaderWidth, y), new Point(w, y));
+                var lineY = Math.Floor(sy + rh) + 0.5;
+                context.DrawLine(gridPen, new Point(RowHeaderWidth, lineY), new Point(w, lineY));
+                if (hasGap)
+                    context.DrawLine(new Pen(accent, 1.5), new Point(RowHeaderWidth, Math.Floor(sy) + 0.5), new Point(w, Math.Floor(sy) + 0.5));
             }
 
             // Vertical gridlines
-            for (var c = firstCol; c <= lastCol + 1 && c <= TotalColumns; c++)
+            for (var c = firstCol; c <= lastCol + 1 && c <= _totalColumns; c++)
             {
-                var x = Math.Floor(RowHeaderWidth + (c == TotalColumns ? TotalContentWidth : GetColumnLeft(c)) - _scrollX) + 0.5;
+                var x = Math.Floor(RowHeaderWidth + (c == _totalColumns ? TotalContentWidth : GetColumnLeft(c)) - _scrollX) + 0.5;
                 context.DrawLine(gridPen, new Point(x, ColHeaderHeight), new Point(x, h));
             }
 
-            // Cell contents
-            var model = Model;
+            // Main scrollable cells
             if (model is not null)
             {
-                // Precompute min/max for any ColorScale conditional formatting rules
-                var scaleBounds = new Dictionary<ConditionalFormatRule, (double Min, double Max)>();
-                foreach (var rule in model.ConditionalFormats)
-                {
-                    if (rule.Kind != ConditionalFormatKind.ColorScale) continue;
-                    double mn = double.MaxValue, mx = double.MinValue;
-                    foreach (var cell in rule.Range.Expand())
-                    {
-                        var cv = model.GetValue(cell);
-                        if (cv.IsNumber)
-                        {
-                            if (cv.Number < mn) mn = cv.Number;
-                            if (cv.Number > mx) mx = cv.Number;
-                        }
-                    }
-                    if (mn <= mx) scaleBounds[rule] = (mn, mx);
-                }
-
-                void DrawCellRow(int r, double y)
-                {
-                    for (var c = firstCol; c <= lastCol; c++)
-                    {
-                        var addr = new CellAddress(r, c);
-                        double mergeW = GetColumnWidth(c);
-                        double mergeH = RowHeight;
-                        var isMergedAnchor = false;
-                        if (model.TryGetMergedRange(addr, out var mr))
-                        {
-                            if (mr.Start != addr) continue; // Interior covered cell
-                            isMergedAnchor = true;
-                            mergeW = 0;
-                            for (var mc = mr.Start.Column; mc <= mr.End.Column && mc < TotalColumns; mc++)
-                                mergeW += GetColumnWidth(mc);
-                            mergeH = (mr.End.Row - mr.Start.Row + 1) * RowHeight;
-                        }
-
-                        var val = model.GetValue(addr);
-                        var style = model.GetStyle(addr);
-
-                        IBrush? condFill = null;
-                        IBrush? condText = null;
-                        if (val.IsNumber && model.ConditionalFormats.Count > 0)
-                        {
-                            foreach (var rule in model.ConditionalFormats)
-                            {
-                                if (!rule.Contains(addr)) continue;
-                                if (rule.Kind == ConditionalFormatKind.LessThan && val.Number < rule.Threshold)
-                                {
-                                    if (Color.TryParse(rule.FillHex, out var cf)) condFill = new SolidColorBrush(Color.FromArgb(78, cf.R, cf.G, cf.B));
-                                    if (rule.TextHex is not null && Color.TryParse(rule.TextHex, out var ct)) condText = new SolidColorBrush(ct);
-                                }
-                                else if (rule.Kind == ConditionalFormatKind.GreaterThan && val.Number > rule.Threshold)
-                                {
-                                    if (Color.TryParse(rule.FillHex, out var cf)) condFill = new SolidColorBrush(Color.FromArgb(78, cf.R, cf.G, cf.B));
-                                    if (rule.TextHex is not null && Color.TryParse(rule.TextHex, out var ct)) condText = new SolidColorBrush(ct);
-                                }
-                                else if (rule.Kind == ConditionalFormatKind.ColorScale && scaleBounds.TryGetValue(rule, out var mm))
-                                {
-                                    var t = Math.Abs(mm.Max - mm.Min) < 1e-9 ? 0.5 : Math.Clamp((val.Number - mm.Min) / (mm.Max - mm.Min), 0, 1);
-                                    var rr = (byte)(239 + (16 - 239) * t);
-                                    var gg = (byte)(68 + (185 - 68) * t);
-                                    var bb = (byte)(68 + (129 - 68) * t);
-                                    condFill = new SolidColorBrush(Color.FromArgb(68, rr, gg, bb));
-                                }
-                            }
-                        }
-
-                        if (val.Kind == CellValueKind.Empty && style.FillColorHex is null && condFill is null && style.BorderStyle is null && !isMergedAnchor) continue;
-
-                        var x = RowHeaderWidth + GetColumnLeft(c) - _scrollX;
-                        var cw = mergeW;
-                        if (isMergedAnchor)
-                            context.DrawRectangle(bg, gridPen, new Rect(x, y, cw, mergeH));
-                        if (condFill is not null)
-                            context.DrawRectangle(condFill, null, new Rect(x, y, cw, mergeH));
-                        else if (style.FillColorHex is not null && Color.TryParse(style.FillColorHex, out var fillCol))
-                            context.DrawRectangle(new SolidColorBrush(Color.FromArgb(70, fillCol.R, fillCol.G, fillCol.B)), null, new Rect(x, y, cw, mergeH));
-
-                        if (style.BorderStyle is not null)
-                        {
-                            var bPen = new Pen(textMuted, 1.2);
-                            if (style.BorderStyle == "box")
-                                context.DrawRectangle(null, bPen, new Rect(x + 0.5, y + 0.5, cw - 1, mergeH - 1));
-                            else if (style.BorderStyle == "bottom")
-                                context.DrawLine(bPen, new Point(x, y + mergeH - 1), new Point(x + cw, y + mergeH - 1));
-                            else if (style.BorderStyle == "double")
-                            {
-                                context.DrawLine(bPen, new Point(x, y + mergeH - 3.5), new Point(x + cw, y + mergeH - 3.5));
-                                context.DrawLine(bPen, new Point(x, y + mergeH - 1), new Point(x + cw, y + mergeH - 1));
-                            }
-                        }
-
-                        if (val.Kind == CellValueKind.Empty) continue;
-
-                        var isHeaderRow = r == 0;
-                        var isTotalRow = model.GetValue(new CellAddress(r, 0)).Text == "Total";
-                        var brush = val.IsError
-                            ? errorBrush
-                            : condText ?? (style.TextColorHex is not null && Color.TryParse(style.TextColorHex, out var tc) ? new SolidColorBrush(tc) : textPrimary);
-                        var weight = (isHeaderRow || isTotalRow || val.IsError || style.Bold) ? FontWeight.SemiBold : FontWeight.Normal;
-                        var fStyle = style.Italic ? FontStyle.Italic : FontStyle.Normal;
-                        var tf = new Typeface(FontFamily.Default, fStyle, weight);
-
-                        var ft = new FormattedText(
-                            val.FormatDisplay(style.NumberFormat),
-                            CultureInfo.InvariantCulture,
-                            FlowDirection.LeftToRight,
-                            tf,
-                            12.5,
-                            brush);
-
-                        var textY = y + (RowHeight - ft.Height) / 2.0;
-                        var align = style.Alignment ?? (val.IsNumber ? "right" : val.Kind == CellValueKind.Boolean ? "center" : "left");
-                        var textX = align == "right"
-                            ? x + cw - ft.Width - 10
-                            : align == "center"
-                                ? x + (cw - ft.Width) / 2.0
-                                : x + 10;
-
-                        var clipWidth = val.Kind == CellValueKind.Text && c + 1 < TotalColumns && model.GetValue(new CellAddress(r, c + 1)).Kind == CellValueKind.Empty
-                            ? w - x
-                            : cw - 4;
-
-                        using (context.PushClip(new Rect(x + 2, y, Math.Max(0, clipWidth), RowHeight)))
-                        {
-                            context.DrawText(ft, new Point(textX, textY));
-                        }
-                    }
-                }
-
-                var hidden = HiddenRows;
-                for (var r = firstRow; r <= lastRow; r++)
+                foreach (var (r, sy, rh, _) in visibleScreenRows)
                 {
                     if (FreezeTopRow && r == 0 && _scrollY > 0) continue;
-                    var y = ColHeaderHeight + r * RowHeight - _scrollY;
-                    if (hidden is not null && hidden.Contains(r))
+                    for (var c = firstCol; c <= lastCol; c++)
                     {
-                        context.DrawRectangle(new SolidColorBrush(Color.FromArgb(20, 148, 163, 184)), null, new Rect(RowHeaderWidth, y, w - RowHeaderWidth, RowHeight));
-                        continue;
+                        var x = RowHeaderWidth + GetColumnLeft(c) - _scrollX;
+                        DrawSingleCell(r, c, x, sy, rh);
                     }
-                    DrawCellRow(r, y);
                 }
 
-                if (FreezeColumns > 0 && _scrollX > 0)
+                // Styled Frozen Columns
+                if (freezeCols > 0 && _scrollX > 0)
                 {
-                    var freezeW = GetColumnLeft(Math.Min(FreezeColumns, TotalColumns));
+                    var freezeW = GetColumnLeft(freezeCols);
                     context.DrawRectangle(bg, null, new Rect(RowHeaderWidth, ColHeaderHeight, freezeW, h - ColHeaderHeight));
-                    for (var c = 0; c < Math.Min(FreezeColumns, TotalColumns); c++)
+                    using (context.PushClip(new Rect(RowHeaderWidth, ColHeaderHeight, freezeW, h - ColHeaderHeight)))
                     {
-                        var fx = RowHeaderWidth + GetColumnLeft(c);
-                        var fcw = GetColumnWidth(c);
-                        context.DrawLine(gridPen, new Point(fx + fcw, ColHeaderHeight), new Point(fx + fcw, h));
-                        for (var r = firstRow; r <= lastRow; r++)
+                        foreach (var (r, sy, rh, _) in visibleScreenRows)
                         {
-                            if (hidden is not null && hidden.Contains(r)) continue;
-                            var fy = (FreezeTopRow && r == 0 && _scrollY > 0) ? ColHeaderHeight : ColHeaderHeight + r * RowHeight - _scrollY;
-                            var fv = model.GetValue(new CellAddress(r, c));
-                            if (fv.Kind == CellValueKind.Empty) continue;
-                            var ft = new FormattedText(fv.FormatDisplay(model.GetStyle(new CellAddress(r, c)).NumberFormat), CultureInfo.InvariantCulture, FlowDirection.LeftToRight, r == 0 ? boldTypeface : typeface, 12.5, textPrimary);
-                            using (context.PushClip(new Rect(fx + 2, fy, Math.Max(0, fcw - 4), RowHeight)))
-                                context.DrawText(ft, new Point(fx + 10, fy + (RowHeight - ft.Height) / 2.0));
+                            if (FreezeTopRow && r == 0 && _scrollY > 0) continue;
+                            if (r == 0)
+                                context.DrawRectangle(hdrBg, null, new Rect(RowHeaderWidth, sy, freezeW, rh));
+                            context.DrawLine(gridPen, new Point(RowHeaderWidth, Math.Floor(sy + rh) + 0.5), new Point(RowHeaderWidth + freezeW, Math.Floor(sy + rh) + 0.5));
+                            for (var c = 0; c < freezeCols; c++)
+                            {
+                                var fx = RowHeaderWidth + GetColumnLeft(c);
+                                DrawSingleCell(r, c, fx, sy, rh);
+                            }
+                        }
+                        for (var c = 0; c < freezeCols; c++)
+                        {
+                            var fx = Math.Floor(RowHeaderWidth + GetColumnLeft(c + 1)) + 0.5;
+                            context.DrawLine(gridPen, new Point(fx, ColHeaderHeight), new Point(fx, h));
                         }
                     }
-                    context.DrawLine(new Pen(accent, 1.5), new Point(RowHeaderWidth + freezeW, ColHeaderHeight), new Point(RowHeaderWidth + freezeW, h));
+                    context.DrawLine(new Pen(accent, 1.6), new Point(RowHeaderWidth + freezeW, ColHeaderHeight), new Point(RowHeaderWidth + freezeW, h));
                 }
 
-                if (FreezeTopRow && _scrollY > 0)
+                // Frozen Top Row
+                if (FreezeTopRow && _scrollY > 0 && !IsRowHidden(0))
                 {
-                    context.DrawRectangle(hdrBg, null, new Rect(RowHeaderWidth, ColHeaderHeight, w - RowHeaderWidth, RowHeight));
-                    for (var c = firstCol; c <= lastCol + 1 && c <= TotalColumns; c++)
+                    context.DrawRectangle(hdrBg, null, new Rect(RowHeaderWidth, ColHeaderHeight, w - RowHeaderWidth, row0H));
+                    for (var c = firstCol; c <= lastCol; c++)
                     {
-                        var x = Math.Floor(RowHeaderWidth + (c == TotalColumns ? TotalContentWidth : GetColumnLeft(c)) - _scrollX) + 0.5;
-                        context.DrawLine(gridPen, new Point(x, ColHeaderHeight), new Point(x, ColHeaderHeight + RowHeight));
+                        var x = RowHeaderWidth + GetColumnLeft(c) - _scrollX;
+                        context.DrawLine(gridPen, new Point(Math.Floor(x + GetColumnWidth(c)) + 0.5, ColHeaderHeight), new Point(Math.Floor(x + GetColumnWidth(c)) + 0.5, ColHeaderHeight + row0H));
+                        DrawSingleCell(0, c, x, ColHeaderHeight, row0H);
                     }
-                    DrawCellRow(0, ColHeaderHeight);
-                    context.DrawLine(new Pen(accent, 1.5), new Point(RowHeaderWidth, ColHeaderHeight + RowHeight), new Point(w, ColHeaderHeight + RowHeight));
+                    if (freezeCols > 0 && _scrollX > 0)
+                    {
+                        var freezeW = GetColumnLeft(freezeCols);
+                        context.DrawRectangle(hdrBg, null, new Rect(RowHeaderWidth, ColHeaderHeight, freezeW, row0H));
+                        for (var c = 0; c < freezeCols; c++)
+                            DrawSingleCell(0, c, RowHeaderWidth + GetColumnLeft(c), ColHeaderHeight, row0H);
+                        context.DrawLine(new Pen(accent, 1.6), new Point(RowHeaderWidth + freezeW, ColHeaderHeight), new Point(RowHeaderWidth + freezeW, ColHeaderHeight + row0H));
+                    }
+                    context.DrawLine(new Pen(accent, 1.6), new Point(RowHeaderWidth, ColHeaderHeight + row0H), new Point(w, ColHeaderHeight + row0H));
                 }
             }
 
             // Multi-cell selection shading
+            var selectionRect = GetSelectionScreenRect();
             if (SelectedCell != SelectionEnd)
             {
-                var r0 = Math.Min(SelectedCell.Row, SelectionEnd.Row);
-                var r1 = Math.Max(SelectedCell.Row, SelectionEnd.Row);
-                var c0 = Math.Min(SelectedCell.Column, SelectionEnd.Column);
-                var c1 = Math.Max(SelectedCell.Column, SelectionEnd.Column);
-                var topLeft = GetCellScreenRect(new CellAddress(r0, c0));
-                var botRight = GetCellScreenRect(new CellAddress(r1, c1));
-                var rangeRect = new Rect(topLeft.X, topLeft.Y, botRight.Right - topLeft.X, botRight.Bottom - topLeft.Y);
-                context.DrawRectangle(new SolidColorBrush(Color.FromArgb(34, 79, 140, 255)), new Pen(accent, 1.2), rangeRect);
+                context.DrawRectangle(new SolidColorBrush(Color.FromArgb(34, 79, 140, 255)), new Pen(accent, 1.4), selectionRect);
             }
 
-            // Active cell selection highlight
+            // Active cell highlight + interactive AutoFill handle
             var selRect = GetCellScreenRect(SelectedCell);
             if (selRect.Right >= RowHeaderWidth && selRect.Bottom >= ColHeaderHeight && selRect.X <= w && selRect.Y <= h)
             {
-                context.DrawRectangle(new SolidColorBrush(Color.FromArgb(26, 79, 140, 255)), new Pen(accent, 2.0), selRect);
-                // Corner fill handle
-                context.DrawRectangle(accent, null, new Rect(selRect.Right - 4, selRect.Bottom - 4, 7, 7));
+                context.DrawRectangle(new SolidColorBrush(Color.FromArgb(24, 79, 140, 255)), new Pen(accent, 2.0), selRect);
+                context.DrawRectangle(accent, null, new Rect(selectionRect.Right - 4, selectionRect.Bottom - 4, 8, 8));
+            }
+
+            // Dashed AutoFill drag target preview
+            if (_isAutoFilling)
+            {
+                var norm = _autoFillTarget.Normalize();
+                var tl = GetCellScreenRect(norm.Start);
+                var br = GetCellScreenRect(norm.End);
+                var fillRect = new Rect(tl.X, tl.Y, Math.Max(tl.Width, br.Right - tl.X), Math.Max(tl.Height, br.Bottom - tl.Y));
+                var dashPen = new Pen(accent, 1.8, new DashStyle([4, 3], 0));
+                context.DrawRectangle(new SolidColorBrush(Color.FromArgb(22, 79, 140, 255)), dashPen, fillRect);
             }
         }
 
-        // 2. Column headers (A, B, C...)
+        // 2. Column headers (A..Z, AA..AZ...)
         context.DrawRectangle(hdrBg, null, new Rect(RowHeaderWidth, 0, w - RowHeaderWidth, ColHeaderHeight));
         using (context.PushClip(new Rect(RowHeaderWidth, 0, w - RowHeaderWidth, ColHeaderHeight)))
         {
-            for (var c = firstCol; c <= lastCol; c++)
+            var cMin = Math.Min(SelectedCell.Column, SelectionEnd.Column);
+            var cMax = Math.Max(SelectedCell.Column, SelectionEnd.Column);
+            void DrawColHdr(int c, double x)
             {
-                var x = RowHeaderWidth + GetColumnLeft(c) - _scrollX;
                 var cw = GetColumnWidth(c);
-                var isSelected = c == SelectedCell.Column;
-                if (isSelected)
-                    context.DrawRectangle(hdrActive, null, new Rect(x, 0, cw, ColHeaderHeight));
-
+                var isSelected = c >= cMin && c <= cMax;
+                if (isSelected) context.DrawRectangle(hdrActive, null, new Rect(x, 0, cw, ColHeaderHeight));
                 var lineX = Math.Floor(x + cw) + 0.5;
                 context.DrawLine(gridPen, new Point(lineX, 0), new Point(lineX, ColHeaderHeight));
-
-                var ft = new FormattedText(
-                    CellAddress.ColumnToLetters(c),
-                    CultureInfo.InvariantCulture,
-                    FlowDirection.LeftToRight,
-                    isSelected ? boldTypeface : typeface,
-                    11.5,
-                    isSelected ? accent : textMuted);
+                var ft = new FormattedText(CellAddress.ColumnToLetters(c), CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
+                    isSelected ? boldTypeface : typeface, 11.5, isSelected ? accent : textMuted);
                 context.DrawText(ft, new Point(x + (cw - ft.Width) / 2.0, (ColHeaderHeight - ft.Height) / 2.0));
+            }
+            for (var c = firstCol; c <= lastCol; c++)
+                DrawColHdr(c, RowHeaderWidth + GetColumnLeft(c) - _scrollX);
+            if (freezeCols > 0 && _scrollX > 0)
+            {
+                context.DrawRectangle(hdrBg, null, new Rect(RowHeaderWidth, 0, GetColumnLeft(freezeCols), ColHeaderHeight));
+                for (var c = 0; c < freezeCols; c++) DrawColHdr(c, RowHeaderWidth + GetColumnLeft(c));
+                context.DrawLine(new Pen(accent, 1.6), new Point(RowHeaderWidth + GetColumnLeft(freezeCols), 0), new Point(RowHeaderWidth + GetColumnLeft(freezeCols), ColHeaderHeight));
             }
         }
         context.DrawLine(gridPen, new Point(0, ColHeaderHeight - 0.5), new Point(w, ColHeaderHeight - 0.5));
 
-        // 3. Row headers (1, 2, 3...)
+        // 3. Row headers (matching collapsed visible rows!)
         context.DrawRectangle(hdrBg, null, new Rect(0, ColHeaderHeight, RowHeaderWidth, h - ColHeaderHeight));
         using (context.PushClip(new Rect(0, ColHeaderHeight, RowHeaderWidth, h - ColHeaderHeight)))
         {
-            for (var r = firstRow; r <= lastRow; r++)
+            var rMin = Math.Min(SelectedCell.Row, SelectionEnd.Row);
+            var rMax = Math.Max(SelectedCell.Row, SelectionEnd.Row);
+            foreach (var (r, sy, rh, hasGap) in visibleScreenRows)
             {
-                var y = ColHeaderHeight + r * RowHeight - _scrollY;
-                var isSelected = r == SelectedCell.Row;
-                if (isSelected)
-                    context.DrawRectangle(hdrActive, null, new Rect(0, y, RowHeaderWidth, RowHeight));
-
-                var lineY = Math.Floor(y + RowHeight) + 0.5;
-                context.DrawLine(gridPen, new Point(0, lineY), new Point(RowHeaderWidth, lineY));
-
-                var ft = new FormattedText(
-                    (r + 1).ToString(CultureInfo.InvariantCulture),
-                    CultureInfo.InvariantCulture,
-                    FlowDirection.LeftToRight,
-                    isSelected ? boldTypeface : typeface,
-                    11,
-                    isSelected ? accent : textMuted);
-                context.DrawText(ft, new Point((RowHeaderWidth - ft.Width) / 2.0, y + (RowHeight - ft.Height) / 2.0));
+                if (FreezeTopRow && r == 0 && _scrollY > 0) continue;
+                var isSelected = r >= rMin && r <= rMax;
+                if (isSelected) context.DrawRectangle(hdrActive, null, new Rect(0, sy, RowHeaderWidth, rh));
+                context.DrawLine(gridPen, new Point(0, Math.Floor(sy + rh) + 0.5), new Point(RowHeaderWidth, Math.Floor(sy + rh) + 0.5));
+                if (hasGap) context.DrawLine(new Pen(accent, 1.5), new Point(0, Math.Floor(sy) + 0.5), new Point(RowHeaderWidth, Math.Floor(sy) + 0.5));
+                var ft = new FormattedText((r + 1).ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
+                    isSelected ? boldTypeface : typeface, 11, isSelected ? accent : textMuted);
+                context.DrawText(ft, new Point((RowHeaderWidth - ft.Width) / 2.0, sy + (rh - ft.Height) / 2.0));
+            }
+            if (FreezeTopRow && _scrollY > 0 && !IsRowHidden(0))
+            {
+                var r0H = GetRowHeight(0);
+                context.DrawRectangle(hdrBg, null, new Rect(0, ColHeaderHeight, RowHeaderWidth, r0H));
+                var ft = new FormattedText("1", CultureInfo.InvariantCulture, FlowDirection.LeftToRight, boldTypeface, 11, accent);
+                context.DrawText(ft, new Point((RowHeaderWidth - ft.Width) / 2.0, ColHeaderHeight + (r0H - ft.Height) / 2.0));
+                context.DrawLine(new Pen(accent, 1.6), new Point(0, ColHeaderHeight + r0H), new Point(RowHeaderWidth, ColHeaderHeight + r0H));
             }
         }
         context.DrawLine(gridPen, new Point(RowHeaderWidth - 0.5, 0), new Point(RowHeaderWidth - 0.5, h));

@@ -9,13 +9,21 @@ namespace Folio.Sheets.Core.IO;
 
 /// <summary>
 /// Reads and atomically writes spreadsheets in Excel (.xlsx via ClosedXML),
-/// RFC-4180 CSV, or formula-preserving .fsheet JSON.
+/// RFC-4180 CSV, or formula-preserving .fsheet JSON (including styles, merges, validations, and conditional rules).
 /// </summary>
 public static class SheetSerializer
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
-    private sealed record SheetDto(string Name, Dictionary<string, string> Cells, Dictionary<string, CellStyle>? Styles = null);
+    private sealed record ValidationDto(string Range, List<string> Values);
+    private sealed record CondRuleDto(string Range, ConditionalFormatKind Kind, double Threshold, string FillHex, string? TextHex = null, string? TextCriteria = null);
+    private sealed record SheetDto(
+        string Name,
+        Dictionary<string, string> Cells,
+        Dictionary<string, CellStyle>? Styles = null,
+        List<string>? MergedRanges = null,
+        List<ValidationDto>? Validations = null,
+        List<CondRuleDto>? ConditionalFormats = null);
     private sealed record WorkbookDto(List<SheetDto> Sheets);
 
     public static SheetModel Load(string filePath) => LoadWorkbook(filePath)[0];
@@ -94,6 +102,7 @@ public static class SheetSerializer
                 {
                     var f when f.Contains('$', StringComparison.Ordinal) => "currency",
                     var f when f.Contains('%', StringComparison.Ordinal) => "percent",
+                    var f when f.Contains("yyyy", StringComparison.OrdinalIgnoreCase) => "date",
                     var f when f.Contains("0.00", StringComparison.Ordinal) => "decimal",
                     var f when f.Contains("#,##0", StringComparison.Ordinal) => "comma",
                     _ => null
@@ -127,7 +136,19 @@ public static class SheetSerializer
                 else if (cell.Style.Border.BottomBorder != XLBorderStyleValues.None)
                     borderStyle = "bottom";
 
-                var st = new CellStyle(Bold: cell.Style.Font.Bold, Italic: cell.Style.Font.Italic, TextColorHex: textHex, FillColorHex: fillHex, Alignment: align, NumberFormat: numFmt, BorderStyle: borderStyle);
+                var underline = cell.Style.Font.Underline != XLFontUnderlineValues.None;
+                var wrap = cell.Style.Alignment.WrapText;
+
+                var st = new CellStyle(
+                    Bold: cell.Style.Font.Bold,
+                    Italic: cell.Style.Font.Italic,
+                    TextColorHex: textHex,
+                    FillColorHex: fillHex,
+                    Alignment: align,
+                    NumberFormat: numFmt,
+                    BorderStyle: borderStyle,
+                    Underline: underline,
+                    WrapText: wrap);
                 if (!st.IsDefault)
                     styles[addr] = st;
             }
@@ -155,6 +176,36 @@ public static class SheetSerializer
                     model.SetDataValidation(
                         new CellRange(new CellAddress(fa.RowNumber - 1, fa.ColumnNumber - 1), new CellAddress(la.RowNumber - 1, la.ColumnNumber - 1)),
                         listVals);
+                }
+            }
+
+            foreach (var cf in ws.ConditionalFormats)
+            {
+                if (cf.Ranges.Count == 0) continue;
+                var firstRange = cf.Ranges.First();
+                var fa = firstRange.FirstCell().Address;
+                var la = firstRange.LastCell().Address;
+                var cRange = new CellRange(new CellAddress(fa.RowNumber - 1, fa.ColumnNumber - 1), new CellAddress(la.RowNumber - 1, la.ColumnNumber - 1));
+
+                if (cf.ConditionalFormatType == XLConditionalFormatType.ColorScale)
+                {
+                    model.ConditionalFormats.Add(new ConditionalFormatRule(cRange, ConditionalFormatKind.ColorScale, 0, "#10B981"));
+                }
+                else if (cf.ConditionalFormatType == XLConditionalFormatType.CellIs)
+                {
+                    var fill = cf.Style.Fill.BackgroundColor.ColorType == XLColorType.Color
+                        ? $"#{cf.Style.Fill.BackgroundColor.Color.R:X2}{cf.Style.Fill.BackgroundColor.Color.G:X2}{cf.Style.Fill.BackgroundColor.Color.B:X2}"
+                        : "#EF4444";
+                    var valStr = cf.Values.Values.FirstOrDefault()?.Value ?? "0";
+                    double.TryParse(valStr, NumberStyles.Float, CultureInfo.InvariantCulture, out var th);
+                    var kind = cf.Operator switch
+                    {
+                        XLCFOperator.LessThan => ConditionalFormatKind.LessThan,
+                        XLCFOperator.GreaterThan => ConditionalFormatKind.GreaterThan,
+                        XLCFOperator.Equal => ConditionalFormatKind.Equal,
+                        _ => ConditionalFormatKind.GreaterThan
+                    };
+                    model.ConditionalFormats.Add(new ConditionalFormatRule(cRange, kind, th, fill));
                 }
             }
 
@@ -199,6 +250,8 @@ public static class SheetSerializer
                 var cell = ws.Cell(addr.Row + 1, addr.Column + 1);
                 cell.Style.Font.Bold = st.Bold;
                 cell.Style.Font.Italic = st.Italic;
+                if (st.Underline) cell.Style.Font.Underline = XLFontUnderlineValues.Single;
+                if (st.WrapText) cell.Style.Alignment.WrapText = true;
                 if (!string.IsNullOrWhiteSpace(st.TextColorHex))
                 {
                     try { cell.Style.Font.FontColor = XLColor.FromHtml(st.TextColorHex); } catch { /* ignore */ }
@@ -214,6 +267,7 @@ public static class SheetSerializer
                 else if (st.NumberFormat == "percent") cell.Style.NumberFormat.Format = "0.0%";
                 else if (st.NumberFormat == "decimal") cell.Style.NumberFormat.Format = "0.00";
                 else if (st.NumberFormat == "comma") cell.Style.NumberFormat.Format = "#,##0";
+                else if (st.NumberFormat == "date") cell.Style.NumberFormat.Format = "yyyy-mm-dd";
 
                 if (st.BorderStyle == "box") cell.Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
                 else if (st.BorderStyle == "bottom") cell.Style.Border.BottomBorder = XLBorderStyleValues.Thin;
@@ -232,6 +286,34 @@ public static class SheetSerializer
                 ws.Range(dvRange.Start.Row + 1, dvRange.Start.Column + 1, dvRange.End.Row + 1, dvRange.End.Column + 1)
                     .CreateDataValidation()
                     .List(csvList, true);
+            }
+
+            foreach (var cf in sheet.ConditionalFormats)
+            {
+                var nr = cf.Range.Normalize();
+                var xlRange = ws.Range(nr.Start.Row + 1, nr.Start.Column + 1, nr.End.Row + 1, nr.End.Column + 1);
+                if (cf.Kind == ConditionalFormatKind.ColorScale)
+                {
+                    xlRange.AddConditionalFormat().ColorScale()
+                        .LowestValue(XLColor.FromHtml("#EF4444"))
+                        .HighestValue(XLColor.FromHtml("#10B981"));
+                }
+                else if (cf.Kind == ConditionalFormatKind.LessThan)
+                {
+                    xlRange.AddConditionalFormat().WhenLessThan(cf.Threshold).Fill.SetBackgroundColor(XLColor.FromHtml(cf.FillHex));
+                }
+                else if (cf.Kind == ConditionalFormatKind.GreaterThan)
+                {
+                    xlRange.AddConditionalFormat().WhenGreaterThan(cf.Threshold).Fill.SetBackgroundColor(XLColor.FromHtml(cf.FillHex));
+                }
+                else if (cf.Kind == ConditionalFormatKind.Equal)
+                {
+                    xlRange.AddConditionalFormat().WhenEquals(cf.Threshold).Fill.SetBackgroundColor(XLColor.FromHtml(cf.FillHex));
+                }
+                else if (cf.Kind == ConditionalFormatKind.TextContains && !string.IsNullOrEmpty(cf.TextCriteria))
+                {
+                    xlRange.AddConditionalFormat().WhenContains(cf.TextCriteria).Fill.SetBackgroundColor(XLColor.FromHtml(cf.FillHex));
+                }
             }
 
             try { ws.Columns().AdjustToContents(1, 200, 10, 40); }
@@ -326,7 +408,7 @@ public static class SheetSerializer
             for (var c = 0; c <= maxCol; c++)
             {
                 if (c > 0) sb.Append(',');
-                var val = model.GetValue(new CellAddress(r, c)).FormatDisplay();
+                var val = model.GetFormattedValue(new CellAddress(r, c));
                 sb.Append(EscapeCsvField(val));
             }
             sb.AppendLine();
@@ -359,6 +441,18 @@ public static class SheetSerializer
         return [DtoToModel(single)];
     }
 
+    private static bool TryParseRangeString(string s, out CellRange range)
+    {
+        range = default;
+        var parts = s.Split(':', StringSplitOptions.TrimEntries);
+        if (parts.Length == 2 && CellAddress.TryParse(parts[0], out var a) && CellAddress.TryParse(parts[1], out var b))
+        {
+            range = new CellRange(a, b).Normalize();
+            return true;
+        }
+        return false;
+    }
+
     private static SheetModel DtoToModel(SheetDto dto)
     {
         var model = new SheetModel { Name = string.IsNullOrWhiteSpace(dto.Name) ? "Sheet1" : dto.Name };
@@ -377,6 +471,24 @@ public static class SheetSerializer
                     styles[addr] = st;
         }
         model.LoadBulk(cells, styles);
+
+        if (dto.MergedRanges is not null)
+        {
+            foreach (var mr in dto.MergedRanges)
+                if (TryParseRangeString(mr, out var r)) model.MergeRange(r);
+        }
+        if (dto.Validations is not null)
+        {
+            foreach (var dv in dto.Validations)
+                if (TryParseRangeString(dv.Range, out var r) && dv.Values.Count > 0)
+                    model.SetDataValidation(r, dv.Values);
+        }
+        if (dto.ConditionalFormats is not null)
+        {
+            foreach (var cf in dto.ConditionalFormats)
+                if (TryParseRangeString(cf.Range, out var r))
+                    model.ConditionalFormats.Add(new ConditionalFormatRule(r, cf.Kind, cf.Threshold, cf.FillHex, cf.TextHex, cf.TextCriteria));
+        }
         return model;
     }
 
@@ -388,7 +500,16 @@ public static class SheetSerializer
             foreach (var (addr, raw) in s.GetAllRawCells()) dict[addr.ToA1()] = raw;
             var styles = new Dictionary<string, CellStyle>(StringComparer.Ordinal);
             foreach (var (addr, st) in s.GetAllStyles()) styles[addr.ToA1()] = st;
-            return new SheetDto(s.Name, dict, styles.Count > 0 ? styles : null);
+            var merges = s.MergedRanges.Select(r => $"{r.Start.ToA1()}:{r.End.ToA1()}").ToList();
+            var validations = s.DataValidations.Select(v => new ValidationDto($"{v.Range.Start.ToA1()}:{v.Range.End.ToA1()}", v.AllowedValues.ToList())).ToList();
+            var conds = s.ConditionalFormats.Select(c => new CondRuleDto($"{c.Range.Start.ToA1()}:{c.Range.End.ToA1()}", c.Kind, c.Threshold, c.FillHex, c.TextHex, c.TextCriteria)).ToList();
+            return new SheetDto(
+                s.Name,
+                dict,
+                styles.Count > 0 ? styles : null,
+                merges.Count > 0 ? merges : null,
+                validations.Count > 0 ? validations : null,
+                conds.Count > 0 ? conds : null);
         }).ToList();
 
         if (dtos.Count == 1)

@@ -1,0 +1,269 @@
+using DocumentFormat.OpenXml;
+using DocumentFormat.OpenXml.Packaging;
+using DocumentFormat.OpenXml.Wordprocessing;
+using Folio.Core.Abstractions;
+using Folio.Docs.Core.Models;
+using Folio.Docs.Core.Parsing;
+
+namespace Folio.Docs.Core.IO;
+
+/// <summary>
+/// Converts Markdown (.md) documents into clean, structured Word (.docx) files via OpenXML (MIT).
+/// Registered in Folio.Core's ConversionRegistry with zero coupling to Folio.Writer.
+/// </summary>
+public sealed class DocToDocxConverter : IDocumentConverter
+{
+    public string SourceExtension => ".md";
+    public string TargetExtension => ".docx";
+    public string DisplayName => "Markdown (.md) to Word (.docx)";
+
+    public Task ConvertAsync(
+        ConversionRequest request,
+        IProgress<double>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        return Task.Run(() =>
+        {
+            var md = File.ReadAllText(request.SourcePath);
+            ExportMarkdownToDocx(md, Path.GetFileNameWithoutExtension(request.SourcePath), request.DestinationPath, cancellationToken);
+            progress?.Report(1.0);
+        }, cancellationToken);
+    }
+
+    public static void ExportMarkdownToDocx(string markdown, string title, string destinationPath, CancellationToken cancellationToken = default)
+    {
+        var fullDest = Path.GetFullPath(destinationPath);
+        var dir = Path.GetDirectoryName(fullDest) ?? ".";
+        Directory.CreateDirectory(dir);
+        var tempPath = Path.Combine(dir, $".{Path.GetFileName(fullDest)}.{Guid.NewGuid():N}.folio.tmp");
+
+        try
+        {
+            using (var doc = WordprocessingDocument.Create(tempPath, WordprocessingDocumentType.Document))
+            {
+                doc.PackageProperties.Title = title;
+                doc.PackageProperties.Creator = "Folio Markdown";
+
+                var main = doc.AddMainDocumentPart();
+                var body = new Body();
+                var blocks = MarkdownParser.Parse(markdown);
+
+                foreach (var block in blocks)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    switch (block)
+                    {
+                        case FrontmatterBlock fm:
+                        {
+                            var p = new Paragraph(new ParagraphProperties(new Shading { Val = ShadingPatternValues.Clear, Fill = "F1F5F9" }));
+                            p.AppendChild(new Run(new RunProperties(new Bold(), new FontSize { Val = "18" }), new Text(string.Join("  ·  ", fm.Fields.Select(f => $"{f.Key}: {f.Value}")))));
+                            body.AppendChild(p);
+                            break;
+                        }
+                        case HeadingBlock h:
+                        {
+                            var sz = h.Level switch { 1 => "40", 2 => "30", 3 => "24", _ => "22" };
+                            var p = new Paragraph(new ParagraphProperties(new SpacingBetweenLines { Before = "200", After = "80" }));
+                            AppendInlines(p, h.Inlines, sz, forceBold: true);
+                            body.AppendChild(p);
+                            break;
+                        }
+                        case ParagraphBlock pb:
+                        {
+                            var p = new Paragraph(new ParagraphProperties(new SpacingBetweenLines { After = "120" }));
+                            AppendInlines(p, pb.Inlines, "22");
+                            body.AppendChild(p);
+                            break;
+                        }
+                        case BulletListBlock bl:
+                        {
+                            for (var idx = 0; idx < bl.Items.Count; idx++)
+                            {
+                                var indent = bl.IndentLevels is not null && idx < bl.IndentLevels.Count ? bl.IndentLevels[idx] : 0;
+                                var p = new Paragraph(new ParagraphProperties(new Indentation { Left = ((indent + 1) * 360).ToString(System.Globalization.CultureInfo.InvariantCulture) }));
+                                p.AppendChild(new Run(new Text("• ") { Space = SpaceProcessingModeValues.Preserve }));
+                                AppendInlines(p, bl.Items[idx], "22");
+                                body.AppendChild(p);
+                            }
+                            break;
+                        }
+                        case OrderedListBlock ol:
+                        {
+                            for (var idx = 0; idx < ol.Items.Count; idx++)
+                            {
+                                var indent = ol.IndentLevels is not null && idx < ol.IndentLevels.Count ? ol.IndentLevels[idx] : 0;
+                                var p = new Paragraph(new ParagraphProperties(new Indentation { Left = ((indent + 1) * 360).ToString(System.Globalization.CultureInfo.InvariantCulture) }));
+                                p.AppendChild(new Run(new Text($"{idx + 1}. ") { Space = SpaceProcessingModeValues.Preserve }));
+                                AppendInlines(p, ol.Items[idx], "22");
+                                body.AppendChild(p);
+                            }
+                            break;
+                        }
+                        case TaskListBlock tl:
+                        {
+                            foreach (var it in tl.Items)
+                            {
+                                var p = new Paragraph(new ParagraphProperties(new Indentation { Left = "360" }));
+                                p.AppendChild(new Run(new Text(it.IsChecked ? "☑ " : "☐ ") { Space = SpaceProcessingModeValues.Preserve }));
+                                AppendInlines(p, it.Inlines, "22");
+                                body.AppendChild(p);
+                            }
+                            break;
+                        }
+                        case QuoteBlock qb:
+                        {
+                            var p = new Paragraph(new ParagraphProperties(
+                                new Indentation { Left = "420" },
+                                new ParagraphBorders(new LeftBorder { Val = BorderValues.Single, Size = 18, Color = "2563EB" })));
+                            AppendInlines(p, qb.Inlines, "22", forceItalic: true);
+                            body.AppendChild(p);
+                            break;
+                        }
+                        case CalloutBlock cb:
+                        {
+                            var color = cb.Kind switch
+                            {
+                                "TIP" => "10B981",
+                                "WARNING" => "D97706",
+                                "CAUTION" => "DC2626",
+                                "IMPORTANT" => "7C3AED",
+                                _ => "2563EB"
+                            };
+                            var p = new Paragraph(new ParagraphProperties(
+                                new Indentation { Left = "360" },
+                                new Shading { Val = ShadingPatternValues.Clear, Fill = "F8FAFC" },
+                                new ParagraphBorders(new LeftBorder { Val = BorderValues.Single, Size = 24, Color = color })));
+                            p.AppendChild(new Run(new RunProperties(new Bold(), new Color { Val = color }), new Text($"{cb.Kind}: ") { Space = SpaceProcessingModeValues.Preserve }));
+                            AppendInlines(p, cb.Inlines, "22");
+                            body.AppendChild(p);
+                            break;
+                        }
+                        case CodeBlock code:
+                        {
+                            foreach (var line in code.Code.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
+                            {
+                                var p = new Paragraph(new ParagraphProperties(new Shading { Val = ShadingPatternValues.Clear, Fill = "F3F4F6" }));
+                                p.AppendChild(new Run(
+                                    new RunProperties(new RunFonts { Ascii = "Consolas", HighAnsi = "Consolas" }, new FontSize { Val = "19" }),
+                                    new Text(line) { Space = SpaceProcessingModeValues.Preserve }));
+                                body.AppendChild(p);
+                            }
+                            break;
+                        }
+                        case TableBlock tb:
+                        {
+                            var table = new Table(new TableProperties(new TableBorders(
+                                new TopBorder { Val = BorderValues.Single, Size = 4, Color = "CBD5E1" },
+                                new BottomBorder { Val = BorderValues.Single, Size = 4, Color = "CBD5E1" },
+                                new LeftBorder { Val = BorderValues.Single, Size = 4, Color = "CBD5E1" },
+                                new RightBorder { Val = BorderValues.Single, Size = 4, Color = "CBD5E1" },
+                                new InsideHorizontalBorder { Val = BorderValues.Single, Size = 4, Color = "CBD5E1" },
+                                new InsideVerticalBorder { Val = BorderValues.Single, Size = 4, Color = "CBD5E1" })));
+
+                            var hdrRow = new TableRow();
+                            foreach (var h in tb.Headers)
+                            {
+                                var hp = new Paragraph();
+                                AppendInlines(hp, MarkdownParser.ParseInlines(h), "20", forceBold: true);
+                                hdrRow.AppendChild(new TableCell(new TableCellProperties(new Shading { Val = ShadingPatternValues.Clear, Fill = "E2E8F0" }), hp));
+                            }
+                            table.AppendChild(hdrRow);
+
+                            foreach (var row in tb.Rows)
+                            {
+                                var tr = new TableRow();
+                                for (var c = 0; c < tb.Headers.Count; c++)
+                                {
+                                    var cp = new Paragraph();
+                                    var cellText = c < row.Count ? row[c] : string.Empty;
+                                    AppendInlines(cp, MarkdownParser.ParseInlines(cellText), "20");
+                                    tr.AppendChild(new TableCell(cp));
+                                }
+                                table.AppendChild(tr);
+                            }
+                            body.AppendChild(table);
+                            break;
+                        }
+                        case FootnoteDefinitionBlock fn:
+                        {
+                            var p = new Paragraph();
+                            p.AppendChild(new Run(new RunProperties(new Bold(), new FontSize { Val = "18" }), new Text($"[{fn.Id}] ") { Space = SpaceProcessingModeValues.Preserve }));
+                            AppendInlines(p, fn.Inlines, "18");
+                            body.AppendChild(p);
+                            break;
+                        }
+                    }
+                }
+
+                main.Document = new Document(body);
+                main.Document.Save();
+            }
+
+            File.Move(tempPath, fullDest, overwrite: true);
+        }
+        catch
+        {
+            if (File.Exists(tempPath))
+            {
+                try { File.Delete(tempPath); } catch { /* ignore */ }
+            }
+            throw;
+        }
+    }
+
+    private static void AppendInlines(Paragraph p, IReadOnlyList<MarkdownInline> inlines, string fontSizeHalfPt, bool forceBold = false, bool forceItalic = false)
+    {
+        foreach (var inline in inlines)
+        {
+            var rPr = new RunProperties(new FontSize { Val = fontSizeHalfPt });
+            if (forceBold) rPr.AppendChild(new Bold());
+            if (forceItalic) rPr.AppendChild(new Italic());
+
+            string text;
+            switch (inline)
+            {
+                case TextInline t: text = t.Text; break;
+                case BoldInline b:
+                    if (!forceBold) rPr.AppendChild(new Bold());
+                    text = b.Text;
+                    break;
+                case ItalicInline it:
+                    if (!forceItalic) rPr.AppendChild(new Italic());
+                    text = it.Text;
+                    break;
+                case BoldItalicInline bi:
+                    if (!forceBold) rPr.AppendChild(new Bold());
+                    if (!forceItalic) rPr.AppendChild(new Italic());
+                    text = bi.Text;
+                    break;
+                case StrikethroughInline st:
+                    rPr.AppendChild(new Strike());
+                    text = st.Text;
+                    break;
+                case CodeInline c:
+                    rPr.AppendChild(new RunFonts { Ascii = "Consolas", HighAnsi = "Consolas" });
+                    rPr.AppendChild(new Color { Val = "1D4ED8" });
+                    text = c.Text;
+                    break;
+                case LinkInline lk:
+                    rPr.AppendChild(new Color { Val = "2563EB" });
+                    rPr.AppendChild(new Underline { Val = UnderlineValues.Single });
+                    text = lk.Text;
+                    break;
+                case WikiLinkInline wl:
+                    rPr.AppendChild(new Color { Val = "7C3AED" });
+                    rPr.AppendChild(new Underline { Val = UnderlineValues.Single });
+                    text = wl.Display;
+                    break;
+                case FootnoteRefInline fn:
+                    rPr.AppendChild(new VerticalTextAlignment { Val = VerticalPositionValues.Superscript });
+                    text = $"[{fn.Id}]";
+                    break;
+                default:
+                    continue;
+            }
+
+            p.AppendChild(new Run(rPr, new Text(text) { Space = SpaceProcessingModeValues.Preserve }));
+        }
+    }
+}

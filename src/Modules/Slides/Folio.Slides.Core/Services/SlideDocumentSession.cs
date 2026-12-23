@@ -18,7 +18,7 @@ public static class SampleDeckFactory
             BackgroundHex = theme.BackgroundHex,
             Notes = "Welcome everyone. Folio unites 8 desktop productivity apps inside one cross-platform .NET 10 + Avalonia workspace."
         };
-        s1.Elements.Add(new SlideElement { Kind = SlideElementKind.Rectangle, X = 0.08, Y = 0.25, Width = 0.24, Height = 0.06, FillColorHex = "#134E4A", CornerRadius = 14, Text = "FOLIO v6.0  ·  .NET 10", FontSize = 11, Bold = true, TextColorHex = theme.AccentHex, Alignment = SlideAlignment.Center });
+        s1.Elements.Add(new SlideElement { Kind = SlideElementKind.Rectangle, X = 0.08, Y = 0.25, Width = 0.24, Height = 0.06, FillColorHex = "#134E4A", CornerRadius = 14, Text = "FOLIO v7.0  ·  .NET 10", FontSize = 11, Bold = true, TextColorHex = theme.AccentHex, Alignment = SlideAlignment.Center });
         s1.Elements.Add(new SlideElement { Kind = SlideElementKind.Text, X = 0.08, Y = 0.34, Width = 0.84, Height = 0.16, Text = "Folio Document Suite", FontSize = 48, Bold = true, TextColorHex = theme.TitleHex });
         s1.Elements.Add(new SlideElement { Kind = SlideElementKind.Text, X = 0.08, Y = 0.50, Width = 0.78, Height = 0.12, Text = "One modular, local-first workspace for PDFs, spreadsheets, Word docs, presentations, Markdown, photos, archives, and diffs.", FontSize = 19, TextColorHex = theme.BodyHex });
         s1.Elements.Add(new SlideElement { Kind = SlideElementKind.Rectangle, X = 0.08, Y = 0.68, Width = 0.12, Height = 0.012, FillColorHex = theme.AccentHex, CornerRadius = 4 });
@@ -121,20 +121,104 @@ public sealed class SlideDocumentSession : IDocumentSession
     {
         var before = Model.Slides.Select(s => s.Clone()).ToList();
         var beforeTheme = Model.ThemeName;
+        var beforeTransition = Model.Transition;
+        var beforeNums = Model.ShowSlideNumbers;
+        var beforeFooter = Model.FooterText;
         mutate();
         var after = Model.Slides.Select(s => s.Clone()).ToList();
         var afterTheme = Model.ThemeName;
+        var afterTransition = Model.Transition;
+        var afterNums = Model.ShowSlideNumbers;
+        var afterFooter = Model.FooterText;
 
         if (_mutationVersion < _cleanMutationVersion)
             _cleanMutationVersion = int.MinValue;
 
         CommandHistory.Execute(new DelegateSlideCommand(
             description,
-            () => { Model.Slides.Clear(); Model.Slides.AddRange(after.Select(s => s.Clone())); Model.ThemeName = afterTheme; },
-            () => { Model.Slides.Clear(); Model.Slides.AddRange(before.Select(s => s.Clone())); Model.ThemeName = beforeTheme; }));
+            () =>
+            {
+                Model.Slides.Clear();
+                Model.Slides.AddRange(after.Select(s => s.Clone()));
+                Model.ThemeName = afterTheme;
+                Model.Transition = afterTransition;
+                Model.ShowSlideNumbers = afterNums;
+                Model.FooterText = afterFooter;
+            },
+            () =>
+            {
+                Model.Slides.Clear();
+                Model.Slides.AddRange(before.Select(s => s.Clone()));
+                Model.ThemeName = beforeTheme;
+                Model.Transition = beforeTransition;
+                Model.ShowSlideNumbers = beforeNums;
+                Model.FooterText = beforeFooter;
+            }));
         _mutationVersion++;
         DeckChanged?.Invoke(this, EventArgs.Empty);
         StateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public int ImportFromMarkdown(string markdown, bool replaceExisting = true)
+    {
+        var imported = MarkdownToSlidesImporter.BuildDeck(markdown, Model.ThemeName, Model.Title);
+        if (imported.Slides.Count == 0) return 0;
+        ExecuteEdit("Import Slides from Markdown", () =>
+        {
+            if (replaceExisting)
+                Model.Slides.Clear();
+            Model.Slides.AddRange(imported.Slides);
+            Model.ShowSlideNumbers = imported.ShowSlideNumbers;
+        });
+        return imported.Slides.Count;
+    }
+
+    public int ReplaceAllText(string find, string replace, bool matchCase = false)
+    {
+        if (string.IsNullOrEmpty(find)) return 0;
+        var cmp = matchCase ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+        var count = 0;
+
+        // Pre-count so we don't push a no-op undo command
+        foreach (var s in Model.Slides)
+        {
+            foreach (var el in s.Elements)
+            {
+                if (!string.IsNullOrEmpty(el.Text) && el.Text.Contains(find, cmp)) count++;
+                foreach (var row in el.TableRows)
+                    foreach (var cell in row)
+                        if (!string.IsNullOrEmpty(cell) && cell.Contains(find, cmp)) count++;
+            }
+        }
+        if (count == 0) return 0;
+
+        var totalReplacements = 0;
+        ExecuteEdit($"Replace \"{find}\"", () =>
+        {
+            foreach (var s in Model.Slides)
+            {
+                foreach (var el in s.Elements)
+                {
+                    if (!string.IsNullOrEmpty(el.Text) && el.Text.Contains(find, cmp))
+                    {
+                        el.Text = el.Text.Replace(find, replace ?? string.Empty, cmp);
+                        totalReplacements++;
+                    }
+                    foreach (var row in el.TableRows)
+                    {
+                        for (var c = 0; c < row.Count; c++)
+                        {
+                            if (!string.IsNullOrEmpty(row[c]) && row[c].Contains(find, cmp))
+                            {
+                                row[c] = row[c].Replace(find, replace ?? string.Empty, cmp);
+                                totalReplacements++;
+                            }
+                        }
+                    }
+                }
+            }
+        });
+        return totalReplacements;
     }
 
     public void MarkDirtyOnly()
@@ -179,7 +263,14 @@ public sealed class SlideDocumentSession : IDocumentSession
     {
         var fullDest = Path.GetFullPath(destinationPath);
         var savedVersion = _mutationVersion;
-        var snapshot = new SlideDeckModel { Title = Path.GetFileNameWithoutExtension(fullDest) };
+        var snapshot = new SlideDeckModel
+        {
+            Title = Path.GetFileNameWithoutExtension(fullDest),
+            ThemeName = Model.ThemeName,
+            Transition = Model.Transition,
+            ShowSlideNumbers = Model.ShowSlideNumbers,
+            FooterText = Model.FooterText
+        };
         snapshot.Slides.AddRange(Model.Slides.Select(s => s.Clone()));
 
         return Task.Run(() =>
@@ -194,7 +285,14 @@ public sealed class SlideDocumentSession : IDocumentSession
 
     public Task ExportPdfAsync(string destinationPath, CancellationToken cancellationToken = default)
     {
-        var snapshot = new SlideDeckModel { Title = Model.Title };
+        var snapshot = new SlideDeckModel
+        {
+            Title = Model.Title,
+            ThemeName = Model.ThemeName,
+            Transition = Model.Transition,
+            ShowSlideNumbers = Model.ShowSlideNumbers,
+            FooterText = Model.FooterText
+        };
         snapshot.Slides.AddRange(Model.Slides.Select(s => s.Clone()));
         var docTitle = Path.GetFileNameWithoutExtension(Title);
         return Task.Run(() => SlidesToPdfConverter.ExportToPdf(snapshot, docTitle, destinationPath, cancellationToken), cancellationToken);

@@ -64,7 +64,19 @@ public sealed partial class PdfPageViewModel : ObservableObject, IDisposable
     private string? _pageNumberFooter;
 
     [ObservableProperty]
+    private string? _batesFooter;
+
+    [ObservableProperty]
+    private IReadOnlyList<NormalizedRect>? _selectedTextRects;
+
+    [ObservableProperty]
     private NormalizedRect? _cropBox;
+
+    [ObservableProperty]
+    private double _widthPoints = 595.0;
+
+    [ObservableProperty]
+    private double _heightPoints = 842.0;
 
     [ObservableProperty]
     private int _overlayVersion;
@@ -80,8 +92,6 @@ public sealed partial class PdfPageViewModel : ObservableObject, IDisposable
 
     public string PageId { get; }
     public int DisplayNumber => LogicalIndex + 1;
-    public double WidthPoints { get; private set; }
-    public double HeightPoints { get; private set; }
     public int RotationDegrees { get; private set; }
 
     public void SyncFrom(int logicalIndex, PdfPageInfo info, double zoomFactor, PdfWatermarkOptions? watermark)

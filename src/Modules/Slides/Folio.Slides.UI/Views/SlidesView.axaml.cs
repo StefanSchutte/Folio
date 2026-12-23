@@ -11,6 +11,7 @@ namespace Folio.Slides.UI.Views;
 public partial class SlidesView : UserControl
 {
     private SlideElement? _editingElement;
+    private (int Row, int Col)? _editingTableCell;
     private SlidesViewModel? _wiredVm;
 
     public SlidesView()
@@ -19,9 +20,10 @@ public partial class SlidesView : UserControl
         DataContextChanged += OnDataContextChanged;
         AttachedToVisualTree += (_, _) => WireVm(ViewModel);
         DetachedFromVisualTree += (_, _) => UnwireVm();
-        StageCanvas.ElementSelected += (_, el) => ViewModel?.SelectElement(el);
-        StageCanvas.ElementTransformCommitted += (_, t) => ViewModel?.CommitElementTransform(t.Element, t.X, t.Y, t.W, t.H);
+        StageCanvas.ElementSelected += (_, sel) => ViewModel?.SelectElement(sel.Element, sel.Additive);
+        StageCanvas.ElementTransformCommitted += (_, t) => ViewModel?.CommitElementTransform(t.Element, t.X, t.Y, t.W, t.H, t.Rotation);
         StageCanvas.ElementEditRequested += OnElementEditRequested;
+        StageCanvas.TableCellEditRequested += OnTableCellEditRequested;
     }
 
     private SlidesViewModel? ViewModel => DataContext as SlidesViewModel;
@@ -53,9 +55,13 @@ public partial class SlidesView : UserControl
             ViewModel?.SelectSlide(idx);
     }
 
+    private void OnInspectorTextLostFocus(object? sender, RoutedEventArgs e)
+        => ViewModel?.CommitInspectorText();
+
     private void OnElementEditRequested(object? sender, (SlideElement Element, Rect ScreenRect) args)
     {
         _editingElement = args.Element;
+        _editingTableCell = null;
         Canvas.SetLeft(InlineTextBox, args.ScreenRect.X);
         Canvas.SetTop(InlineTextBox, args.ScreenRect.Y);
         InlineTextBox.Width = Math.Max(140, args.ScreenRect.Width);
@@ -70,14 +76,40 @@ public partial class SlidesView : UserControl
         });
     }
 
+    private void OnTableCellEditRequested(object? sender, (SlideElement Element, int Row, int Col, Rect CellRect) args)
+    {
+        _editingElement = args.Element;
+        _editingTableCell = (args.Row, args.Col);
+        Canvas.SetLeft(InlineTextBox, args.CellRect.X);
+        Canvas.SetTop(InlineTextBox, args.CellRect.Y);
+        InlineTextBox.Width = Math.Max(90, args.CellRect.Width);
+        InlineTextBox.Height = Math.Max(32, args.CellRect.Height);
+        InlineTextBox.FontSize = Math.Clamp(args.Element.FontSize, 11, 24);
+        var val = args.Row < args.Element.TableRows.Count && args.Col < args.Element.TableRows[args.Row].Count
+            ? args.Element.TableRows[args.Row][args.Col]
+            : string.Empty;
+        InlineTextBox.Text = val;
+        InlineTextBox.IsVisible = true;
+        Dispatcher.UIThread.Post(() =>
+        {
+            InlineTextBox.Focus();
+            InlineTextBox.SelectAll();
+        });
+    }
+
     private void CommitInlineText()
     {
         if (_editingElement is null) return;
         var el = _editingElement;
+        var cell = _editingTableCell;
         var text = InlineTextBox.Text ?? string.Empty;
         _editingElement = null;
+        _editingTableCell = null;
         InlineTextBox.IsVisible = false;
-        ViewModel?.CommitElementText(el, text);
+        if (cell is { } rc)
+            ViewModel?.CommitTableCell(el, rc.Row, rc.Col, text);
+        else
+            ViewModel?.CommitElementText(el, text);
     }
 
     private void OnInlineTextLostFocus(object? sender, RoutedEventArgs e) => CommitInlineText();
@@ -87,10 +119,11 @@ public partial class SlidesView : UserControl
         if (e.Key == Key.Escape)
         {
             _editingElement = null;
+            _editingTableCell = null;
             InlineTextBox.IsVisible = false;
             e.Handled = true;
         }
-        else if (e.Key == Key.Enter && e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta)
+        else if (e.Key == Key.Enter && (_editingTableCell is not null || e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta))
         {
             CommitInlineText();
             e.Handled = true;
@@ -100,6 +133,30 @@ public partial class SlidesView : UserControl
     private void OnViewKeyDown(object? sender, KeyEventArgs e)
     {
         if (ViewModel is null || e.Source is TextBox) return;
+
+        var ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Meta);
+        if (ctrl)
+        {
+            switch (e.Key)
+            {
+                case Key.F:
+                    ViewModel.OpenFind();
+                    e.Handled = true;
+                    return;
+                case Key.C:
+                    ViewModel.CopySelectedElements();
+                    e.Handled = true;
+                    return;
+                case Key.V:
+                    ViewModel.PasteElements();
+                    e.Handled = true;
+                    return;
+                case Key.D:
+                    ViewModel.DuplicateSelectedElements();
+                    e.Handled = true;
+                    return;
+            }
+        }
 
         if (e.Key == Key.F5)
         {
@@ -111,12 +168,30 @@ public partial class SlidesView : UserControl
             ViewModel.DeleteSelectedElement();
             e.Handled = true;
         }
+        else if (ViewModel.HasSelectedElement)
+        {
+            var step = e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? 0.025 : 0.005;
+            switch (e.Key)
+            {
+                case Key.Left: ViewModel.NudgeSelected(-step, 0); e.Handled = true; break;
+                case Key.Right: ViewModel.NudgeSelected(step, 0); e.Handled = true; break;
+                case Key.Up: ViewModel.NudgeSelected(0, -step); e.Handled = true; break;
+                case Key.Down: ViewModel.NudgeSelected(0, step); e.Handled = true; break;
+            }
+        }
     }
 
     private void OnPresentRequested(object? sender, EventArgs e)
     {
         if (ViewModel is null) return;
-        var snapshot = new SlideDeckModel { Title = ViewModel.Deck.Title };
+        var snapshot = new SlideDeckModel
+        {
+            Title = ViewModel.Deck.Title,
+            ThemeName = ViewModel.Deck.ThemeName,
+            Transition = ViewModel.Deck.Transition,
+            ShowSlideNumbers = ViewModel.Deck.ShowSlideNumbers,
+            FooterText = ViewModel.Deck.FooterText
+        };
         snapshot.Slides.AddRange(ViewModel.Deck.Slides.Select(s => s.Clone()));
         var presenter = new PresenterWindow(snapshot, ViewModel.ActiveSlideIndex);
         presenter.Show();

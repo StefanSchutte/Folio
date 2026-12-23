@@ -81,14 +81,37 @@ public sealed class DocDocumentSession : IDocumentSession
     public event EventHandler? StateChanged;
     public event EventHandler? ContentChanged;
 
-    public void UpdateContent(string nextContent)
+    public void UpdateContent(string nextContent, bool recordUndo = true)
     {
         if (string.Equals(_content, nextContent, StringComparison.Ordinal))
             return;
 
+        var prev = _content;
+        if (recordUndo)
+        {
+            CommandHistory.Execute(new UpdateDocContentCommand(this, prev, nextContent));
+        }
+        else
+        {
+            ApplyContentInternal(nextContent);
+        }
+    }
+
+    public bool Undo() => CommandHistory.Undo();
+    public bool Redo() => CommandHistory.Redo();
+
+    private void ApplyContentInternal(string nextContent)
+    {
         _content = nextContent;
         ContentChanged?.Invoke(this, EventArgs.Empty);
         StateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private sealed class UpdateDocContentCommand(DocDocumentSession session, string before, string after) : IUndoableCommand
+    {
+        public string Description => "Edit Markdown";
+        public void Execute() => session.ApplyContentInternal(after);
+        public void Undo() => session.ApplyContentInternal(before);
     }
 
     public Task SaveAsync(CancellationToken cancellationToken = default)
@@ -128,10 +151,18 @@ public sealed class DocDocumentSession : IDocumentSession
     }
 
     public Task ExportPdfAsync(string destinationPath, CancellationToken cancellationToken = default)
-        => Task.Run(() => DocToPdfConverter.ExportMarkdownToPdf(_content, Path.GetFileNameWithoutExtension(Title), destinationPath, cancellationToken), cancellationToken);
+        => Task.Run(() => DocToPdfConverter.ExportMarkdownToPdf(
+            _content,
+            Path.GetFileNameWithoutExtension(Title),
+            destinationPath,
+            string.IsNullOrWhiteSpace(_filePath) ? null : Path.GetDirectoryName(_filePath),
+            cancellationToken), cancellationToken);
 
     public Task ExportHtmlAsync(string destinationPath, CancellationToken cancellationToken = default)
         => Task.Run(() => DocToHtmlExporter.Export(_content, Path.GetFileNameWithoutExtension(Title), destinationPath), cancellationToken);
+
+    public Task ExportDocxAsync(string destinationPath, CancellationToken cancellationToken = default)
+        => Task.Run(() => DocToDocxConverter.ExportMarkdownToDocx(_content, Path.GetFileNameWithoutExtension(Title), destinationPath, cancellationToken), cancellationToken);
 
     public async Task<PrintableDocument?> PrepareForPrintAsync(CancellationToken cancellationToken = default)
     {

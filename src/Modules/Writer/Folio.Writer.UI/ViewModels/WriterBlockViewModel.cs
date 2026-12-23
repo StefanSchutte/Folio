@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using Avalonia;
+using Avalonia.Layout;
 using Avalonia.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Folio.Writer.Core.Models;
@@ -9,26 +10,34 @@ namespace Folio.Writer.UI.ViewModels;
 public sealed partial class WriterTableCellViewModel : ObservableObject
 {
     private readonly Action<int, int, string> _onValueChanged;
-    private static readonly IBrush HeaderBg = new SolidColorBrush(Color.Parse("#F1F5F9"));
     private static readonly IBrush BodyBg = Brushes.Transparent;
 
     [ObservableProperty]
     private string _value;
 
-    public WriterTableCellViewModel(int row, int column, string value, bool isHeader, Action<int, int, string> onValueChanged)
+    public WriterTableCellViewModel(int row, int column, string value, bool isHeader, string headerFillHex, Action<int, int, string> onValueChanged)
     {
         Row = row;
         Column = column;
         _value = value;
         IsHeader = isHeader;
         _onValueChanged = onValueChanged;
+        if (isHeader)
+        {
+            try { CellBackground = new SolidColorBrush(Color.Parse(headerFillHex)); }
+            catch { CellBackground = new SolidColorBrush(Color.Parse("#F1F5F9")); }
+        }
+        else
+        {
+            CellBackground = BodyBg;
+        }
     }
 
     public int Row { get; }
     public int Column { get; }
     public bool IsHeader { get; }
     public FontWeight CellFontWeight => IsHeader ? FontWeight.SemiBold : FontWeight.Normal;
-    public IBrush CellBackground => IsHeader ? HeaderBg : BodyBg;
+    public IBrush CellBackground { get; }
 
     partial void OnValueChanged(string value) => _onValueChanged(Row, Column, value ?? string.Empty);
 }
@@ -36,10 +45,14 @@ public sealed partial class WriterTableCellViewModel : ObservableObject
 public sealed partial class WriterBlockViewModel : ObservableObject, IDisposable
 {
     private readonly Action _onChanged;
+    private readonly Func<bool> _isTrackChanges;
     private bool _suppressNotify;
 
     [ObservableProperty]
     private string _text;
+
+    [ObservableProperty]
+    private string _imageCaption;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowRichPreview))]
@@ -55,12 +68,14 @@ public sealed partial class WriterBlockViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private double _lineSpacing = 1.45;
 
-    public WriterBlockViewModel(WriterBlock model, double lineSpacing, Action onChanged)
+    public WriterBlockViewModel(WriterBlock model, double lineSpacing, Action onChanged, Func<bool>? isTrackChanges = null)
     {
         Model = model;
         _text = model.Text;
+        _imageCaption = model.ImageCaption;
         _lineSpacing = lineSpacing;
         _onChanged = onChanged;
+        _isTrackChanges = isTrackChanges ?? (() => false);
         RebuildTableCells();
     }
 
@@ -70,17 +85,30 @@ public sealed partial class WriterBlockViewModel : ObservableObject, IDisposable
     public int ColumnCount => Model.TableRows.Count == 0 ? 1 : Math.Max(1, Model.TableRows.Max(r => r.Count));
 
     public bool IsDivider => Model.Kind == WriterBlockKind.Divider;
+    public bool IsPageBreak => Model.Kind == WriterBlockKind.PageBreak;
     public bool IsTable => Model.Kind == WriterBlockKind.Table;
     public bool IsImage => Model.Kind == WriterBlockKind.Image;
-    public bool IsTextBlock => !IsDivider && !IsTable && !IsImage;
+    public bool IsTextBlock => !IsDivider && !IsPageBreak && !IsTable && !IsImage;
     public bool HasRichRuns => Model.HasRichRuns;
     public IReadOnlyList<WriterInlineRun> RichRuns => Model.Runs;
-    public bool ShowRichPreview => IsTextBlock && HasRichRuns && !IsActive;
+    public bool ShowRichPreview => IsTextBlock && (HasRichRuns || Model.Underline || Model.Strikethrough) && !IsActive;
     public bool ShowPlainEditor => IsTextBlock && !ShowRichPreview;
     public bool IsListItem => Model.Kind is WriterBlockKind.BulletItem or WriterBlockKind.NumberedItem;
     public bool IsQuote => Model.Kind == WriterBlockKind.Quote;
     public bool IsUnderlined => Model.Underline;
     public bool IsStruck => Model.Strikethrough;
+
+    public IReadOnlyList<WriterInlineRun> EffectivePreviewRuns => Model.HasRichRuns
+        ? Model.Runs
+        : [new WriterInlineRun(Model.Text ?? string.Empty, Model.Bold, Model.Italic, Model.Underline, Model.Strikethrough, Model.TextColorHex)];
+
+    public double ImageMaxWidth => Math.Round(600.0 * (Math.Clamp(Model.ImageWidthPercent, 20.0, 100.0) / 100.0));
+    public HorizontalAlignment ImageHorizontalAlignment => Model.Alignment switch
+    {
+        WriterAlignment.Left => HorizontalAlignment.Left,
+        WriterAlignment.Right => HorizontalAlignment.Right,
+        _ => HorizontalAlignment.Center
+    };
 
     private Avalonia.Media.Imaging.Bitmap? _cachedBitmap;
     public Avalonia.Media.Imaging.Bitmap? ImageBitmap
@@ -115,18 +143,6 @@ public sealed partial class WriterBlockViewModel : ObservableObject, IDisposable
     public FontWeight AvaloniaFontWeight => Model.Bold ? FontWeight.Bold : FontWeight.Normal;
     public FontStyle AvaloniaFontStyle => Model.Italic ? FontStyle.Italic : FontStyle.Normal;
 
-    public TextDecorationCollection? AvaloniaTextDecorations
-    {
-        get
-        {
-            if (!Model.Underline && !Model.Strikethrough) return null;
-            var decs = new TextDecorationCollection();
-            if (Model.Underline) decs.Add(new TextDecoration { Location = TextDecorationLocation.Underline });
-            if (Model.Strikethrough) decs.Add(new TextDecoration { Location = TextDecorationLocation.Strikethrough });
-            return decs;
-        }
-    }
-
     public IBrush AvaloniaForeground
     {
         get
@@ -140,22 +156,34 @@ public sealed partial class WriterBlockViewModel : ObservableObject, IDisposable
     {
         WriterAlignment.Center => TextAlignment.Center,
         WriterAlignment.Right => TextAlignment.Right,
+        WriterAlignment.Justify => TextAlignment.Justify,
         _ => TextAlignment.Left
     };
 
-    public Thickness BlockMargin => Model.Kind switch
+    public Thickness BlockMargin
     {
-        WriterBlockKind.Title => new Thickness(0, 0, 0, 4),
-        WriterBlockKind.Subtitle => new Thickness(0, 0, 0, 12),
-        WriterBlockKind.Heading1 => new Thickness(0, 18, 0, 6),
-        WriterBlockKind.Heading2 => new Thickness(0, 14, 0, 4),
-        WriterBlockKind.Heading3 => new Thickness(0, 10, 0, 3),
-        WriterBlockKind.Quote => new Thickness(0, 8, 0, 10),
-        WriterBlockKind.BulletItem or WriterBlockKind.NumberedItem => new Thickness(14, 1, 0, 3),
-        WriterBlockKind.Divider => new Thickness(0, 10, 0, 12),
-        WriterBlockKind.Table => new Thickness(0, 10, 0, 14),
-        _ => new Thickness(0, 2, 0, 8)
-    };
+        get
+        {
+            var indentLeft = Math.Clamp(Model.IndentLevel, 0, 3) * 24.0;
+            var baseMargin = Model.Kind switch
+            {
+                WriterBlockKind.Title => new Thickness(0, 0, 0, 4),
+                WriterBlockKind.Subtitle => new Thickness(0, 0, 0, 12),
+                WriterBlockKind.Heading1 => new Thickness(0, 18, 0, 6),
+                WriterBlockKind.Heading2 => new Thickness(0, 14, 0, 4),
+                WriterBlockKind.Heading3 => new Thickness(0, 10, 0, 3),
+                WriterBlockKind.Quote => new Thickness(0, 8, 0, 10),
+                WriterBlockKind.BulletItem or WriterBlockKind.NumberedItem => new Thickness(14, 1, 0, 3),
+                WriterBlockKind.Divider => new Thickness(0, 10, 0, 12),
+                WriterBlockKind.PageBreak => new Thickness(0, 18, 0, 18),
+                WriterBlockKind.Table => new Thickness(0, 10, 0, 14),
+                _ => new Thickness(0, 2, 0, 8)
+            };
+            var top = Model.SpacingBeforePt ?? baseMargin.Top;
+            var bottom = Model.SpacingAfterPt ?? baseMargin.Bottom;
+            return new Thickness(baseMargin.Left + indentLeft, top, baseMargin.Right, bottom);
+        }
+    }
 
     public Thickness QuoteBorderThickness => IsQuote ? new Thickness(3, 0, 0, 0) : new Thickness(0);
     public Thickness QuotePadding => IsQuote ? new Thickness(14, 4, 4, 4) : new Thickness(0);
@@ -175,15 +203,28 @@ public sealed partial class WriterBlockViewModel : ObservableObject, IDisposable
     partial void OnTextChanged(string value)
     {
         if (_suppressNotify) return;
-        Model.Text = value ?? string.Empty;
-        if (Model.HasRichRuns && string.Concat(Model.Runs.Select(r => r.Text)) != Model.Text)
+        var track = _isTrackChanges();
+        Model.UpdateTextPreservingRuns(value ?? string.Empty, trackChanges: track, author: Environment.UserName);
+        if (track && !string.Equals(value, Model.Text, StringComparison.Ordinal))
         {
-            Model.Runs.Clear();
+            // When Track Changes retains deleted runs in Model.Text, resync the TextBox string cleanly
+            _suppressNotify = true;
+            Text = Model.Text;
+            _suppressNotify = false;
+        }
+        if (Model.HasRichRuns)
+        {
             RunsVersion++;
             OnPropertyChanged(nameof(HasRichRuns));
-            OnPropertyChanged(nameof(ShowRichPreview));
-            OnPropertyChanged(nameof(ShowPlainEditor));
+            OnPropertyChanged(nameof(EffectivePreviewRuns));
         }
+        _onChanged();
+    }
+
+    partial void OnImageCaptionChanged(string value)
+    {
+        if (_suppressNotify) return;
+        Model.ImageCaption = value ?? string.Empty;
         _onChanged();
     }
 
@@ -216,7 +257,8 @@ public sealed partial class WriterBlockViewModel : ObservableObject, IDisposable
         {
             for (var c = 0; c < cols; c++)
             {
-                TableCells.Add(new WriterTableCellViewModel(r, c, Model.TableRows[r][c], r == 0, OnTableCellChanged));
+                var isHdr = Model.TableHasHeaderRow && r == 0;
+                TableCells.Add(new WriterTableCellViewModel(r, c, Model.TableRows[r][c], isHdr, Model.TableHeaderFillHex, OnTableCellChanged));
             }
         }
         OnPropertyChanged(nameof(ColumnCount));
@@ -233,7 +275,13 @@ public sealed partial class WriterBlockViewModel : ObservableObject, IDisposable
 
     public void RefreshVisuals()
     {
+        _suppressNotify = true;
+        Text = Model.Text;
+        ImageCaption = Model.ImageCaption;
+        _suppressNotify = false;
+
         OnPropertyChanged(nameof(IsDivider));
+        OnPropertyChanged(nameof(IsPageBreak));
         OnPropertyChanged(nameof(IsTable));
         OnPropertyChanged(nameof(IsImage));
         OnPropertyChanged(nameof(IsTextBlock));
@@ -244,14 +292,16 @@ public sealed partial class WriterBlockViewModel : ObservableObject, IDisposable
         RunsVersion++;
         OnPropertyChanged(nameof(HasRichRuns));
         OnPropertyChanged(nameof(RichRuns));
+        OnPropertyChanged(nameof(EffectivePreviewRuns));
         OnPropertyChanged(nameof(ShowRichPreview));
         OnPropertyChanged(nameof(ShowPlainEditor));
+        OnPropertyChanged(nameof(ImageMaxWidth));
+        OnPropertyChanged(nameof(ImageHorizontalAlignment));
         OnPropertyChanged(nameof(AvaloniaFontFamily));
         OnPropertyChanged(nameof(DisplayFontSize));
         OnPropertyChanged(nameof(DisplayLineHeight));
         OnPropertyChanged(nameof(AvaloniaFontWeight));
         OnPropertyChanged(nameof(AvaloniaFontStyle));
-        OnPropertyChanged(nameof(AvaloniaTextDecorations));
         OnPropertyChanged(nameof(AvaloniaForeground));
         OnPropertyChanged(nameof(AvaloniaTextAlignment));
         OnPropertyChanged(nameof(BlockMargin));

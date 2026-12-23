@@ -284,3 +284,154 @@ public sealed class SetBatesCommand(PdfDocumentModel model, PdfBatesOptions? nex
 
     public void Undo() => model.Bates = _previous;
 }
+
+public sealed class SetHeaderFooterCommand(PdfDocumentModel model, PdfHeaderFooterOptions? nextOptions) : IUndoableCommand
+{
+    private PdfHeaderFooterOptions? _previous;
+
+    public string Description => nextOptions is null || nextOptions.IsEmpty ? "Clear headers & footers" : "Update headers & footers";
+
+    public void Execute()
+    {
+        _previous = model.HeaderFooter;
+        model.HeaderFooter = nextOptions is { IsEmpty: false } ? nextOptions : null;
+    }
+
+    public void Undo() => model.HeaderFooter = _previous;
+}
+
+public sealed class ResizeAnnotationCommand(PdfPageInfo page, string annotationId, NormalizedRect nextRect) : IUndoableCommand
+{
+    private PdfAnnotation? _before;
+
+    public string Description => "Resize annotation";
+
+    public void Execute()
+    {
+        var idx = page.Annotations.FindIndex(a => a.Id == annotationId);
+        if (idx < 0) return;
+        _before = page.Annotations[idx];
+        page.Annotations[idx] = _before switch
+        {
+            HighlightAnnotation h => h with { Rect = nextRect },
+            RectAnnotation r => r with { Rect = nextRect },
+            EllipseAnnotation e => e with { Rect = nextRect },
+            WhiteoutAnnotation w => w with { Rect = nextRect },
+            RedactionAnnotation d => d with { Rect = nextRect },
+            ImageStampAnnotation img => img with { Rect = nextRect },
+            var other => other
+        };
+    }
+
+    public void Undo()
+    {
+        if (_before is null) return;
+        var idx = page.Annotations.FindIndex(a => a.Id == annotationId);
+        if (idx >= 0) page.Annotations[idx] = _before;
+    }
+}
+
+public sealed class UpdateTextAnnotationCommand(PdfPageInfo page, string annotationId, string nextText, double nextFontSize, string nextColorHex) : IUndoableCommand
+{
+    private TextAnnotation? _before;
+
+    public string Description => "Edit text annotation";
+
+    public void Execute()
+    {
+        var idx = page.Annotations.FindIndex(a => a.Id == annotationId);
+        if (idx < 0 || page.Annotations[idx] is not TextAnnotation existing) return;
+        _before = existing;
+        page.Annotations[idx] = existing with { Text = nextText, FontSize = nextFontSize, ColorHex = nextColorHex };
+    }
+
+    public void Undo()
+    {
+        if (_before is null) return;
+        var idx = page.Annotations.FindIndex(a => a.Id == annotationId);
+        if (idx >= 0) page.Annotations[idx] = _before;
+    }
+}
+
+public sealed class AddBatchRedactionsCommand(PdfDocumentModel model, IReadOnlyList<(string PageId, RedactionAnnotation Redaction)> items) : IUndoableCommand
+{
+    public string Description => $"Mark {items.Count} search match(es) for redaction";
+
+    public void Execute()
+    {
+        foreach (var (pageId, redaction) in items)
+        {
+            var page = model.Pages.FirstOrDefault(p => p.Id == pageId);
+            page?.Annotations.Add(redaction);
+        }
+    }
+
+    public void Undo()
+    {
+        foreach (var (pageId, redaction) in items)
+        {
+            var page = model.Pages.FirstOrDefault(p => p.Id == pageId);
+            page?.Annotations.Remove(redaction);
+        }
+    }
+}
+
+public sealed class InsertBlankPageCommand(PdfDocumentModel model, int insertIndex, double widthPts = 595.0, double heightPts = 842.0) : IUndoableCommand
+{
+    private readonly PdfPageInfo _blank = new(-1, widthPts, heightPts, IsBlankPage: true);
+
+    public string Description => $"Insert blank page at {insertIndex + 1}";
+
+    public void Execute() => model.Pages.Insert(Math.Clamp(insertIndex, 0, model.Pages.Count), _blank);
+
+    public void Undo() => model.Pages.Remove(_blank);
+}
+
+public sealed class DuplicatePageCommand(PdfDocumentModel model, int sourceIndex) : IUndoableCommand
+{
+    private PdfPageInfo? _duplicate;
+
+    public string Description => $"Duplicate page {sourceIndex + 1}";
+
+    public void Execute()
+    {
+        var orig = model.Pages[sourceIndex];
+        _duplicate = orig with { PageId = Guid.NewGuid().ToString("N"), Annotations = orig.Annotations.ToList() };
+        model.Pages.Insert(sourceIndex + 1, _duplicate);
+    }
+
+    public void Undo()
+    {
+        if (_duplicate is not null) model.Pages.Remove(_duplicate);
+    }
+}
+
+public sealed class ReversePagesCommand(PdfDocumentModel model) : IUndoableCommand
+{
+    public string Description => "Reverse page order";
+    public void Execute() => model.Pages.Reverse();
+    public void Undo() => model.Pages.Reverse();
+}
+
+public sealed class UpdateFormFieldCommand(PdfFormFieldInfo formField, string nextValue, bool nextChecked) : IUndoableCommand
+{
+    private readonly string _prevValue = formField.Value;
+    private readonly bool _prevChecked = formField.IsChecked;
+    private readonly bool _prevModified = formField.IsModified;
+
+    public string Description => $"Edit form field \"{formField.Name}\"";
+
+    public void Execute()
+    {
+        if (formField.IsCheckBox) formField.IsChecked = nextChecked;
+        else formField.Value = nextValue;
+        formField.IsModified = true;
+    }
+
+    public void Undo()
+    {
+        formField.Value = _prevValue;
+        formField.IsChecked = _prevChecked;
+        formField.IsModified = _prevModified;
+    }
+}

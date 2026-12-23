@@ -7,58 +7,66 @@
              x:Class="Folio.Sheets.UI.Views.SheetView"
              x:DataType="vm:SheetViewModel">
   <Grid RowDefinitions="40,1,36,1,*,1,30">
-    <!-- Row 0: Sheets Formatting & Export Toolbar -->
-    <Border Grid.Row="0" Background="{DynamicResource FolioChromeBg}" Padding="12,0">
+    <!-- Row 0: Sheets Formatting, Data & Export Toolbar -->
+    <Border Grid.Row="0" Background="{DynamicResource FolioChromeBg}" Padding="10,0">
       <Grid ColumnDefinitions="Auto,*,Auto">
-        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
           <Button Classes="toolbar" Classes.dirty="{Binding IsDirty}" Command="{Binding SaveCommand}" Padding="9,4" FontWeight="Medium" ToolTip.Tip="Save (Ctrl+S)">
             <StackPanel Orientation="Horizontal" Spacing="5">
               <uiControls:FolioIcon Data="{StaticResource IconSave}" Size="13" />
               <TextBlock Text="Save" VerticalAlignment="Center" />
             </StackPanel>
           </Button>
-          <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" Margin="4,0" />
-          <Button Classes="toolbar" Command="{Binding UndoCommand}" IsEnabled="{Binding CanUndo}" Width="26" Padding="0" ToolTip.Tip="Undo (Ctrl+Z)">
-            <uiControls:FolioIcon Data="{StaticResource IconUndo}" Size="13" />
+          <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" Margin="3,0" />
+          <Button Classes="toolbar" Command="{Binding UndoCommand}" IsEnabled="{Binding CanUndo}" Width="24" Padding="0" ToolTip.Tip="Undo (Ctrl+Z)">
+            <uiControls:FolioIcon Data="{StaticResource IconUndo}" Size="12" />
           </Button>
-          <Button Classes="toolbar" Command="{Binding RedoCommand}" IsEnabled="{Binding CanRedo}" Width="26" Padding="0" ToolTip.Tip="Redo (Ctrl+Y)">
-            <uiControls:FolioIcon Data="{StaticResource IconRedo}" Size="13" />
+          <Button Classes="toolbar" Command="{Binding RedoCommand}" IsEnabled="{Binding CanRedo}" Width="24" Padding="0" ToolTip.Tip="Redo (Ctrl+Y)">
+            <uiControls:FolioIcon Data="{StaticResource IconRedo}" Size="12" />
           </Button>
-          <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" Margin="5,0" />
+          <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" Margin="3,0" />
           <!-- Formatting -->
-          <Button Classes="toolbar" Classes.active="{Binding IsBold}" Content="B" FontWeight="Bold" Width="26" Padding="0" Command="{Binding ToggleBoldCommand}" ToolTip.Tip="Bold" />
-          <Button Classes="toolbar" Classes.active="{Binding IsItalic}" Content="I" FontStyle="Italic" Width="26" Padding="0" Command="{Binding ToggleItalicCommand}" ToolTip.Tip="Italic" />
-          <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" Margin="4,0" />
-          <Button Classes="toolbar" Width="26" Padding="0" Command="{Binding SetAlignmentCommand}" CommandParameter="left" ToolTip.Tip="Align Left">
+          <Button Classes="toolbar" Classes.active="{Binding IsBold}" Content="B" FontWeight="Bold" Width="24" Padding="0" Command="{Binding ToggleBoldCommand}" ToolTip.Tip="Bold (Ctrl+B)" />
+          <Button Classes="toolbar" Classes.active="{Binding IsItalic}" Content="I" FontStyle="Italic" Width="24" Padding="0" Command="{Binding ToggleItalicCommand}" ToolTip.Tip="Italic (Ctrl+I)" />
+          <Button Classes="toolbar" Classes.active="{Binding IsUnderline}" Width="24" Padding="0" Command="{Binding ToggleUnderlineCommand}" ToolTip.Tip="Underline (Ctrl+U)">
+            <TextBlock Text="U" TextDecorations="Underline" />
+          </Button>
+          <Button Classes="toolbar" Classes.active="{Binding IsWrapText}" Content="Wrap" FontSize="10.5" Padding="5,4" Command="{Binding ToggleWrapTextCommand}" ToolTip.Tip="Wrap Text" />
+          <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" Margin="3,0" />
+          <Button Classes="toolbar" Width="24" Padding="0" Command="{Binding SetAlignmentCommand}" CommandParameter="left" ToolTip.Tip="Align Left">
             <uiControls:FolioIcon Data="{StaticResource IconAlignLeft}" Size="12" />
           </Button>
-          <Button Classes="toolbar" Width="26" Padding="0" Command="{Binding SetAlignmentCommand}" CommandParameter="center" ToolTip.Tip="Align Center">
+          <Button Classes="toolbar" Width="24" Padding="0" Command="{Binding SetAlignmentCommand}" CommandParameter="center" ToolTip.Tip="Align Center">
             <uiControls:FolioIcon Data="{StaticResource IconAlignCenter}" Size="12" />
           </Button>
-          <Button Classes="toolbar" Width="26" Padding="0" Command="{Binding SetAlignmentCommand}" CommandParameter="right" ToolTip.Tip="Align Right">
+          <Button Classes="toolbar" Width="24" Padding="0" Command="{Binding SetAlignmentCommand}" CommandParameter="right" ToolTip.Tip="Align Right">
             <uiControls:FolioIcon Data="{StaticResource IconAlignRight}" Size="12" />
           </Button>
-          <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" Margin="4,0" />
-          <Button Classes="toolbar" Content="$" FontSize="12" Width="26" Padding="0" Command="{Binding SetNumberFormatCommand}" CommandParameter="currency" ToolTip.Tip="Currency Format" />
-          <Button Classes="toolbar" Content="%" FontSize="11.5" Width="26" Padding="0" Command="{Binding SetNumberFormatCommand}" CommandParameter="percent" ToolTip.Tip="Percent Format" />
-          <Button Classes="toolbar" Content=".00" FontSize="11" Padding="6,4" Command="{Binding SetNumberFormatCommand}" CommandParameter="decimal" ToolTip.Tip="Decimal Format" />
-          <Button Classes="toolbar" Content="Σ" FontSize="13" FontWeight="SemiBold" Width="26" Padding="0" Command="{Binding AutoSumCommand}" ToolTip.Tip="Auto-Sum Column Above" />
-          <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" Margin="4,0" />
-          <Button Classes="toolbar" Width="26" Padding="0" Command="{Binding SortAscCommand}" ToolTip.Tip="Sort Column A → Z">
-            <uiControls:FolioIcon Data="{StaticResource IconSortAsc}" Size="13" />
+          <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" Margin="3,0" />
+          <Button Classes="toolbar" Content="$" FontSize="12" Width="24" Padding="0" Command="{Binding SetNumberFormatCommand}" CommandParameter="currency" ToolTip.Tip="Currency" />
+          <Button Classes="toolbar" Content="%" FontSize="11.5" Width="24" Padding="0" Command="{Binding SetNumberFormatCommand}" CommandParameter="percent" ToolTip.Tip="Percent" />
+          <Button Classes="toolbar" Content="," FontSize="12" FontWeight="Bold" Width="22" Padding="0" Command="{Binding SetNumberFormatCommand}" CommandParameter="comma" ToolTip.Tip="Comma (#,##0)" />
+          <Button Classes="toolbar" Content="+.0" FontSize="10" Padding="4,4" Command="{Binding AdjustDecimalsCommand}" CommandParameter="+" ToolTip.Tip="Increase Decimals" />
+          <Button Classes="toolbar" Content="-.0" FontSize="10" Padding="4,4" Command="{Binding AdjustDecimalsCommand}" CommandParameter="-" ToolTip.Tip="Decrease Decimals" />
+          <Button Classes="toolbar" Content="Σ" FontSize="13" FontWeight="SemiBold" Width="24" Padding="0" Command="{Binding AutoSumCommand}" ToolTip.Tip="Auto-Sum Column Above" />
+          <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" Margin="3,0" />
+          <Button Classes="toolbar" Width="24" Padding="0" Command="{Binding SortAscCommand}" ToolTip.Tip="Sort Column A → Z">
+            <uiControls:FolioIcon Data="{StaticResource IconSortAsc}" Size="12" />
           </Button>
-          <Button Classes="toolbar" Width="26" Padding="0" Command="{Binding SortDescCommand}" ToolTip.Tip="Sort Column Z → A">
-            <uiControls:FolioIcon Data="{StaticResource IconSortDesc}" Size="13" />
+          <Button Classes="toolbar" Width="24" Padding="0" Command="{Binding SortDescCommand}" ToolTip.Tip="Sort Column Z → A">
+            <uiControls:FolioIcon Data="{StaticResource IconSortDesc}" Size="12" />
           </Button>
           <Button Classes="toolbar" Content="Rows" FontSize="11" Padding="6,4" ToolTip.Tip="Insert or Delete Rows &amp; Columns">
             <Button.Flyout>
               <Flyout Placement="BottomEdgeAlignedLeft" FlyoutPresenterClasses="folio-popover">
-                <StackPanel Width="156" Spacing="2">
+                <StackPanel Width="166" Spacing="2">
                   <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding InsertRowCommand}" Content="Insert Row Above" FontSize="11.5" />
                   <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding DeleteRowCommand}" Content="Delete Current Row" FontSize="11.5" />
                   <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" Margin="2,3" />
                   <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding InsertColumnCommand}" Content="Insert Column Left" FontSize="11.5" />
                   <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding DeleteColumnCommand}" Content="Delete Current Column" FontSize="11.5" />
+                  <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" Margin="2,3" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding SetNumberFormatCommand}" CommandParameter="date" Content="Format as Date (YYYY-MM-DD)" FontSize="11.5" />
                 </StackPanel>
               </Flyout>
             </Button.Flyout>
@@ -92,21 +100,34 @@
           <Button Classes="toolbar" Content="Rules" FontSize="11" Padding="6,4" ToolTip.Tip="Conditional Formatting Rules">
             <Button.Flyout>
               <Flyout Placement="BottomEdgeAlignedLeft" FlyoutPresenterClasses="folio-popover">
-                <StackPanel Width="182" Spacing="2">
+                <StackPanel Width="216" Spacing="6">
+                  <TextBlock Text="QUICK RULES" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
                   <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding ApplyConditionalRuleCommand}" CommandParameter="lt0" Content="Highlight &lt; 0 (Red)" FontSize="11.5" />
                   <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding ApplyConditionalRuleCommand}" CommandParameter="gt1000" Content="Highlight &gt; 1,000 (Green)" FontSize="11.5" />
                   <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding ApplyConditionalRuleCommand}" CommandParameter="heatmap" Content="Heatmap Color Scale" FontSize="11.5" />
-                  <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" Margin="2,3" />
+                  <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
+                  <TextBlock Text="CUSTOM THRESHOLD" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+                  <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
+                    <TextBox Grid.Column="0" Classes="compact" Text="{Binding CustomRuleThreshold}" Watermark="0" />
+                    <Button Grid.Column="1" Classes="toolbar" Content="&gt;" FontSize="11" Padding="7,2" Command="{Binding ApplyConditionalRuleCommand}" CommandParameter="customGt" />
+                    <Button Grid.Column="2" Classes="toolbar" Content="&lt;" FontSize="11" Padding="7,2" Command="{Binding ApplyConditionalRuleCommand}" CommandParameter="customLt" />
+                  </Grid>
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
+                    <TextBox Grid.Column="0" Classes="compact" Text="{Binding CustomRuleText}" Watermark="Text contains..." />
+                    <Button Grid.Column="1" Classes="toolbar" Content="Match" FontSize="11" Padding="7,2" Command="{Binding ApplyConditionalRuleCommand}" CommandParameter="contains" />
+                  </Grid>
+                  <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
                   <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding ApplyConditionalRuleCommand}" CommandParameter="clear" Content="Clear Conditional Rules" FontSize="11.5" />
                 </StackPanel>
               </Flyout>
             </Button.Flyout>
           </Button>
           <Button Classes="toolbar" Classes.active="{Binding FreezeTopRow}" Command="{Binding ToggleFreezeTopRowCommand}" Content="Freeze" FontSize="11" Padding="6,4" ToolTip.Tip="Freeze Top Header Row" />
-          <Button Classes="toolbar" Classes.active="{Binding IsFilterActive}" Content="Data" FontSize="11" Padding="6,4" ToolTip.Tip="AutoFilter, Borders, Merge Cells, Validation &amp; Pivot Summary" Click="OnDataMenuClicked">
+          <Button Classes="toolbar" Classes.active="{Binding IsFilterActive}" Content="Data" FontSize="11" Padding="6,4" ToolTip.Tip="AutoFilter, Flash Fill, ETL Cleaner, Borders, Merge, Validation &amp; Pivot" Click="OnDataMenuClicked">
             <Button.Flyout>
               <Flyout Placement="BottomEdgeAlignedLeft" FlyoutPresenterClasses="folio-popover">
-                <StackPanel Width="236" Spacing="8">
+                <ScrollViewer MaxHeight="520" VerticalScrollBarVisibility="Auto">
+                <StackPanel Width="254" Spacing="8">
                   <TextBlock Text="BORDERS &amp; LAYOUT" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
                   <UniformGrid Columns="4">
                     <Button Classes="toolbar" Content="Box" FontSize="10.5" Command="{Binding SetBorderCommand}" CommandParameter="box" />
@@ -119,8 +140,23 @@
                     <Button Classes="toolbar" Content="Freeze Cols" FontSize="11" Command="{Binding ToggleFreezePanesCommand}" />
                   </UniformGrid>
                   <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
-                  <TextBlock Text="{Binding FilterColumnLabel, StringFormat='FILTER ({0})'}" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
-                  <ScrollViewer MaxHeight="110" VerticalScrollBarVisibility="Auto">
+                  <TextBlock Text="POWER DATA TOOLS (ETL)" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+                  <UniformGrid Columns="2">
+                    <Button Classes="toolbar" Content="Flash Fill (Ctrl+E)" FontSize="10.5" Command="{Binding RunFlashFillCommand}" />
+                    <Button Classes="toolbar" Content="Deduplicate Rows" FontSize="10.5" Command="{Binding RemoveDuplicatesCommand}" />
+                  </UniformGrid>
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
+                    <TextBox Grid.Column="0" Classes="compact" Text="{Binding TextToColsDelimiter}" Watermark="Delimiter (, or ;)" />
+                    <Button Grid.Column="1" Classes="toolbar" Content="Text → Cols" FontSize="10.5" Command="{Binding RunTextToColumnsCommand}" />
+                  </Grid>
+                  <UniformGrid Columns="3">
+                    <Button Classes="toolbar" Content="Trim" FontSize="10.5" Command="{Binding CleanColumnCommand}" CommandParameter="trim" />
+                    <Button Classes="toolbar" Content="Title Case" FontSize="10.5" Command="{Binding CleanColumnCommand}" CommandParameter="proper" />
+                    <Button Classes="toolbar" Content="Fill Down" FontSize="10.5" Command="{Binding CleanColumnCommand}" CommandParameter="filldown" />
+                  </UniformGrid>
+                  <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
+                  <TextBlock Text="{Binding FilterColumnLabel, StringFormat='AUTOFILTER ({0})'}" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+                  <ScrollViewer MaxHeight="95" VerticalScrollBarVisibility="Auto">
                     <ItemsControl ItemsSource="{Binding FilterOptions}">
                       <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="vm:SheetFilterOptionItem">
@@ -141,40 +177,43 @@
                     <Button Classes="toolbar" Content="Set List" FontSize="11" Command="{Binding ApplyValidationListCommand}" />
                   </StackPanel>
                   <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
-                  <TextBlock Text="PIVOT SUMMARY" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
-                  <UniformGrid Columns="3">
-                    <Button Classes="toolbar" Content="Sum" FontSize="11" Command="{Binding CreatePivotSummaryCommand}" CommandParameter="Sum" />
-                    <Button Classes="toolbar" Content="Average" FontSize="11" Command="{Binding CreatePivotSummaryCommand}" CommandParameter="Average" />
-                    <Button Classes="toolbar" Content="Count" FontSize="11" Command="{Binding CreatePivotSummaryCommand}" CommandParameter="Count" />
+                  <TextBlock Text="PIVOT SUMMARY (ACTIVE COL)" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+                  <UniformGrid Columns="5">
+                    <Button Classes="toolbar" Content="Sum" FontSize="10.5" Command="{Binding CreatePivotSummaryCommand}" CommandParameter="Sum" />
+                    <Button Classes="toolbar" Content="Avg" FontSize="10.5" Command="{Binding CreatePivotSummaryCommand}" CommandParameter="Average" />
+                    <Button Classes="toolbar" Content="Cnt" FontSize="10.5" Command="{Binding CreatePivotSummaryCommand}" CommandParameter="Count" />
+                    <Button Classes="toolbar" Content="Min" FontSize="10.5" Command="{Binding CreatePivotSummaryCommand}" CommandParameter="Min" />
+                    <Button Classes="toolbar" Content="Max" FontSize="10.5" Command="{Binding CreatePivotSummaryCommand}" CommandParameter="Max" />
                   </UniformGrid>
                 </StackPanel>
+                </ScrollViewer>
               </Flyout>
             </Button.Flyout>
           </Button>
-          <Button Classes="toolbar" Classes.active="{Binding IsChartVisible}" Command="{Binding ToggleChartCommand}" Padding="7,4" ToolTip.Tip="Toggle Live Chart">
+          <Button Classes="toolbar" Classes.active="{Binding IsChartVisible}" Command="{Binding ToggleChartCommand}" Padding="6,4" ToolTip.Tip="Toggle Live Chart">
             <StackPanel Orientation="Horizontal" Spacing="4">
-              <uiControls:FolioIcon Data="{StaticResource IconBarChart}" Size="13" />
+              <uiControls:FolioIcon Data="{StaticResource IconBarChart}" Size="12" />
               <TextBlock Text="Chart" FontSize="11" />
             </StackPanel>
           </Button>
-          <Button Classes="toolbar" Classes.active="{Binding IsFindOpen}" Command="{Binding OpenFindCommand}" Width="26" Padding="0" ToolTip.Tip="Find in Sheet (Ctrl+F)">
+          <Button Classes="toolbar" Classes.active="{Binding IsFindOpen}" Command="{Binding OpenFindCommand}" Width="24" Padding="0" ToolTip.Tip="Find &amp; Replace (Ctrl+F / Ctrl+H)">
             <uiControls:FolioIcon Data="{StaticResource IconSearch}" Size="12" />
           </Button>
         </StackPanel>
 
         <!-- Right: Export .xlsx / PDF + Telemetry -->
         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-          <Button Classes="toolbar" Command="{Binding LoadSampleBudgetCommand}" Content="Sample" Padding="7,4" FontSize="11.5" ToolTip.Tip="Load Q1 Budget sample" />
-          <Button Classes="toolbar" Command="{Binding ExportXlsxCommand}" Padding="8,4" ToolTip.Tip="Save as Excel (.xlsx)">
+          <Button Classes="toolbar" Command="{Binding LoadSampleBudgetCommand}" Content="Sample" Padding="7,4" FontSize="11" ToolTip.Tip="Load Q1 Budget sample" />
+          <Button Classes="toolbar" Command="{Binding ExportXlsxCommand}" Padding="7,4" ToolTip.Tip="Save as Excel (.xlsx)">
             <StackPanel Orientation="Horizontal" Spacing="4">
               <uiControls:FolioIcon Data="{StaticResource IconSheets}" Size="12" Stroke="{DynamicResource FolioBadgeSheetsFg}" />
-              <TextBlock Text=".xlsx" FontSize="11.5" />
+              <TextBlock Text=".xlsx" FontSize="11" />
             </StackPanel>
           </Button>
-          <Button Classes="toolbar" Command="{Binding ExportPdfCommand}" Padding="8,4" ToolTip.Tip="Export to PDF">
+          <Button Classes="toolbar" Command="{Binding ExportPdfCommand}" Padding="7,4" ToolTip.Tip="Export to PDF">
             <StackPanel Orientation="Horizontal" Spacing="4">
               <uiControls:FolioIcon Data="{StaticResource IconFilePdf}" Size="12" />
-              <TextBlock Text="PDF" FontSize="11.5" />
+              <TextBlock Text="PDF" FontSize="11" />
             </StackPanel>
           </Button>
           <Border Background="{DynamicResource FolioSurfaceBg}" BorderBrush="{DynamicResource FolioBorderBrush}"
@@ -202,7 +241,9 @@
                    VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
         <TextBox x:Name="FormulaBox" Grid.Column="2" Classes="compact" Height="26" MinHeight="26" HorizontalContentAlignment="Left"
                  Text="{Binding FormulaText}"
-                 Watermark="Enter value or formula (=SUM, =SUMIF, =IFERROR, =MEDIAN, =LEFT, =PROPER...)"
+                 Watermark="Enter value or formula (=XLOOKUP, =SUMIFS, =IFS, =STDEV, =EOMONTH, =TEXTJOIN...)"
+                 GotFocus="OnFormulaBoxGotFocus"
+                 LostFocus="OnFormulaBoxLostFocus"
                  KeyDown="OnFormulaBoxKeyDown" />
       </Grid>
     </Border>
@@ -232,18 +273,37 @@
           CellSelected="OnGridCellSelected"
           SelectionChanged="OnGridSelectionChanged"
           EditRequested="OnGridEditRequested"
-          ClearCellRequested="OnGridClearCellRequested"
-          KeyDown="OnGridKeyDown" />
+          ClearRangeRequested="OnGridClearRangeRequested"
+          AutoFillRequested="OnGridAutoFillRequested"
+          FormulaReferenceClicked="OnGridFormulaReferenceClicked"
+          KeyDown="OnGridKeyDown">
+          <sheetControls:SheetGridControl.ContextMenu>
+            <ContextMenu>
+              <MenuItem Header="Clear Selected Cells" Command="{Binding ClearSelectedCellsCommand}" />
+              <Separator />
+              <MenuItem Header="Insert Row Above" Command="{Binding InsertRowCommand}" />
+              <MenuItem Header="Delete Row" Command="{Binding DeleteRowCommand}" />
+              <MenuItem Header="Insert Column Left" Command="{Binding InsertColumnCommand}" />
+              <MenuItem Header="Delete Column" Command="{Binding DeleteColumnCommand}" />
+              <Separator />
+              <MenuItem Header="Sort A → Z" Command="{Binding SortAscCommand}" />
+              <MenuItem Header="Sort Z → A" Command="{Binding SortDescCommand}" />
+              <MenuItem Header="Merge / Unmerge Cells" Command="{Binding ToggleMergeCellsCommand}" />
+              <MenuItem Header="Flash Fill Pattern (Ctrl+E)" Command="{Binding RunFlashFillCommand}" />
+            </ContextMenu>
+          </sheetControls:SheetGridControl.ContextMenu>
+        </sheetControls:SheetGridControl>
 
         <Canvas IsHitTestVisible="{Binding #InlineEditor.IsVisible}">
           <TextBox x:Name="InlineEditor" IsVisible="False"
                    Background="{DynamicResource FolioChromeBg}" Foreground="{DynamicResource FolioTextPrimary}"
                    BorderBrush="{DynamicResource FolioAccentBrush}" BorderThickness="2" CornerRadius="0"
                    Padding="6,2" FontSize="12.5" MinHeight="24" VerticalContentAlignment="Center"
+                   TextChanged="OnInlineEditorTextChanged"
                    KeyDown="OnInlineEditorKeyDown" LostFocus="OnInlineEditorLostFocus" />
         </Canvas>
 
-        <!-- Floating Formula Bar Autocomplete & Syntax Hint -->
+        <!-- Floating Formula Autocomplete & Syntax Hint -->
         <Border IsVisible="{Binding ShowFormulaSuggestions}" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="96,4,0,0"
                 Width="380" Padding="6" CornerRadius="8" Background="{DynamicResource FolioChromeBg}"
                 BorderBrush="{DynamicResource FolioTabBorderBrush}" BorderThickness="1" BoxShadow="0 10 28 0 #66000000">
@@ -285,14 +345,16 @@
           </StackPanel>
         </Border>
 
-        <!-- Floating Find Bar (Ctrl+F) -->
+        <!-- Floating Find & Replace Bar (Ctrl+F / Ctrl+H) -->
         <Border IsVisible="{Binding IsFindOpen}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="14"
                 Background="{DynamicResource FolioChromeBg}" BorderBrush="{DynamicResource FolioBorderBrush}"
                 BorderThickness="1" CornerRadius="8" Padding="8,6" BoxShadow="0 6 20 0 #44000000">
-          <StackPanel Orientation="Horizontal" Spacing="6">
-            <TextBox x:Name="SheetFindBox" Classes="compact" Width="170" Text="{Binding FindQuery}" Watermark="Find in sheet..." KeyDown="OnFindBoxKeyDown" />
-            <TextBlock Text="{Binding FindStatus}" FontSize="11" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
-            <Button Classes="toolbar" Content="Next" FontSize="11" Padding="7,3" Command="{Binding FindNextCommand}" />
+          <StackPanel Orientation="Horizontal" Spacing="5">
+            <TextBox x:Name="SheetFindBox" Classes="compact" Width="145" Text="{Binding FindQuery}" Watermark="Find..." KeyDown="OnFindBoxKeyDown" />
+            <TextBox Classes="compact" Width="125" Text="{Binding ReplaceQuery}" Watermark="Replace..." />
+            <Button Classes="toolbar" Content="Next" FontSize="11" Padding="6,3" Command="{Binding FindNextCommand}" />
+            <Button Classes="toolbar" Content="Replace All" FontSize="11" Padding="6,3" Command="{Binding ReplaceAllInSheetCommand}" />
+            <TextBlock Text="{Binding FindStatus}" FontSize="10.5" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
             <Button Classes="toolbar" Width="22" Padding="0" Command="{Binding CloseFindCommand}">
               <uiControls:FolioIcon Data="{StaticResource IconClose}" Size="11" />
             </Button>
@@ -326,7 +388,7 @@
 
     <Border Grid.Row="5" Background="{DynamicResource FolioBorderBrush}" />
 
-    <!-- Row 6: Bottom Sheet Tabs + Live Selection Aggregates -->
+    <!-- Row 6: Bottom Sheet Tabs (Add / Rename / Duplicate / Reorder / Delete) + Live Aggregates -->
     <Border Grid.Row="6" Background="{DynamicResource FolioChromeBg}" Padding="8,0,12,0">
       <Grid ColumnDefinitions="*,Auto">
         <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
@@ -344,9 +406,24 @@
               </DataTemplate>
             </ItemsControl.ItemTemplate>
           </ItemsControl>
-          <Button Classes="toolbar danger" IsVisible="{Binding CanDeleteSheet}" Command="{Binding DeleteActiveSheetCommand}"
-                  Width="22" MinHeight="22" Padding="0" Margin="4,0,0,0" ToolTip.Tip="Delete Active Sheet">
-            <uiControls:FolioIcon Data="{StaticResource IconTrash}" Size="11" />
+          <Button Classes="toolbar" Content="···" FontSize="11" Width="24" MinHeight="22" Padding="0" Margin="4,0,0,0" ToolTip.Tip="Sheet Tab Options (Rename, Duplicate, Reorder, Delete)">
+            <Button.Flyout>
+              <Flyout Placement="TopEdgeAlignedLeft" FlyoutPresenterClasses="folio-popover">
+                <StackPanel Width="210" Spacing="6">
+                  <TextBlock Text="ACTIVE SHEET TAB" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
+                    <TextBox Grid.Column="0" Classes="compact" Text="{Binding RenameSheetInput}" Watermark="Sheet name" />
+                    <Button Grid.Column="1" Classes="toolbar" Content="Rename" FontSize="11" Command="{Binding RenameActiveSheetCommand}" />
+                  </Grid>
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding DuplicateActiveSheetCommand}" Content="Duplicate Sheet" FontSize="11.5" />
+                  <UniformGrid Columns="2">
+                    <Button Classes="toolbar" Content="← Move Left" FontSize="11" Command="{Binding MoveSheetLeftCommand}" />
+                    <Button Classes="toolbar" Content="Move Right →" FontSize="11" Command="{Binding MoveSheetRightCommand}" />
+                  </UniformGrid>
+                  <Button Classes="toolbar danger" IsVisible="{Binding CanDeleteSheet}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding DeleteActiveSheetCommand}" Content="Delete Sheet" FontSize="11.5" />
+                </StackPanel>
+              </Flyout>
+            </Button.Flyout>
           </Button>
         </StackPanel>
         <TextBlock Grid.Column="1" IsVisible="{Binding HasSelectionStats}" Text="{Binding SelectionStatsText}"

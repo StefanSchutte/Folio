@@ -1,25 +1,33 @@
 using System.ComponentModel;
+using System.Diagnostics;
+using System.Text.RegularExpressions;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Platform.Storage;
 using Folio.Docs.UI.ViewModels;
 
 namespace Folio.Docs.UI.Views;
 
 public partial class DocView : UserControl
 {
+    private DocViewModel? _wiredVm;
+
     public DocView()
     {
         InitializeComponent();
         DataContextChanged += OnDataContextChanged;
         EditorBox.AddHandler(KeyDownEvent, OnEditorKeyDown, RoutingStrategies.Tunnel);
+        EditorScroller.AddHandler(DragDrop.DropEvent, OnEditorDrop);
     }
+
+    private DocViewModel? ViewModel => DataContext as DocViewModel;
 
     private void OnEditorKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.KeyModifiers is not (KeyModifiers.Control or KeyModifiers.Meta))
-            return;
+        var ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Meta);
+        if (!ctrl) return;
 
         if (e.Key == Key.B)
         {
@@ -31,10 +39,55 @@ public partial class DocView : UserControl
             WrapSelection("*", "*", "italic text");
             e.Handled = true;
         }
-        else if (e.Key == Key.F)
+        else if (e.Key == Key.F || e.Key == Key.H)
         {
             OpenFindBar();
             e.Handled = true;
+        }
+        else if (e.Key == Key.Z && ViewModel?.CanUndo == true)
+        {
+            ViewModel.Undo();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Y && ViewModel?.CanRedo == true)
+        {
+            ViewModel.Redo();
+            e.Handled = true;
+        }
+    }
+
+    private void OnEditorScrollChanged(object? sender, ScrollChangedEventArgs e)
+    {
+        if (ViewModel?.IsSplitMode != true) return;
+        var edMax = EditorScroller.ScrollBarMaximum.Y;
+        var pvMax = PreviewScroller.ScrollBarMaximum.Y;
+        if (edMax <= 1 || pvMax <= 1) return;
+        var frac = Math.Clamp(EditorScroller.Offset.Y / edMax, 0, 1);
+        PreviewScroller.Offset = new Vector(PreviewScroller.Offset.X, frac * pvMax);
+    }
+
+    private async void OnEditorDrop(object? sender, DragEventArgs e)
+    {
+        if (ViewModel is null) return;
+        var files = e.DataTransfer.TryGetFiles();
+        if (files is null) return;
+        foreach (var file in files)
+        {
+            var path = file.TryGetLocalPath();
+            if (string.IsNullOrWhiteSpace(path)) continue;
+            var ext = Path.GetExtension(path).ToLowerInvariant();
+            if (ext is ".png" or ".jpg" or ".jpeg" or ".webp" or ".gif")
+            {
+                var rel = await ViewModel.ImportImageAssetAsync(path);
+                if (!string.IsNullOrWhiteSpace(rel))
+                {
+                    var text = EditorBox.Text ?? string.Empty;
+                    var caret = Math.Clamp(EditorBox.CaretIndex, 0, text.Length);
+                    var snippet = $"\n![{Path.GetFileNameWithoutExtension(path)}]({rel})\n";
+                    EditorBox.Text = text.Insert(caret, snippet);
+                    EditorBox.CaretIndex = caret + snippet.Length;
+                }
+            }
         }
     }
 
@@ -54,18 +107,36 @@ public partial class DocView : UserControl
     }
     private void OnFindNext(object? sender, RoutedEventArgs e) => FindNextMatch();
 
+    private Regex? BuildSearchRegex(string query)
+    {
+        if (string.IsNullOrEmpty(query)) return null;
+        var useRegex = FindRegexToggle.IsChecked == true;
+        var matchCase = FindCaseToggle.IsChecked == true;
+        var wholeWord = FindWordToggle.IsChecked == true;
+
+        var pattern = useRegex ? query : Regex.Escape(query);
+        if (wholeWord) pattern = $@"\b{pattern}\b";
+        var opts = matchCase ? RegexOptions.None : RegexOptions.IgnoreCase;
+        try { return new Regex(pattern, opts, TimeSpan.FromSeconds(1)); }
+        catch { return null; }
+    }
+
     private void FindNextMatch()
     {
         var query = FindBox.Text ?? string.Empty;
         var text = EditorBox.Text ?? string.Empty;
         if (string.IsNullOrEmpty(query) || string.IsNullOrEmpty(text)) { FindStatusText.Text = string.Empty; return; }
+        var rx = BuildSearchRegex(query);
+        if (rx is null) { FindStatusText.Text = "Bad regex"; return; }
+
         var start = Math.Clamp(Math.Max(EditorBox.SelectionStart, EditorBox.SelectionEnd), 0, text.Length);
-        var idx = text.IndexOf(query, start, StringComparison.OrdinalIgnoreCase);
-        if (idx < 0 && start > 0) idx = text.IndexOf(query, 0, StringComparison.OrdinalIgnoreCase);
-        if (idx < 0) { FindStatusText.Text = "0"; return; }
-        EditorBox.SelectionStart = idx;
-        EditorBox.SelectionEnd = idx + query.Length;
-        EditorBox.CaretIndex = idx + query.Length;
+        var match = rx.Match(text, start);
+        if (!match.Success && start > 0) match = rx.Match(text, 0);
+        if (!match.Success) { FindStatusText.Text = "0"; return; }
+
+        EditorBox.SelectionStart = match.Index;
+        EditorBox.SelectionEnd = match.Index + match.Length;
+        EditorBox.CaretIndex = match.Index + match.Length;
         FindStatusText.Text = "Found";
     }
 
@@ -74,15 +145,19 @@ public partial class DocView : UserControl
         var query = FindBox.Text ?? string.Empty;
         var repl = ReplaceBox.Text ?? string.Empty;
         var text = EditorBox.Text ?? string.Empty;
-        if (string.IsNullOrEmpty(query)) return;
+        var rx = BuildSearchRegex(query);
+        if (rx is null) return;
+
         var s = Math.Clamp(Math.Min(EditorBox.SelectionStart, EditorBox.SelectionEnd), 0, text.Length);
         var end = Math.Clamp(Math.Max(EditorBox.SelectionStart, EditorBox.SelectionEnd), 0, text.Length);
-        var len = end - s;
-        if (len == query.Length && string.Equals(text.Substring(s, len), query, StringComparison.OrdinalIgnoreCase))
+        var selected = end > s ? text[s..end] : string.Empty;
+        var m = rx.Match(selected);
+        if (m.Success && m.Index == 0 && m.Length == selected.Length)
         {
-            EditorBox.Text = text[..s] + repl + text[(s + len)..];
-            EditorBox.SelectionStart = s + repl.Length;
-            EditorBox.SelectionEnd = s + repl.Length;
+            var replaced = rx.Replace(selected, repl, 1);
+            EditorBox.Text = text[..s] + replaced + text[end..];
+            EditorBox.SelectionStart = s + replaced.Length;
+            EditorBox.SelectionEnd = s + replaced.Length;
         }
         FindNextMatch();
     }
@@ -92,13 +167,13 @@ public partial class DocView : UserControl
         var query = FindBox.Text ?? string.Empty;
         var repl = ReplaceBox.Text ?? string.Empty;
         var text = EditorBox.Text ?? string.Empty;
-        if (string.IsNullOrEmpty(query) || string.IsNullOrEmpty(text)) return;
-        EditorBox.Text = text.Replace(query, repl, StringComparison.OrdinalIgnoreCase);
-        FindStatusText.Text = "Done";
-    }
+        var rx = BuildSearchRegex(query);
+        if (rx is null || string.IsNullOrEmpty(text)) return;
 
-    private DocViewModel? _wiredVm;
-    private DocViewModel? ViewModel => DataContext as DocViewModel;
+        var count = rx.Count(text);
+        EditorBox.Text = rx.Replace(text, repl);
+        FindStatusText.Text = count > 0 ? $"{count} replaced" : "0";
+    }
 
     private void OnDataContextChanged(object? sender, EventArgs e)
     {
@@ -166,9 +241,17 @@ public partial class DocView : UserControl
     private void OnFormatBold(object? sender, RoutedEventArgs e) => WrapSelection("**", "**", "bold text");
     private void OnFormatItalic(object? sender, RoutedEventArgs e) => WrapSelection("*", "*", "italic text");
     private void OnFormatCode(object? sender, RoutedEventArgs e) => WrapSelection("`", "`", "code");
-    private void OnFormatList(object? sender, RoutedEventArgs e) => PrefixLine("- ");
     private void OnFormatTask(object? sender, RoutedEventArgs e) => PrefixLine("- [ ] ");
-    private void OnFormatQuote(object? sender, RoutedEventArgs e) => PrefixLine("> ");
+
+    private void OnFormatCallout(object? sender, RoutedEventArgs e)
+    {
+        var text = EditorBox.Text ?? string.Empty;
+        var caret = Math.Clamp(EditorBox.CaretIndex, 0, text.Length);
+        const string snippet = "\n> [!NOTE]\n> Key callout details here.\n";
+        EditorBox.Text = text.Insert(caret, snippet);
+        EditorBox.CaretIndex = caret + snippet.Length;
+        EditorBox.Focus();
+    }
 
     private void OnFormatTable(object? sender, RoutedEventArgs e)
     {
@@ -202,6 +285,27 @@ public partial class DocView : UserControl
             var frac = Math.Clamp(lineIndex / (double)totalLines, 0, 1);
             PreviewScroller.Offset = new Vector(PreviewScroller.Offset.X, frac * PreviewScroller.ScrollBarMaximum.Y);
         }
+    }
+
+    private async void OnVaultFileClicked(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not null && sender is Button { Tag: VaultFileItem item })
+            await ViewModel.OpenVaultFileAsync(item);
+    }
+
+    private static void OnPreviewLinkClicked(object? sender, string url)
+    {
+        if (Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme.ToLowerInvariant() is "http" or "https" or "mailto")
+        {
+            try { Process.Start(new ProcessStartInfo { FileName = uri.AbsoluteUri, UseShellExecute = true }); }
+            catch { /* ignore on headless CI */ }
+        }
+    }
+
+    private async void OnPreviewWikiLinkClicked(object? sender, string target)
+    {
+        if (ViewModel is not null)
+            await ViewModel.OpenWikiLinkAsync(target);
     }
 
     private void OnPreviewTaskToggled(object? sender, int taskIndex)

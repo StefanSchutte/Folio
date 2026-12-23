@@ -1,5 +1,7 @@
 using System.Formats.Tar;
+using System.Globalization;
 using System.IO.Compression;
+using System.Security.Cryptography;
 using System.Text;
 using Folio.Archive.Core.Models;
 
@@ -213,7 +215,7 @@ public static class ArchiveService
         }
     }
 
-    public static void AddFileToZip(string zipPath, string sourceFilePath, string targetFolderPrefix)
+    public static void AddFileToZip(string zipPath, string sourceFilePath, string targetFolderPrefix, CompressionLevel level = CompressionLevel.Optimal)
     {
         var fullZip = Path.GetFullPath(zipPath);
         var dir = Path.GetDirectoryName(fullZip) ?? ".";
@@ -227,7 +229,112 @@ public static class ArchiveService
                 var entryName = prefix + Path.GetFileName(sourceFilePath);
                 foreach (var dup in zip.Entries.Where(e => string.Equals(NormalizeArchivePath(e.FullName), entryName, StringComparison.Ordinal)).ToList())
                     dup.Delete();
-                zip.CreateEntryFromFile(sourceFilePath, entryName, CompressionLevel.Optimal);
+                zip.CreateEntryFromFile(sourceFilePath, entryName, level);
+            }
+            File.Move(tempZip, fullZip, overwrite: true);
+        }
+        catch
+        {
+            if (File.Exists(tempZip)) { try { File.Delete(tempZip); } catch { /* ignore */ } }
+            throw;
+        }
+    }
+
+    public static void ReplaceEntryInZip(string zipPath, string entryFullName, string updatedSourceFilePath, CompressionLevel level = CompressionLevel.Optimal)
+    {
+        var fullZip = Path.GetFullPath(zipPath);
+        var normTarget = NormalizeArchivePath(entryFullName);
+        var dir = Path.GetDirectoryName(fullZip) ?? ".";
+        var tempZip = Path.Combine(dir, $".{Path.GetFileName(fullZip)}.{Guid.NewGuid():N}.folio.tmp");
+        try
+        {
+            File.Copy(fullZip, tempZip, overwrite: true);
+            using (var zip = ZipFile.Open(tempZip, ZipArchiveMode.Update))
+            {
+                foreach (var dup in zip.Entries.Where(e => string.Equals(NormalizeArchivePath(e.FullName), normTarget, StringComparison.Ordinal)).ToList())
+                    dup.Delete();
+                zip.CreateEntryFromFile(updatedSourceFilePath, normTarget, level);
+            }
+            File.Move(tempZip, fullZip, overwrite: true);
+        }
+        catch
+        {
+            if (File.Exists(tempZip)) { try { File.Delete(tempZip); } catch { /* ignore */ } }
+            throw;
+        }
+    }
+
+    public static void CreateFolderInZip(string zipPath, string parentFolderPrefix, string folderName)
+    {
+        var clean = folderName.Trim().Trim('/', '\\');
+        if (string.IsNullOrWhiteSpace(clean) || clean.Contains("..", StringComparison.Ordinal))
+            throw new ArgumentException("Invalid folder name.", nameof(folderName));
+
+        var fullZip = Path.GetFullPath(zipPath);
+        var dir = Path.GetDirectoryName(fullZip) ?? ".";
+        var tempZip = Path.Combine(dir, $".{Path.GetFileName(fullZip)}.{Guid.NewGuid():N}.folio.tmp");
+        try
+        {
+            File.Copy(fullZip, tempZip, overwrite: true);
+            using (var zip = ZipFile.Open(tempZip, ZipArchiveMode.Update))
+            {
+                var prefix = string.IsNullOrEmpty(parentFolderPrefix) ? string.Empty : parentFolderPrefix.Trim('/') + "/";
+                var entryName = prefix + clean + "/";
+                if (!zip.Entries.Any(e => string.Equals(NormalizeArchivePath(e.FullName), entryName, StringComparison.Ordinal)))
+                    zip.CreateEntry(entryName);
+            }
+            File.Move(tempZip, fullZip, overwrite: true);
+        }
+        catch
+        {
+            if (File.Exists(tempZip)) { try { File.Delete(tempZip); } catch { /* ignore */ } }
+            throw;
+        }
+    }
+
+    public static void RenameEntryInZip(string zipPath, string entryFullName, string newName, bool isDirectory)
+    {
+        var cleanNew = newName.Trim().Trim('/', '\\');
+        if (string.IsNullOrWhiteSpace(cleanNew) || cleanNew.Contains('/') || cleanNew.Contains('\\') || cleanNew.Contains("..", StringComparison.Ordinal))
+            throw new ArgumentException("Invalid new entry name.", nameof(newName));
+
+        var fullZip = Path.GetFullPath(zipPath);
+        var dir = Path.GetDirectoryName(fullZip) ?? ".";
+        var tempZip = Path.Combine(dir, $".{Path.GetFileName(fullZip)}.{Guid.NewGuid():N}.folio.tmp");
+        var normOld = NormalizeArchivePath(entryFullName);
+        if (isDirectory && !normOld.EndsWith('/')) normOld += "/";
+
+        var trimmed = normOld.TrimEnd('/');
+        var parentSlash = trimmed.LastIndexOf('/');
+        var parent = parentSlash < 0 ? string.Empty : trimmed[..(parentSlash + 1)];
+        var normNew = parent + cleanNew + (isDirectory ? "/" : string.Empty);
+
+        try
+        {
+            using (var src = ZipFile.OpenRead(fullZip))
+            using (var dst = ZipFile.Open(tempZip, ZipArchiveMode.Create))
+            {
+                foreach (var e in src.Entries)
+                {
+                    var norm = NormalizeArchivePath(e.FullName);
+                    string targetName;
+                    if (isDirectory && norm.StartsWith(normOld, StringComparison.Ordinal))
+                        targetName = normNew + norm[normOld.Length..];
+                    else if (!isDirectory && string.Equals(norm, normOld, StringComparison.Ordinal))
+                        targetName = normNew;
+                    else
+                        targetName = e.FullName;
+
+                    var copy = dst.CreateEntry(targetName, CompressionLevel.Optimal);
+                    copy.LastWriteTime = e.LastWriteTime;
+                    copy.ExternalAttributes = e.ExternalAttributes;
+                    if (!norm.EndsWith('/'))
+                    {
+                        using var s = e.Open();
+                        using var d = copy.Open();
+                        s.CopyTo(d);
+                    }
+                }
             }
             File.Move(tempZip, fullZip, overwrite: true);
         }
@@ -239,12 +346,20 @@ public static class ArchiveService
     }
 
     public static void DeleteEntryFromZip(string zipPath, string entryFullName, bool isDirectory)
+        => DeleteEntriesFromZip(zipPath, [(entryFullName, isDirectory)]);
+
+    public static void DeleteEntriesFromZip(string zipPath, IReadOnlyList<(string FullName, bool IsDirectory)> targets)
     {
+        if (targets.Count == 0) return;
         var fullZip = Path.GetFullPath(zipPath);
         var dir = Path.GetDirectoryName(fullZip) ?? ".";
         var tempZip = Path.Combine(dir, $".{Path.GetFileName(fullZip)}.{Guid.NewGuid():N}.folio.tmp");
-        var normTarget = NormalizeArchivePath(entryFullName);
-        if (isDirectory && !normTarget.EndsWith('/')) normTarget += "/";
+        var normTargets = targets.Select(t =>
+        {
+            var n = NormalizeArchivePath(t.FullName);
+            if (t.IsDirectory && !n.EndsWith('/')) n += "/";
+            return (Norm: n, t.IsDirectory);
+        }).ToList();
 
         try
         {
@@ -254,9 +369,9 @@ public static class ArchiveService
                 foreach (var e in src.Entries)
                 {
                     var norm = NormalizeArchivePath(e.FullName);
-                    var skip = isDirectory
-                        ? norm.StartsWith(normTarget, StringComparison.Ordinal)
-                        : string.Equals(norm, normTarget, StringComparison.Ordinal);
+                    var skip = normTargets.Any(t => t.IsDirectory
+                        ? norm.StartsWith(t.Norm, StringComparison.Ordinal)
+                        : string.Equals(norm, t.Norm, StringComparison.Ordinal));
                     if (skip) continue;
 
                     var copy = dst.CreateEntry(e.FullName, CompressionLevel.Optimal);
@@ -277,6 +392,140 @@ public static class ArchiveService
             if (File.Exists(tempZip)) { try { File.Delete(tempZip); } catch { /* ignore */ } }
             throw;
         }
+    }
+
+    public static int ExtractEntries(string archivePath, IReadOnlyList<ArchiveEntryInfo> entries, string destinationFolder)
+    {
+        var fullRoot = Path.GetFullPath(destinationFolder);
+        if (!fullRoot.EndsWith(Path.DirectorySeparatorChar)) fullRoot += Path.DirectorySeparatorChar;
+        Directory.CreateDirectory(fullRoot);
+
+        var allEntries = ListEntries(archivePath);
+        var filesToExtract = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var sel in entries)
+        {
+            var norm = NormalizeArchivePath(sel.FullName);
+            if (sel.IsDirectory)
+            {
+                var prefix = norm.EndsWith('/') ? norm : norm + "/";
+                foreach (var child in allEntries.Where(e => !e.IsDirectory && NormalizeArchivePath(e.FullName).StartsWith(prefix, StringComparison.Ordinal)))
+                    filesToExtract.Add(NormalizeArchivePath(child.FullName));
+            }
+            else
+            {
+                filesToExtract.Add(norm);
+            }
+        }
+
+        var count = 0;
+        foreach (var rel in filesToExtract)
+        {
+            var target = ResolveSafePath(fullRoot, rel, isDirectory: false);
+            ExtractEntryToFile(archivePath, rel, target);
+            count++;
+        }
+        return count;
+    }
+
+    public static void CreateEmptyZip(string destinationPath)
+    {
+        var fullDest = Path.GetFullPath(destinationPath);
+        Directory.CreateDirectory(Path.GetDirectoryName(fullDest) ?? ".");
+        if (File.Exists(fullDest)) File.Delete(fullDest);
+        using var zip = ZipFile.Open(fullDest, ZipArchiveMode.Create);
+    }
+
+    public static void ConvertArchiveFormat(string sourceArchivePath, string destinationArchivePath, CompressionLevel level = CompressionLevel.Optimal)
+    {
+        var tempStage = Path.Combine(Path.GetTempPath(), $"folio_arconv_{Guid.NewGuid():N}");
+        try
+        {
+            Directory.CreateDirectory(tempStage);
+            ExtractAll(sourceArchivePath, tempStage);
+            CreateArchiveFromFolder(tempStage, destinationArchivePath, level);
+        }
+        finally
+        {
+            if (Directory.Exists(tempStage))
+            {
+                try { Directory.Delete(tempStage, recursive: true); } catch { /* ignore */ }
+            }
+        }
+    }
+
+    public static ArchiveEntryChecksum ComputeEntryChecksum(string archivePath, string entryFullName)
+    {
+        var targetNorm = NormalizeArchivePath(entryFullName);
+        var kind = DetectKind(archivePath);
+        using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        uint crc = 0xFFFFFFFFu;
+        long size = 0;
+        var buf = new byte[16384];
+
+        void HashStream(Stream? s)
+        {
+            if (s is null) return;
+            int n;
+            while ((n = s.Read(buf, 0, buf.Length)) > 0)
+            {
+                sha.AppendData(buf, 0, n);
+                crc = UpdateCrc32(crc, buf.AsSpan(0, n));
+                size += n;
+            }
+        }
+
+        if (kind == ArchiveKind.Zip)
+        {
+            using var zip = ZipFile.OpenRead(archivePath);
+            var match = zip.Entries.FirstOrDefault(e => string.Equals(NormalizeArchivePath(e.FullName), targetNorm, StringComparison.Ordinal))
+                ?? throw new FileNotFoundException($"Entry '{entryFullName}' not found.");
+            using var s = match.Open();
+            HashStream(s);
+        }
+        else
+        {
+            using var fs = File.OpenRead(archivePath);
+            using Stream stream = kind == ArchiveKind.TarGz ? new GZipStream(fs, CompressionMode.Decompress) : fs;
+            using var reader = new TarReader(stream);
+            var found = false;
+            while (reader.GetNextEntry() is { } entry)
+            {
+                if (string.Equals(NormalizeArchivePath(entry.Name), targetNorm, StringComparison.Ordinal) &&
+                    entry.EntryType is TarEntryType.RegularFile or TarEntryType.V7RegularFile)
+                {
+                    HashStream(entry.DataStream);
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) throw new FileNotFoundException($"Entry '{entryFullName}' not found.");
+        }
+
+        var shaHex = Convert.ToHexString(sha.GetHashAndReset()).ToLowerInvariant();
+        var crcHex = (crc ^ 0xFFFFFFFFu).ToString("x8", CultureInfo.InvariantCulture);
+        return new ArchiveEntryChecksum(entryFullName, shaHex, crcHex, size);
+    }
+
+    private static readonly uint[] Crc32Table = BuildCrc32Table();
+
+    private static uint[] BuildCrc32Table()
+    {
+        var t = new uint[256];
+        for (uint i = 0; i < 256; i++)
+        {
+            var c = i;
+            for (var k = 0; k < 8; k++)
+                c = (c & 1) != 0 ? (0xEDB88320u ^ (c >> 1)) : (c >> 1);
+            t[i] = c;
+        }
+        return t;
+    }
+
+    private static uint UpdateCrc32(uint crc, ReadOnlySpan<byte> data)
+    {
+        foreach (var b in data)
+            crc = Crc32Table[(crc ^ b) & 0xFF] ^ (crc >> 8);
+        return crc;
     }
 
     public static string CreateSampleZip(string destinationPath)
@@ -301,7 +550,7 @@ public static class ArchiveService
         return destinationPath;
     }
 
-    public static void CreateArchiveFromFolder(string sourceFolder, string destinationPath)
+    public static void CreateArchiveFromFolder(string sourceFolder, string destinationPath, CompressionLevel level = CompressionLevel.Optimal)
     {
         var fullSrc = Path.GetFullPath(sourceFolder);
         if (!Directory.Exists(fullSrc))
@@ -317,7 +566,7 @@ public static class ArchiveService
         {
             if (kind == ArchiveKind.Zip)
             {
-                ZipFile.CreateFromDirectory(fullSrc, tempPath, CompressionLevel.Optimal, includeBaseDirectory: false);
+                ZipFile.CreateFromDirectory(fullSrc, tempPath, level, includeBaseDirectory: false);
             }
             else if (kind == ArchiveKind.Tar)
             {
@@ -326,7 +575,7 @@ public static class ArchiveService
             else
             {
                 using var fs = File.Create(tempPath);
-                using var gz = new GZipStream(fs, CompressionLevel.Optimal);
+                using var gz = new GZipStream(fs, level);
                 TarFile.CreateFromDirectory(fullSrc, gz, includeBaseDirectory: false);
             }
 

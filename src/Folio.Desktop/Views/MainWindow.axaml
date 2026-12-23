@@ -15,7 +15,7 @@
         DragDrop.AllowDrop="True"
         KeyDown="OnWindowKeyDown">
   <Grid>
-    <Grid RowDefinitions="46,1,*,1,26">
+    <Grid RowDefinitions="46,1,*,1,28">
       <!-- Top Suite Chrome & Tab Bar -->
       <Border Grid.Row="0" Background="{DynamicResource FolioChromeBg}" Padding="10,0,12,0">
         <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
@@ -63,7 +63,21 @@
                 </ListBox.ItemsPanel>
                 <ListBox.ItemTemplate>
                   <DataTemplate x:DataType="vm:DocumentTabViewModel">
-                    <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center" Background="Transparent">
+                      <StackPanel.ContextMenu>
+                        <ContextMenu>
+                          <MenuItem Header="Pin / Unpin Tab" Click="OnTabPinClicked" Tag="{Binding}" />
+                          <MenuItem Header="Split Right (Side-by-Side)" Click="OnTabSplitRightClicked" Tag="{Binding}" />
+                          <Separator />
+                          <MenuItem Header="Close Tab" Click="OnTabCloseMenuClicked" Tag="{Binding}" />
+                          <MenuItem Header="Close Other Tabs" Click="OnTabCloseOthersClicked" Tag="{Binding}" />
+                          <MenuItem Header="Close Tabs to the Right" Click="OnTabCloseRightClicked" Tag="{Binding}" />
+                          <Separator />
+                          <MenuItem Header="Copy File Path" Click="OnTabCopyPathClicked" Tag="{Binding}" />
+                          <MenuItem Header="Reveal in File Explorer" Click="OnTabRevealClicked" Tag="{Binding}" />
+                        </ContextMenu>
+                      </StackPanel.ContextMenu>
+                      <controls:FolioIcon Data="{StaticResource IconPin}" Size="11" IsVisible="{Binding IsPinned}" Stroke="{DynamicResource FolioAccentBrush}" VerticalAlignment="Center" />
                       <controls:FolioIcon Data="{StaticResource IconHome}" Size="13" IsVisible="{Binding IsHome}" Stroke="{DynamicResource FolioTextSecondary}" VerticalAlignment="Center" />
                       <controls:FolioIcon Data="{StaticResource IconFilePdf}" Size="13" IsVisible="{Binding IsPdf}" Stroke="{DynamicResource FolioBadgePdfFg}" VerticalAlignment="Center" />
                       <controls:FolioIcon Data="{StaticResource IconSheets}" Size="13" IsVisible="{Binding IsSheets}" Stroke="{DynamicResource FolioBadgeSheetsFg}" VerticalAlignment="Center" />
@@ -79,6 +93,7 @@
                                  TextTrimming="CharacterEllipsis"
                                  VerticalAlignment="Center" />
                       <Button Classes="tab-close"
+                              IsVisible="{Binding CanCloseButtonVisible}"
                               Click="OnCloseTabClicked"
                               Tag="{Binding}"
                               ToolTip.Tip="Close Tab (Ctrl+W)">
@@ -101,8 +116,17 @@
             </StackPanel>
           </ScrollViewer>
 
-          <!-- Right Utilities: Print, Commands, Theme -->
+          <!-- Right Utilities: Split View, Print, Commands, Settings, Theme -->
           <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+            <Button Classes="toolbar"
+                    Classes.active="{Binding IsSplitViewOpen}"
+                    IsVisible="{Binding HasOpenTabs}"
+                    Command="{Binding ToggleSplitViewCommand}"
+                    Width="30"
+                    Padding="0"
+                    ToolTip.Tip="Toggle Side-by-Side Split View (Ctrl+\)">
+              <controls:FolioIcon Data="{StaticResource IconColumns}" Size="14" />
+            </Button>
             <Button Classes="toolbar"
                     IsVisible="{Binding CanPrintActive}"
                     Command="{Binding PrintActiveCommand}"
@@ -114,7 +138,7 @@
             <Button Classes="pill"
                     Command="{Binding OpenCommandPaletteCommand}"
                     Padding="10,4"
-                    ToolTip.Tip="Open Command Palette">
+                    ToolTip.Tip="Open Fuzzy Command Palette (Ctrl+K)">
               <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                 <controls:FolioIcon Data="{StaticResource IconSearch}" Size="13" />
                 <TextBlock Text="Commands" FontSize="11" Foreground="{DynamicResource FolioTextSecondary}" VerticalAlignment="Center" />
@@ -126,6 +150,13 @@
                   <TextBlock Text="Ctrl+K" FontSize="10" Foreground="{DynamicResource FolioTextMuted}" />
                 </Border>
               </StackPanel>
+            </Button>
+            <Button Classes="toolbar"
+                    Width="30"
+                    Padding="0"
+                    Command="{Binding ToggleSettingsCommand}"
+                    ToolTip.Tip="Settings &amp; Shortcuts (Ctrl+,)">
+              <controls:FolioIcon Data="{StaticResource IconSettings}" Size="14" />
             </Button>
             <Button Classes="toolbar"
                     Width="30"
@@ -165,6 +196,14 @@
                     <controls:FolioIcon Data="{StaticResource IconFilePlus}" Size="14" />
                     <TextBlock Text="New &amp; Templates" FontWeight="Medium" VerticalAlignment="Center" />
                   </StackPanel>
+                </Button>
+                <Button Classes="nav-item" Classes.active="{Binding IsConvertSection}"
+                        Command="{Binding SelectHomeSectionCommand}" CommandParameter="Convert">
+                  <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                    <controls:FolioIcon Grid.Column="0" Data="{StaticResource IconSwap}" Size="14" />
+                    <TextBlock Grid.Column="1" Text="Convert &amp; Batch" FontWeight="Medium" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="2" Text="PRO" FontSize="9.5" FontWeight="SemiBold" Foreground="{DynamicResource FolioAccentBrush}" VerticalAlignment="Center" />
+                  </Grid>
                 </Button>
                 <Button Classes="nav-item" Command="{Binding OpenFileDialogCommand}">
                   <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
@@ -246,6 +285,13 @@
                     <TextBlock Grid.Column="2" Text="Ctrl+K" FontSize="10.5" Foreground="{DynamicResource FolioTextMuted}" VerticalAlignment="Center" />
                   </Grid>
                 </Button>
+                <Button Classes="nav-item" Command="{Binding ToggleSettingsCommand}">
+                  <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                    <controls:FolioIcon Grid.Column="0" Data="{StaticResource IconSettings}" Size="13" />
+                    <TextBlock Grid.Column="1" Text="Settings" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="2" Text="Ctrl+," FontSize="10.5" Foreground="{DynamicResource FolioTextMuted}" VerticalAlignment="Center" />
+                  </Grid>
+                </Button>
                 <Button Classes="nav-item" Command="{Binding ToggleThemeCommand}">
                   <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
                     <Panel Grid.Column="0">
@@ -266,7 +312,27 @@
           <ScrollViewer Grid.Column="2" Background="{DynamicResource FolioWindowBg}" VerticalScrollBarVisibility="Auto">
             <Panel Margin="36,28" MaxWidth="1040" HorizontalAlignment="Stretch">
               <!-- HOME SECTION -->
-              <StackPanel IsVisible="{Binding IsHomeSection}" Spacing="24">
+              <StackPanel IsVisible="{Binding IsHomeSection}" Spacing="22">
+                <!-- Crash Recovery Banner -->
+                <Border IsVisible="{Binding HasRecoveryFiles}"
+                        Background="{DynamicResource FolioSurfaceBg}"
+                        BorderBrush="{DynamicResource FolioAccentBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="14,10">
+                  <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                      <controls:FolioIcon Data="{StaticResource IconRefresh}" Size="14" Stroke="{DynamicResource FolioAccentBrush}" />
+                      <TextBlock Text="Previous session ended unexpectedly — open documents can be recovered."
+                                 FontSize="12" Foreground="{DynamicResource FolioTextPrimary}" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <Button Grid.Column="1" Classes="primary" Padding="10,4" FontSize="11.5"
+                            Command="{Binding RecoverPreviousSessionCommand}" Content="Recover Session" />
+                    <Button Grid.Column="2" Classes="toolbar" Padding="8,4" FontSize="11.5"
+                            Command="{Binding DismissRecoveryCommand}" Content="Dismiss" />
+                  </Grid>
+                </Border>
+
                 <!-- Header Row -->
                 <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10">
                   <TextBlock Grid.Column="0" Text="Home" FontSize="22" FontWeight="SemiBold"
@@ -289,9 +355,14 @@
                   <Grid ColumnDefinitions="*,Auto">
                     <TextBlock Grid.Column="0" Text="START NEW" FontSize="10" FontWeight="SemiBold" LetterSpacing="0.9"
                                Foreground="{DynamicResource FolioTextMuted}" VerticalAlignment="Center" />
-                    <Button Grid.Column="1" Classes="toolbar" Padding="6,2" MinHeight="22" FontSize="11"
-                            Command="{Binding SelectHomeSectionCommand}" CommandParameter="New"
-                            Content="Browse templates →" />
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                      <Button Classes="toolbar" Padding="6,2" MinHeight="22" FontSize="11"
+                              Command="{Binding SelectHomeSectionCommand}" CommandParameter="Convert"
+                              Content="Convert &amp; Batch →" />
+                      <Button Classes="toolbar" Padding="6,2" MinHeight="22" FontSize="11"
+                              Command="{Binding SelectHomeSectionCommand}" CommandParameter="New"
+                              Content="Browse templates →" />
+                    </StackPanel>
                   </Grid>
                   <UniformGrid Columns="4" Margin="-4,0">
                     <Button Classes="quick-tile" Margin="4" Command="{Binding NewWriterDocumentCommand}">
@@ -344,7 +415,7 @@
                         <controls:FolioIcon Grid.Column="0" Data="{StaticResource IconImage}" Size="16" Stroke="{DynamicResource FolioBadgePhotosFg}" VerticalAlignment="Center" />
                         <StackPanel Grid.Column="1" Spacing="1">
                           <TextBlock Text="Photos" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource FolioTextPrimary}" />
-                          <TextBlock Text="View &amp; edit images" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" />
+                          <TextBlock Text="View, grade &amp; markup" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" />
                         </StackPanel>
                       </Grid>
                     </Button>
@@ -362,7 +433,7 @@
                         <controls:FolioIcon Grid.Column="0" Data="{StaticResource IconDiff}" Size="16" Stroke="{DynamicResource FolioBadgeDiffFg}" VerticalAlignment="Center" />
                         <StackPanel Grid.Column="1" Spacing="1">
                           <TextBlock Text="Diff" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource FolioTextPrimary}" />
-                          <TextBlock Text="Compare files &amp; folders" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" />
+                          <TextBlock Text="Files, sheets, images, 3-way" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" />
                         </StackPanel>
                       </Grid>
                     </Button>
@@ -465,8 +536,43 @@
                 <StackPanel Spacing="4">
                   <TextBlock Text="New &amp; Templates" FontSize="22" FontWeight="SemiBold"
                              Foreground="{DynamicResource FolioTextPrimary}" />
-                  <TextBlock Text="Create a blank document or start from a ready-made file."
+                  <TextBlock Text="Create a blank document, launch a starter file, or reuse your saved templates."
                              FontSize="12.5" Foreground="{DynamicResource FolioTextMuted}" />
+                </StackPanel>
+
+                <!-- User Templates (when saved) -->
+                <StackPanel IsVisible="{Binding HasUserTemplates}" Spacing="10">
+                  <TextBlock Text="MY TEMPLATES" FontSize="10" FontWeight="SemiBold" LetterSpacing="0.9"
+                             Foreground="{DynamicResource FolioTextMuted}" />
+                  <ItemsControl ItemsSource="{Binding UserTemplates}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="core:UserTemplateEntry">
+                        <Border Background="{DynamicResource FolioSurfaceBg}"
+                                BorderBrush="{DynamicResource FolioBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Margin="0,0,0,6"
+                                Padding="12,8">
+                          <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                            <Button Grid.Column="0" Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                                    Click="OnRecentFileClicked" Tag="{Binding FilePath}">
+                              <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <controls:FolioIcon Data="{StaticResource IconStar}" Size="13" Stroke="{DynamicResource FolioAccentBrush}" />
+                                <TextBlock Text="{Binding Name}" FontSize="12.5" FontWeight="Medium" Foreground="{DynamicResource FolioTextPrimary}" />
+                              </StackPanel>
+                            </Button>
+                            <Border Grid.Column="1" Background="{DynamicResource FolioChromeBg}" CornerRadius="4" Padding="6,2" VerticalAlignment="Center">
+                              <TextBlock Text="{Binding TypeBadge}" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource FolioTextMuted}" />
+                            </Border>
+                            <Button Grid.Column="2" Classes="toolbar" Width="26" MinHeight="26" Padding="0"
+                                    Click="OnDeleteTemplateClicked" Tag="{Binding FilePath}" ToolTip.Tip="Delete Template">
+                              <controls:FolioIcon Data="{StaticResource IconTrash}" Size="12" />
+                            </Button>
+                          </Grid>
+                        </Border>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
                 </StackPanel>
 
                 <StackPanel Spacing="10">
@@ -514,7 +620,7 @@
                         <controls:FolioIcon Grid.Column="0" Data="{StaticResource IconDiff}" Size="16" Stroke="{DynamicResource FolioBadgeDiffFg}" />
                         <StackPanel Grid.Column="1" Spacing="1">
                           <TextBlock Text="Compare Files" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource FolioTextPrimary}" />
-                          <TextBlock Text="Diff · text, PDF, folders" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" />
+                          <TextBlock Text="Diff · text, PDF, sheets, images" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" />
                         </StackPanel>
                       </Grid>
                     </Button>
@@ -569,7 +675,7 @@
                         <controls:FolioIcon Grid.Column="0" Data="{StaticResource IconDocs}" Size="15" Stroke="{DynamicResource FolioBadgeDocsFg}" />
                         <StackPanel Grid.Column="1" Spacing="1">
                           <TextBlock Text="Architecture Brief" FontSize="12.5" FontWeight="Medium" Foreground="{DynamicResource FolioTextPrimary}" />
-                          <TextBlock Text="GFM tables, syntax-highlighted code blocks, and tasks" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" TextTrimming="CharacterEllipsis" />
+                          <TextBlock Text="Live Markdown with callouts, tables, checklists, and PDF export" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" TextTrimming="CharacterEllipsis" />
                         </StackPanel>
                         <TextBlock Grid.Column="2" Text="MD" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource FolioTextMuted}" VerticalAlignment="Center" />
                       </Grid>
@@ -578,8 +684,8 @@
                       <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
                         <controls:FolioIcon Grid.Column="0" Data="{StaticResource IconImage}" Size="15" Stroke="{DynamicResource FolioBadgePhotosFg}" />
                         <StackPanel Grid.Column="1" Spacing="1">
-                          <TextBlock Text="Sample Landscape" FontSize="12.5" FontWeight="Medium" Foreground="{DynamicResource FolioTextPrimary}" />
-                          <TextBlock Text="Try non-destructive adjustments, histogram, crop &amp; censor" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" TextTrimming="CharacterEllipsis" />
+                          <TextBlock Text="Studio Landscape" FontSize="12.5" FontWeight="Medium" Foreground="{DynamicResource FolioTextPrimary}" />
+                          <TextBlock Text="Non-destructive tone, levels, straighten, markup &amp; contact sheet" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" TextTrimming="CharacterEllipsis" />
                         </StackPanel>
                         <TextBlock Grid.Column="2" Text="PNG" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource FolioTextMuted}" VerticalAlignment="Center" />
                       </Grid>
@@ -589,7 +695,7 @@
                         <controls:FolioIcon Grid.Column="0" Data="{StaticResource IconArchive}" Size="15" Stroke="{DynamicResource FolioBadgeArchiveFg}" />
                         <StackPanel Grid.Column="1" Spacing="1">
                           <TextBlock Text="Release Bundle" FontSize="12.5" FontWeight="Medium" Foreground="{DynamicResource FolioTextPrimary}" />
-                          <TextBlock Text="Browse nested folders, quick-preview files, and verify CRC" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" TextTrimming="CharacterEllipsis" />
+                          <TextBlock Text="Inspect, edit-in-place, SHA-256 verify &amp; convert .zip / .tar.gz" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" TextTrimming="CharacterEllipsis" />
                         </StackPanel>
                         <TextBlock Grid.Column="2" Text="ZIP" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource FolioTextMuted}" VerticalAlignment="Center" />
                       </Grid>
@@ -599,7 +705,7 @@
                         <controls:FolioIcon Grid.Column="0" Data="{StaticResource IconDiff}" Size="15" Stroke="{DynamicResource FolioBadgeDiffFg}" />
                         <StackPanel Grid.Column="1" Spacing="1">
                           <TextBlock Text="RenderCache Diff" FontSize="12.5" FontWeight="Medium" Foreground="{DynamicResource FolioTextPrimary}" />
-                          <TextBlock Text="Inline word highlights, hunk merge, and unified .patch export" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" TextTrimming="CharacterEllipsis" />
+                          <TextBlock Text="Inline word highlights, hunk merge, 3-way studio &amp; PDF redline" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" TextTrimming="CharacterEllipsis" />
                         </StackPanel>
                         <TextBlock Grid.Column="2" Text="DIFF" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource FolioTextMuted}" VerticalAlignment="Center" />
                       </Grid>
@@ -607,27 +713,151 @@
                   </UniformGrid>
                 </StackPanel>
               </StackPanel>
+
+              <!-- UNIVERSAL CONVERT & BATCH HUB SECTION -->
+              <StackPanel IsVisible="{Binding IsConvertSection}" Spacing="20">
+                <StackPanel Spacing="4">
+                  <TextBlock Text="Convert &amp; Batch Hub" FontSize="22" FontWeight="SemiBold"
+                             Foreground="{DynamicResource FolioTextPrimary}" />
+                  <TextBlock Text="100% offline cross-suite document conversion pipelines — convert a single file or batch-process an entire folder."
+                             FontSize="12.5" Foreground="{DynamicResource FolioTextMuted}" />
+                </StackPanel>
+
+                <ItemsControl ItemsSource="{Binding AvailableConverters}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:ConverterCardViewModel">
+                      <Border Background="{DynamicResource FolioSurfaceBg}"
+                              BorderBrush="{DynamicResource FolioBorderBrush}"
+                              BorderThickness="1"
+                              CornerRadius="8"
+                              Padding="16,12"
+                              Margin="0,0,0,10">
+                        <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="12">
+                          <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <Border Background="{DynamicResource FolioChromeBg}" BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1" CornerRadius="5" Padding="8,4">
+                              <TextBlock Text="{Binding SourceBadge}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource FolioTextPrimary}" />
+                            </Border>
+                            <controls:FolioIcon Data="{StaticResource IconArrowRight}" Size="13" Stroke="{DynamicResource FolioAccentBrush}" VerticalAlignment="Center" />
+                            <Border Background="{DynamicResource FolioChromeBg}" BorderBrush="{DynamicResource FolioAccentBrush}" BorderThickness="1" CornerRadius="5" Padding="8,4">
+                              <TextBlock Text="{Binding TargetBadge}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource FolioAccentBrush}" />
+                            </Border>
+                          </StackPanel>
+                          <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                            <TextBlock Text="{Binding DisplayName}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource FolioTextPrimary}" />
+                            <TextBlock Text="{Binding Subtitle}" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" TextTrimming="CharacterEllipsis" />
+                          </StackPanel>
+                          <Button Grid.Column="2" Classes="primary" Padding="12,6" FontSize="11.5"
+                                  Click="OnConvertSingleClicked" Tag="{Binding}" Content="Convert File…" />
+                          <Button Grid.Column="3" Classes="toolbar" Padding="10,6" FontSize="11.5"
+                                  Click="OnConvertBatchClicked" Tag="{Binding}" Content="Batch Folder…" />
+                        </Grid>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
             </Panel>
           </ScrollViewer>
         </Grid>
 
-        <!-- Active Document Content -->
-        <ContentControl IsVisible="{Binding HasOpenTabs}"
-                        Content="{Binding ActiveTab.Content}" />
+        <!-- Active Document Content + Optional Split View & External Change Banner -->
+        <Grid IsVisible="{Binding HasOpenTabs}" RowDefinitions="Auto,*">
+          <!-- External File Modification Banner -->
+          <Border Grid.Row="0"
+                  IsVisible="{Binding HasExternalFileChange}"
+                  Background="{DynamicResource FolioSurfaceBg}"
+                  BorderBrush="{DynamicResource FolioAccentBrush}"
+                  BorderThickness="0,0,0,1"
+                  Padding="14,7">
+            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+              <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <controls:FolioIcon Data="{StaticResource IconRefresh}" Size="13" Stroke="{DynamicResource FolioAccentBrush}" />
+                <TextBlock Text="{Binding ExternalFileChangeBannerText}" FontSize="12" Foreground="{DynamicResource FolioTextPrimary}" VerticalAlignment="Center" />
+              </StackPanel>
+              <Button Grid.Column="1" Classes="primary" Padding="10,3" FontSize="11.5"
+                      Command="{Binding ReloadActiveTabCommand}" Content="Reload from Disk" />
+              <Button Grid.Column="2" Classes="toolbar" Padding="8,3" FontSize="11.5"
+                      Command="{Binding DismissExternalChangeCommand}" Content="Keep Current" />
+            </Grid>
+          </Border>
+
+          <!-- Primary + Optional Side-by-Side Secondary Document Panes -->
+          <Grid x:Name="DocumentWorkspaceGrid" Grid.Row="1" ColumnDefinitions="*,0,0">
+            <ContentControl Grid.Column="0" Content="{Binding ActiveTab.Content}" />
+
+            <GridSplitter Grid.Column="1"
+                          IsVisible="{Binding IsSplitViewOpen}"
+                          Background="{DynamicResource FolioBorderBrush}"
+                          ResizeDirection="Columns" />
+
+            <Grid Grid.Column="2"
+                  IsVisible="{Binding IsSplitViewOpen}"
+                  RowDefinitions="30,*">
+              <Border Grid.Row="0"
+                      Background="{DynamicResource FolioChromeBg}"
+                      BorderBrush="{DynamicResource FolioBorderBrush}"
+                      BorderThickness="0,0,0,1"
+                      Padding="10,0">
+                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
+                  <TextBlock Grid.Column="0"
+                             Text="{Binding SecondaryTabTitle}"
+                             FontSize="11.5"
+                             FontWeight="Medium"
+                             Foreground="{DynamicResource FolioTextSecondary}"
+                             TextTrimming="CharacterEllipsis"
+                             VerticalAlignment="Center" />
+                  <Button Grid.Column="1" Classes="toolbar" Padding="6,2" MinHeight="22" FontSize="10.5"
+                          Command="{Binding SwapSplitPanesCommand}" ToolTip.Tip="Swap Left &amp; Right Panes">
+                    <controls:FolioIcon Data="{StaticResource IconSwap}" Size="12" />
+                  </Button>
+                  <Button Grid.Column="2" Classes="toolbar" Padding="6,2" MinHeight="22"
+                          Command="{Binding CloseSplitViewCommand}" ToolTip.Tip="Close Split View (Ctrl+\)">
+                    <controls:FolioIcon Data="{StaticResource IconClose}" Size="11" />
+                  </Button>
+                </Grid>
+              </Border>
+              <ContentControl Grid.Row="1" Content="{Binding SecondaryContent}" />
+            </Grid>
+          </Grid>
+        </Grid>
       </Grid>
 
       <Border Grid.Row="3" Background="{DynamicResource FolioBorderBrush}" />
 
-      <!-- Bottom Status Bar -->
+      <!-- Bottom Status Bar with Live Background Job Progress -->
       <Border Grid.Row="4" Background="{DynamicResource FolioChromeBg}" Padding="12,0">
-        <Grid ColumnDefinitions="*,Auto">
+        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
           <TextBlock Grid.Column="0"
                      Text="{Binding StatusMessage}"
                      FontSize="11"
                      VerticalAlignment="Center"
+                     TextTrimming="CharacterEllipsis"
                      Foreground="{DynamicResource FolioTextSecondary}" />
-          <TextBlock Grid.Column="1"
-                     Text="Folio v6.0 · .NET 10"
+
+          <!-- Live Background Job Progress Indicator -->
+          <StackPanel Grid.Column="1"
+                      IsVisible="{Binding HasActiveJob}"
+                      Orientation="Horizontal"
+                      Spacing="8"
+                      VerticalAlignment="Center">
+            <ProgressBar Width="96"
+                         Height="5"
+                         Minimum="0"
+                         Maximum="100"
+                         Value="{Binding ActiveJobPercent}"
+                         IsIndeterminate="{Binding IsActiveJobIndeterminate}"
+                         VerticalAlignment="Center" />
+            <Button IsVisible="{Binding CanCancelActiveJob}"
+                    Classes="toolbar"
+                    Padding="6,1"
+                    MinHeight="20"
+                    FontSize="10.5"
+                    Command="{Binding CancelActiveJobCommand}"
+                    Content="Cancel" />
+          </StackPanel>
+
+          <TextBlock Grid.Column="2"
+                     Text="Folio v7.0 · .NET 10"
                      FontSize="11"
                      VerticalAlignment="Center"
                      Foreground="{DynamicResource FolioTextMuted}" />
@@ -654,6 +884,118 @@
                      FontSize="16" FontWeight="SemiBold"
                      Foreground="{DynamicResource FolioTextPrimary}" />
         </StackPanel>
+      </Border>
+    </Grid>
+
+    <!-- Settings & Keyboard Shortcuts Modal Overlay (Ctrl+,) -->
+    <Grid IsVisible="{Binding IsSettingsOpen}"
+          Background="#88000000"
+          PointerPressed="OnSettingsBackdropPressed">
+      <Border Width="560"
+              MaxHeight="620"
+              VerticalAlignment="Center"
+              HorizontalAlignment="Center"
+              CornerRadius="12"
+              Background="{DynamicResource FolioChromeBg}"
+              BorderBrush="{DynamicResource FolioBorderBrush}"
+              BorderThickness="1"
+              BoxShadow="0 20 50 0 #70000000"
+              PointerPressed="OnSettingsCardPressed">
+        <Grid RowDefinitions="Auto,1,*">
+          <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="20,16,14,14">
+            <StackPanel Grid.Column="0" Spacing="2">
+              <TextBlock Text="Folio Settings" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource FolioTextPrimary}" />
+              <TextBlock Text="Preferences are saved locally and applied immediately." FontSize="11.5" Foreground="{DynamicResource FolioTextMuted}" />
+            </StackPanel>
+            <Button Grid.Column="1" Classes="toolbar" Width="30" MinHeight="30" Padding="0"
+                    Command="{Binding CloseSettingsCommand}" ToolTip.Tip="Close (Esc)">
+              <controls:FolioIcon Data="{StaticResource IconClose}" Size="13" />
+            </Button>
+          </Grid>
+
+          <Border Grid.Row="1" Background="{DynamicResource FolioBorderBrush}" />
+
+          <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+            <StackPanel Margin="20,16" Spacing="16">
+              <!-- Appearance & Workspace -->
+              <StackPanel Spacing="10">
+                <TextBlock Text="WORKSPACE &amp; RECOVERY" FontSize="10" FontWeight="SemiBold" LetterSpacing="0.9"
+                           Foreground="{DynamicResource FolioTextMuted}" />
+                <Grid ColumnDefinitions="*,Auto">
+                  <StackPanel Grid.Column="0" Spacing="1">
+                    <TextBlock Text="Dark Theme" FontSize="13" FontWeight="Medium" Foreground="{DynamicResource FolioTextPrimary}" />
+                    <TextBlock Text="Switch between Folio Dark and Light interface palettes" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" />
+                  </StackPanel>
+                  <ToggleSwitch Grid.Column="1" IsChecked="{Binding IsDarkTheme}" OnContent="Dark" OffContent="Light" />
+                </Grid>
+
+                <Grid ColumnDefinitions="*,Auto">
+                  <StackPanel Grid.Column="0" Spacing="1">
+                    <TextBlock Text="Restore Previous Session on Startup" FontSize="13" FontWeight="Medium" Foreground="{DynamicResource FolioTextPrimary}" />
+                    <TextBlock Text="Reopen previously active tabs when launching Folio" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" />
+                  </StackPanel>
+                  <ToggleSwitch Grid.Column="1" IsChecked="{Binding RestoreSessionOnStartup}" OnContent="On" OffContent="Off" />
+                </Grid>
+
+                <Grid ColumnDefinitions="*,Auto">
+                  <StackPanel Grid.Column="0" Spacing="1">
+                    <TextBlock Text="Background Recovery Snapshots" FontSize="13" FontWeight="Medium" Foreground="{DynamicResource FolioTextPrimary}" />
+                    <TextBlock Text="Periodically record open tabs for crash recovery &amp; detect external file changes" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" />
+                  </StackPanel>
+                  <ToggleSwitch Grid.Column="1" IsChecked="{Binding AutosaveEnabled}" OnContent="On" OffContent="Off" />
+                </Grid>
+
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBlock Grid.Column="0" Text="Recovery Check Interval (seconds)" FontSize="12.5" Foreground="{DynamicResource FolioTextSecondary}" VerticalAlignment="Center" />
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
+                    <Button Classes="pill" Padding="8,3" FontSize="11" Command="{Binding SetAutosaveIntervalCommand}" CommandParameter="30" Content="30s" />
+                    <Button Classes="pill" Padding="8,3" FontSize="11" Command="{Binding SetAutosaveIntervalCommand}" CommandParameter="60" Content="60s" />
+                    <Button Classes="pill" Padding="8,3" FontSize="11" Command="{Binding SetAutosaveIntervalCommand}" CommandParameter="120" Content="2m" />
+                    <Button Classes="pill" Padding="8,3" FontSize="11" Command="{Binding SetAutosaveIntervalCommand}" CommandParameter="300" Content="5m" />
+                  </StackPanel>
+                </Grid>
+              </StackPanel>
+
+              <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
+
+              <!-- Data & Storage -->
+              <StackPanel Spacing="8">
+                <TextBlock Text="STORAGE &amp; TEMPLATES" FontSize="10" FontWeight="SemiBold" LetterSpacing="0.9"
+                           Foreground="{DynamicResource FolioTextMuted}" />
+                <TextBlock Text="{Binding SettingsPathDisplay}" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" TextTrimming="CharacterEllipsis" />
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <Button Classes="toolbar" Padding="10,5" FontSize="11.5"
+                          IsVisible="{Binding CanSaveAsTemplate}"
+                          Command="{Binding SaveActiveAsTemplateCommand}"
+                          Content="Save Active Document as Template" />
+                  <Button Classes="toolbar" Padding="10,5" FontSize="11.5"
+                          Command="{Binding ClearRecentFilesCommand}"
+                          Content="Clear Recent Files" />
+                </StackPanel>
+              </StackPanel>
+
+              <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
+
+              <!-- Keyboard Shortcuts Quick Reference -->
+              <StackPanel Spacing="8">
+                <TextBlock Text="SUITE KEYBOARD SHORTCUTS" FontSize="10" FontWeight="SemiBold" LetterSpacing="0.9"
+                           Foreground="{DynamicResource FolioTextMuted}" />
+                <UniformGrid Columns="2" Margin="0,2">
+                  <TextBlock Text="Ctrl+K — Fuzzy Command Palette" FontSize="11.5" Foreground="{DynamicResource FolioTextSecondary}" Margin="0,3" />
+                  <TextBlock Text="Ctrl+\ — Side-by-Side Split View" FontSize="11.5" Foreground="{DynamicResource FolioTextSecondary}" Margin="0,3" />
+                  <TextBlock Text="Ctrl+O — Open Document" FontSize="11.5" Foreground="{DynamicResource FolioTextSecondary}" Margin="0,3" />
+                  <TextBlock Text="Ctrl+T — New Home Tab" FontSize="11.5" Foreground="{DynamicResource FolioTextSecondary}" Margin="0,3" />
+                  <TextBlock Text="Ctrl+S / Ctrl+Shift+S — Save / As" FontSize="11.5" Foreground="{DynamicResource FolioTextSecondary}" Margin="0,3" />
+                  <TextBlock Text="Ctrl+Shift+T — Reopen Closed Tab" FontSize="11.5" Foreground="{DynamicResource FolioTextSecondary}" Margin="0,3" />
+                  <TextBlock Text="Ctrl+Tab — Next / Prev Tab" FontSize="11.5" Foreground="{DynamicResource FolioTextSecondary}" Margin="0,3" />
+                  <TextBlock Text="Ctrl+1..9 — Jump to Tab" FontSize="11.5" Foreground="{DynamicResource FolioTextSecondary}" Margin="0,3" />
+                  <TextBlock Text="Ctrl+P — Print Active Document" FontSize="11.5" Foreground="{DynamicResource FolioTextSecondary}" Margin="0,3" />
+                  <TextBlock Text="Ctrl+, — Settings &amp; Shortcuts" FontSize="11.5" Foreground="{DynamicResource FolioTextSecondary}" Margin="0,3" />
+                </UniformGrid>
+              </StackPanel>
+            </StackPanel>
+          </ScrollViewer>
+        </Grid>
       </Border>
     </Grid>
 

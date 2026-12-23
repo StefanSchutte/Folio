@@ -2,7 +2,9 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Platform.Storage;
 using Avalonia.VisualTree;
+using Folio.Archive.Core.Models;
 using Folio.Archive.UI.ViewModels;
 
 namespace Folio.Archive.UI.Views;
@@ -12,6 +14,7 @@ public partial class ArchiveView : UserControl
     public ArchiveView()
     {
         InitializeComponent();
+        EntryList.AddHandler(DragDrop.DropEvent, OnEntryListDrop);
     }
 
     private ArchiveViewModel? ViewModel => DataContext as ArchiveViewModel;
@@ -20,6 +23,23 @@ public partial class ArchiveView : UserControl
     {
         if (sender is Button { Tag: string path })
             ViewModel?.NavigateTo(path);
+    }
+
+    private void OnEntrySelectionChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (ViewModel is null || EntryList.SelectedItems is null) return;
+        var list = EntryList.SelectedItems.OfType<ArchiveEntryInfo>().ToList();
+        ViewModel.UpdateSelectedEntries(list);
+    }
+
+    private async void OnEntryListDrop(object? sender, DragEventArgs e)
+    {
+        if (ViewModel is null) return;
+        var files = e.DataTransfer.TryGetFiles();
+        if (files is null) return;
+        var paths = files.Select(f => f.TryGetLocalPath()).Where(p => !string.IsNullOrWhiteSpace(p)).Cast<string>().ToList();
+        if (paths.Count > 0)
+            await ViewModel.AddDroppedFilesAsync(paths);
     }
 
     private async void OnEntryDoubleTapped(object? sender, TappedEventArgs e)

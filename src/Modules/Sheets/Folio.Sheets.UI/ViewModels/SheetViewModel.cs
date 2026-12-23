@@ -42,23 +42,12 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
     [NotifyPropertyChangedFor(nameof(SelectedAddressLabel))]
     private CellAddress _selectedCell = new(0, 0);
 
-    [ObservableProperty]
-    private CellAddress _selectionEnd = new(0, 0);
-
-    [ObservableProperty]
-    private string _formulaText = string.Empty;
-
-    [ObservableProperty]
-    private int _gridVersion;
-
-    [ObservableProperty]
-    private string _telemetryText = string.Empty;
-
-    [ObservableProperty]
-    private string _selectionStatsText = string.Empty;
-
-    [ObservableProperty]
-    private bool _isChartVisible;
+    [ObservableProperty] private CellAddress _selectionEnd = new(0, 0);
+    [ObservableProperty] private string _formulaText = string.Empty;
+    [ObservableProperty] private int _gridVersion;
+    [ObservableProperty] private string _telemetryText = string.Empty;
+    [ObservableProperty] private string _selectionStatsText = string.Empty;
+    [ObservableProperty] private bool _isChartVisible;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsBarChart))]
@@ -66,38 +55,24 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
     [NotifyPropertyChangedFor(nameof(IsPieChart))]
     private SheetChartKind _chartKind = SheetChartKind.Bar;
 
-    [ObservableProperty]
-    private SheetChartData? _chartData;
-
-    [ObservableProperty]
-    private bool _isFindOpen;
-
-    [ObservableProperty]
-    private string _findQuery = string.Empty;
-
-    [ObservableProperty]
-    private string _findStatus = string.Empty;
-
-    [ObservableProperty]
-    private int _freezeColumns;
-
-    [ObservableProperty]
-    private IReadOnlySet<int>? _hiddenRows;
-
-    [ObservableProperty]
-    private bool _isFilterActive;
-
-    [ObservableProperty]
-    private string _filterColumnLabel = "Column A";
-
-    [ObservableProperty]
-    private string _formulaHintText = string.Empty;
-
-    [ObservableProperty]
-    private string _validationListInput = "Under, Over, On Track, Review";
+    [ObservableProperty] private SheetChartData? _chartData;
+    [ObservableProperty] private bool _isFindOpen;
+    [ObservableProperty] private string _findQuery = string.Empty;
+    [ObservableProperty] private string _replaceQuery = string.Empty;
+    [ObservableProperty] private string _findStatus = string.Empty;
+    [ObservableProperty] private int _freezeColumns;
+    [ObservableProperty] private IReadOnlySet<int>? _hiddenRows;
+    [ObservableProperty] private bool _isFilterActive;
+    [ObservableProperty] private string _filterColumnLabel = "Column A";
+    [ObservableProperty] private string _formulaHintText = string.Empty;
+    [ObservableProperty] private string _validationListInput = "Under, Over, On Track, Review";
+    [ObservableProperty] private string _renameSheetInput = string.Empty;
+    [ObservableProperty] private string _textToColsDelimiter = ",";
+    [ObservableProperty] private string _customRuleThreshold = "0";
+    [ObservableProperty] private string _customRuleText = "Over";
+    [ObservableProperty] private int _pivotGroupColumn;
 
     private readonly Dictionary<int, HashSet<string>> _columnFilters = [];
-
     private List<CellAddress> _findMatches = [];
     private int _findIndex = -1;
 
@@ -126,6 +101,7 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
             _selection = new CellRange(_selectedCell, _selectedCell);
         }
 
+        _renameSheetInput = _session.Model.Name;
         RefreshSheetTabs();
         SyncFormulaBar();
         UpdateTelemetry();
@@ -148,6 +124,8 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
     public bool CanDeleteSheet => _session.Sheets.Count > 1;
     public bool IsBold => Model.GetStyle(SelectedCell).Bold;
     public bool IsItalic => Model.GetStyle(SelectedCell).Italic;
+    public bool IsUnderline => Model.GetStyle(SelectedCell).Underline;
+    public bool IsWrapText => Model.GetStyle(SelectedCell).WrapText;
     public bool HasSelectionStats => !string.IsNullOrEmpty(SelectionStatsText);
     public bool IsBarChart => ChartKind == SheetChartKind.Bar;
     public bool IsLineChart => ChartKind == SheetChartKind.Line;
@@ -177,15 +155,14 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
         OnPropertyChanged(nameof(HasActiveValidation));
     }
 
-    partial void OnFormulaTextChanged(string value)
+    public void UpdateFormulaHintsFromLiveInput(string? value)
     {
         FormulaSuggestions.Clear();
         FormulaHintText = string.Empty;
         if (!string.IsNullOrEmpty(value) && value.StartsWith('='))
         {
-            // Find trailing identifier being typed
             var i = value.Length - 1;
-            while (i >= 1 && char.IsLetter(value[i])) i--;
+            while (i >= 1 && (char.IsLetter(value[i]) || value[i] == '.')) i--;
             var token = value[(i + 1)..];
             if (token.Length >= 1 && i >= 0 && (value[i] is '=' or '(' or ',' or '+' or '-' or '*' or '/' or ' '))
             {
@@ -194,12 +171,11 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
             }
             else
             {
-                // Check if cursor is inside an open function call like =VLOOKUP(
                 var openParen = value.LastIndexOf('(');
                 if (openParen > 1)
                 {
                     var j = openParen - 1;
-                    while (j >= 1 && char.IsLetter(value[j])) j--;
+                    while (j >= 1 && (char.IsLetter(value[j]) || value[j] == '.')) j--;
                     var fnName = value[(j + 1)..openParen];
                     if (FormulaCatalog.FindExact(fnName) is { } found)
                         FormulaHintText = $"{found.Signature}  —  {found.Summary}";
@@ -210,14 +186,77 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
         OnPropertyChanged(nameof(HasFormulaHint));
     }
 
+    partial void OnFormulaTextChanged(string value) => UpdateFormulaHintsFromLiveInput(value);
+
     [RelayCommand]
     public void AcceptFormulaSuggestion(string funcName)
     {
         if (string.IsNullOrWhiteSpace(funcName)) return;
         var val = FormulaText ?? "=";
         var i = val.Length - 1;
-        while (i >= 1 && char.IsLetter(val[i])) i--;
+        while (i >= 1 && (char.IsLetter(val[i]) || val[i] == '.')) i--;
         FormulaText = val[..(i + 1)] + funcName + "(";
+    }
+
+    public void AppendFormulaReference(CellAddress cell)
+    {
+        if (string.IsNullOrEmpty(FormulaText) || !FormulaText.StartsWith('=')) return;
+        FormulaText += cell.ToA1();
+    }
+
+    public void ApplyAutoFill(CellRange source, CellRange target)
+    {
+        var updates = SheetDataTools.ComputeAutoFill(Model, source, target);
+        if (updates.Count > 0)
+            _session.SetCellsBatch("AutoFill", updates);
+    }
+
+    [RelayCommand]
+    public void RunFlashFill()
+    {
+        var (maxRow, _) = Model.GetUsedBounds();
+        var updates = SheetDataTools.ComputeFlashFill(Model, SelectedCell.Column, startRow: 1, maxRow: Math.Max(maxRow, SelectedCell.Row));
+        if (updates.Count > 0)
+        {
+            _session.SetCellsBatch("Flash Fill", updates);
+            TelemetryText = string.Create(CultureInfo.InvariantCulture, $"Flash Fill: {updates.Count} cells");
+        }
+        else
+        {
+            TelemetryText = "Flash Fill: type 1 example next to source data first";
+        }
+    }
+
+    [RelayCommand]
+    public void RemoveDuplicates()
+    {
+        var removed = _session.RemoveDuplicates(SelectedCell.Column, hasHeader: true);
+        TelemetryText = string.Create(CultureInfo.InvariantCulture, $"Removed {removed} duplicate row(s)");
+    }
+
+    [RelayCommand]
+    public void RunTextToColumns()
+    {
+        var delim = string.IsNullOrEmpty(TextToColsDelimiter) ? "," : TextToColsDelimiter;
+        var (maxRow, _) = Model.GetUsedBounds();
+        var updates = SheetDataTools.ComputeTextToColumns(Model, SelectedCell.Column, delim, startRow: 0, maxRow: maxRow);
+        if (updates.Count > 0)
+        {
+            _session.SetCellsBatch("Text to Columns", updates);
+            TelemetryText = string.Create(CultureInfo.InvariantCulture, $"Split {updates.Count} cell(s)");
+        }
+    }
+
+    [RelayCommand]
+    public void CleanColumn(string mode)
+    {
+        var (maxRow, _) = Model.GetUsedBounds();
+        var updates = SheetDataTools.ComputeColumnClean(Model, SelectedCell.Column, mode, startRow: 1, maxRow: maxRow);
+        if (updates.Count > 0)
+        {
+            _session.SetCellsBatch($"Clean ({mode})", updates);
+            TelemetryText = string.Create(CultureInfo.InvariantCulture, $"Cleaned {updates.Count} cell(s)");
+        }
     }
 
     [RelayCommand]
@@ -240,14 +279,7 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
     [RelayCommand]
     public void ToggleFreezePanes()
     {
-        if (FreezeColumns > 0)
-        {
-            FreezeColumns = 0;
-        }
-        else
-        {
-            FreezeColumns = Math.Max(1, SelectedCell.Column);
-        }
+        FreezeColumns = FreezeColumns > 0 ? 0 : Math.Max(1, SelectedCell.Column);
         GridVersion++;
     }
 
@@ -334,10 +366,7 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
     }
 
     [RelayCommand]
-    public void ApplyValidatedValue(string value)
-    {
-        CommitCellEdit(SelectedCell, value);
-    }
+    public void ApplyValidatedValue(string value) => CommitCellEdit(SelectedCell, value);
 
     [RelayCommand]
     public void CreatePivotSummary(string aggName)
@@ -345,8 +374,8 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
         var agg = Enum.TryParse<PivotAggregation>(aggName, ignoreCase: true, out var parsed)
             ? parsed
             : PivotAggregation.Sum;
-        var groupCol = 0;
-        var valueCol = SelectedCell.Column > 0 ? SelectedCell.Column : 1;
+        var groupCol = Math.Max(0, PivotGroupColumn);
+        var valueCol = SelectedCell.Column != groupCol ? SelectedCell.Column : (groupCol == 0 ? 1 : 0);
         var pivot = PivotSummaryEngine.BuildPivot(Model, groupCol, valueCol, agg);
         _session.AddSheetModel(pivot);
         OnPropertyChanged(nameof(Model));
@@ -368,6 +397,9 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
             FormulaText = _session.Model.GetRaw(address);
     }
 
+    public void ClearSelectionRange(CellRange range) => _session.ClearRange(range);
+
+    [RelayCommand] public void ClearSelectedCells() => _session.ClearRange(_selection);
     [RelayCommand] public void CommitFormulaBar() => CommitCellEdit(SelectedCell, FormulaText);
     [RelayCommand] public void CancelFormulaBar() => SyncFormulaBar();
     [RelayCommand] public void Undo() => _session.Undo();
@@ -388,10 +420,30 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
     }
 
     [RelayCommand]
-    public void SetAlignment(string align)
+    public void ToggleUnderline()
     {
-        _session.UpdateStyle(_selection.Expand(), s => s with { Alignment = align });
+        var next = !Model.GetStyle(SelectedCell).Underline;
+        _session.UpdateStyle(_selection.Expand(), s => s with { Underline = next });
     }
+
+    [RelayCommand]
+    public void ToggleWrapText()
+    {
+        var next = !Model.GetStyle(SelectedCell).WrapText;
+        _session.UpdateStyle(_selection.Expand(), s => s with { WrapText = next });
+    }
+
+    [RelayCommand]
+    public void AdjustDecimals(string deltaStr)
+    {
+        var delta = deltaStr == "+" ? 1 : -1;
+        var cur = Model.GetStyle(SelectedCell).DecimalPlaces ?? 2;
+        var next = Math.Clamp(cur + delta, 0, 6);
+        _session.UpdateStyle(_selection.Expand(), s => s with { DecimalPlaces = next });
+    }
+
+    [RelayCommand]
+    public void SetAlignment(string align) => _session.UpdateStyle(_selection.Expand(), s => s with { Alignment = align });
 
     [RelayCommand]
     public void SetNumberFormat(string fmt)
@@ -458,10 +510,10 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
         _findMatches.Clear();
         _findIndex = -1;
         if (string.IsNullOrWhiteSpace(value)) { FindStatus = string.Empty; return; }
-        foreach (var (addr, _) in Model.GetAllRawCells().OrderBy(kv => kv.Key.Row).ThenBy(kv => kv.Key.Column))
+        foreach (var (addr, raw) in Model.GetAllRawCells().OrderBy(kv => kv.Key.Row).ThenBy(kv => kv.Key.Column))
         {
-            var disp = Model.GetValue(addr).FormatDisplay();
-            if (disp.Contains(value, StringComparison.OrdinalIgnoreCase))
+            var disp = Model.GetFormattedValue(addr);
+            if (disp.Contains(value, StringComparison.OrdinalIgnoreCase) || raw.Contains(value, StringComparison.OrdinalIgnoreCase))
                 _findMatches.Add(addr);
         }
         if (_findMatches.Count == 0) { FindStatus = "0 matches"; return; }
@@ -479,6 +531,22 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
         FindStatus = string.Create(CultureInfo.InvariantCulture, $"{_findIndex + 1} / {_findMatches.Count}");
     }
 
+    [RelayCommand]
+    public void ReplaceAllInSheet()
+    {
+        if (string.IsNullOrEmpty(FindQuery)) return;
+        var rep = ReplaceQuery ?? string.Empty;
+        var updates = new Dictionary<CellAddress, string>();
+        foreach (var (addr, raw) in Model.GetAllRawCells())
+        {
+            if (raw.Contains(FindQuery, StringComparison.OrdinalIgnoreCase))
+                updates[addr] = raw.Replace(FindQuery, rep, StringComparison.OrdinalIgnoreCase);
+        }
+        if (updates.Count > 0)
+            _session.SetCellsBatch("Replace All", updates);
+        FindStatus = string.Create(CultureInfo.InvariantCulture, $"{updates.Count} replaced");
+    }
+
     private void RebuildChartData()
     {
         if (!IsChartVisible) return;
@@ -487,7 +555,6 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
         var c0 = Math.Min(_selection.Start.Column, _selection.End.Column);
         var c1 = Math.Max(_selection.Start.Column, _selection.End.Column);
 
-        // If only a single cell is selected, auto-detect contiguous header + data table at top-left
         if (r0 == r1 && c0 == c1)
         {
             var (maxR, maxC) = Model.GetUsedBounds();
@@ -550,11 +617,9 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
         CommitCellEdit(SelectedCell, $"=SUM({colLetter}{startRow + 1}:{colLetter}{endRow + 1})");
     }
 
-    [ObservableProperty]
-    private bool _freezeTopRow = true;
+    [ObservableProperty] private bool _freezeTopRow = true;
 
-    [RelayCommand]
-    public void ToggleFreezeTopRow() => FreezeTopRow = !FreezeTopRow;
+    [RelayCommand] public void ToggleFreezeTopRow() => FreezeTopRow = !FreezeTopRow;
 
     [RelayCommand]
     public void ApplyConditionalRule(string preset)
@@ -562,6 +627,7 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
         var range = _selection.Start == _selection.End
             ? new CellRange(new CellAddress(1, SelectedCell.Column), new CellAddress(Math.Max(1, Model.GetUsedBounds().MaxRow), SelectedCell.Column))
             : _selection;
+        double.TryParse(CustomRuleThreshold, NumberStyles.Float, CultureInfo.InvariantCulture, out var th);
         switch (preset)
         {
             case "lt0":
@@ -569,6 +635,16 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
                 break;
             case "gt1000":
                 _session.AddConditionalFormat(new ConditionalFormatRule(range, ConditionalFormatKind.GreaterThan, 1000, "#10B981", "#34D399"));
+                break;
+            case "customGt":
+                _session.AddConditionalFormat(new ConditionalFormatRule(range, ConditionalFormatKind.GreaterThan, th, "#10B981", "#34D399"));
+                break;
+            case "customLt":
+                _session.AddConditionalFormat(new ConditionalFormatRule(range, ConditionalFormatKind.LessThan, th, "#EF4444", "#F87171"));
+                break;
+            case "contains":
+                if (!string.IsNullOrWhiteSpace(CustomRuleText))
+                    _session.AddConditionalFormat(new ConditionalFormatRule(range, ConditionalFormatKind.TextContains, 0, "#F59E0B", "#FBBF24", CustomRuleText.Trim()));
                 break;
             case "heatmap":
                 _session.AddConditionalFormat(new ConditionalFormatRule(range, ConditionalFormatKind.ColorScale, 0, "#10B981"));
@@ -582,11 +658,16 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
 
     [RelayCommand] public void AddSheet() => _session.AddSheet();
     [RelayCommand] public void DeleteActiveSheet() => _session.DeleteActiveSheet();
+    [RelayCommand] public void DuplicateActiveSheet() => _session.DuplicateActiveSheet();
+    [RelayCommand] public void MoveSheetLeft() => _session.MoveActiveSheet(-1);
+    [RelayCommand] public void MoveSheetRight() => _session.MoveActiveSheet(+1);
+    [RelayCommand] public void RenameActiveSheet() => _session.RenameActiveSheet(RenameSheetInput);
 
     public void SelectSheetTab(int index)
     {
         _session.SetActiveSheet(index);
         _session.Model.RecalculateAll();
+        RenameSheetInput = _session.Model.Name;
         OnPropertyChanged(nameof(Model));
         SelectCell(new CellAddress(0, 0));
     }
@@ -611,7 +692,7 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
             for (var c = c0; c <= c1; c++)
             {
                 if (c > c0) sb.Append('\t');
-                sb.Append(Model.GetValue(new CellAddress(r, c)).FormatDisplay());
+                sb.Append(Model.GetFormattedValue(new CellAddress(r, c)));
             }
         }
         return sb.ToString();
@@ -621,6 +702,7 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
     {
         if (string.IsNullOrEmpty(tsv)) return;
         var lines = tsv.Replace("\r\n", "\n", StringComparison.Ordinal).TrimEnd('\n').Split('\n');
+        var updates = new Dictionary<CellAddress, string>();
         for (var dr = 0; dr < lines.Length; dr++)
         {
             var cols = lines[dr].Split('\t');
@@ -628,10 +710,11 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
             {
                 var r = SelectedCell.Row + dr;
                 var c = SelectedCell.Column + dc;
-                if (r < 500 && c < 26)
-                    _session.SetCell(new CellAddress(r, c), cols[dc]);
+                updates[new CellAddress(r, c)] = cols[dc];
             }
         }
+        if (updates.Count > 0)
+            _session.SetCellsBatch("Paste Cells", updates);
     }
 
     [RelayCommand]
@@ -681,6 +764,7 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
             GridVersion++;
             SyncFormulaBar();
             RefreshSheetTabs();
+            RenameSheetInput = _session.Model.Name;
             NotifyStyleProps();
             OnPropertyChanged(nameof(CanUndo));
             OnPropertyChanged(nameof(CanRedo));
@@ -703,6 +787,8 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
     {
         OnPropertyChanged(nameof(IsBold));
         OnPropertyChanged(nameof(IsItalic));
+        OnPropertyChanged(nameof(IsUnderline));
+        OnPropertyChanged(nameof(IsWrapText));
     }
 
     private void SyncFormulaBar() => FormulaText = _session.Model.GetRaw(SelectedCell);
@@ -743,10 +829,13 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
     [
         new("sheets.sample", "Load Sample Q1 Budget", "Sheets", null, _ => { LoadSampleBudget(); return Task.CompletedTask; }),
         new("sheets.autosum", "Insert Auto-Sum (Σ)", "Sheets", null, _ => { AutoSum(); return Task.CompletedTask; }),
+        new("sheets.flashFill", "Sheets: Flash Fill Pattern (Ctrl+E)", "Sheets", "Ctrl+E", _ => { RunFlashFill(); return Task.CompletedTask; }),
+        new("sheets.removeDup", "Sheets: Remove Duplicate Rows", "Sheets", null, _ => { RemoveDuplicates(); return Task.CompletedTask; }),
         new("sheets.sortAsc", "Sort Column Ascending", "Sheets", null, _ => { SortAsc(); return Task.CompletedTask; }),
         new("sheets.sortDesc", "Sort Column Descending", "Sheets", null, _ => { SortDesc(); return Task.CompletedTask; }),
         new("sheets.merge", "Sheets: Merge / Unmerge Selected Cells", "Sheets", null, _ => { ToggleMergeCells(); return Task.CompletedTask; }),
         new("sheets.pivot", "Sheets: Generate Pivot Summary Sheet", "Sheets", null, _ => { CreatePivotSummary("Sum"); return Task.CompletedTask; }),
+        new("sheets.duplicateSheet", "Sheets: Duplicate Active Sheet Tab", "Sheets", null, _ => { DuplicateActiveSheet(); return Task.CompletedTask; }),
         new("sheets.clearFilter", "Sheets: Clear All AutoFilters", "Sheets", null, _ => { ClearAllFilters(); return Task.CompletedTask; }),
         new("sheets.exportXlsx", "Export Workbook to Excel (.xlsx)...", "Sheets", null, _ => ExportXlsxAsync()),
         new("sheets.exportPdf", "Export Sheet to PDF...", "Sheets", null, _ => ExportPdfAsync())

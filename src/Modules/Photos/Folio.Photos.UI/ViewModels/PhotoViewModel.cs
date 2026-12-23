@@ -15,6 +15,7 @@ using Folio.UI.Abstractions;
 namespace Folio.Photos.UI.ViewModels;
 
 public sealed record PhotoInfoRow(string Label, string Value);
+public sealed record PhotoFilmstripItem(string FilePath, string FileName, bool IsCurrent);
 
 public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandContributor, IDisposable
 {
@@ -88,6 +89,51 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
     private double _sharpen; // 0..100
 
     [ObservableProperty]
+    private double _exposure; // -2.0..+2.0
+
+    [ObservableProperty]
+    private double _highlights; // -100..100
+
+    [ObservableProperty]
+    private double _shadows; // -100..100
+
+    [ObservableProperty]
+    private double _tint; // -100..100
+
+    [ObservableProperty]
+    private double _levelsBlack; // 0..45
+
+    [ObservableProperty]
+    private double _levelsGamma = 1.0; // 0.3..3.0
+
+    [ObservableProperty]
+    private double _levelsWhite = 100; // 55..100
+
+    [ObservableProperty]
+    private double _straighten; // -45..+45
+
+    [ObservableProperty]
+    private string _activeMarkupTool = "None";
+
+    [ObservableProperty]
+    private string _markupColorHex = "#EF4444";
+
+    [ObservableProperty]
+    private string _markupTextInput = "Callout";
+
+    [ObservableProperty]
+    private string _watermarkInput = string.Empty;
+
+    [ObservableProperty]
+    private int _exportQuality = 90;
+
+    [ObservableProperty]
+    private string _estimatedSizeText = string.Empty;
+
+    [ObservableProperty]
+    private bool _stripExifOnExport = true;
+
+    [ObservableProperty]
     private bool _grayscale;
 
     [ObservableProperty]
@@ -133,6 +179,9 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
     }
 
     public ObservableCollection<PhotoInfoRow> InfoRows { get; } = [];
+    public ObservableCollection<PhotoFilmstripItem> FilmstripItems { get; } = [];
+    public bool HasMarkups => _session.Markups.Count > 0;
+    public bool IsMarkupActive => !string.Equals(ActiveMarkupTool, "None", StringComparison.OrdinalIgnoreCase);
     public bool IsDirty => _session.IsDirty;
     public bool CanUndo => _session.CommandHistory.CanUndo;
     public bool CanRedo => _session.CommandHistory.CanRedo;
@@ -170,7 +219,19 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
 
         SyncSlidersFromSession();
         RefreshMetadataAndSiblings();
+        UpdateEstimatedSize();
         UpdateTelemetry();
+        OnPropertyChanged(nameof(HasMarkups));
+    }
+
+    private void UpdateEstimatedSize()
+    {
+        try
+        {
+            var bytes = _session.EstimateExportBytes(".jpg", ExportQuality);
+            EstimatedSizeText = $"Est. JPEG ({ExportQuality}%): ~{FormatBytes(bytes)}";
+        }
+        catch { EstimatedSizeText = string.Empty; }
     }
 
     private void SyncSlidersFromSession()
@@ -186,6 +247,14 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
             Blur = Math.Round(a.BlurSigma, 1);
             Vignette = Math.Round(a.Vignette * 100);
             Sharpen = Math.Round(a.Sharpen * 100);
+            Exposure = Math.Round(a.Exposure, 2);
+            Highlights = Math.Round(a.Highlights * 100);
+            Shadows = Math.Round(a.Shadows * 100);
+            Tint = Math.Round(a.Tint * 100);
+            LevelsBlack = Math.Round(a.LevelsBlack * 100);
+            LevelsGamma = Math.Round(a.LevelsGamma, 2);
+            LevelsWhite = Math.Round(a.LevelsWhite * 100);
+            Straighten = Math.Round(a.StraightenDegrees, 1);
             Grayscale = a.Grayscale;
             Sepia = a.Sepia;
             Invert = a.Invert;
@@ -257,11 +326,20 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
             SiblingCounterText = CanNavigateSiblings
                 ? string.Create(CultureInfo.InvariantCulture, $"{_siblingIndex + 1} / {_siblings.Count}")
                 : string.Empty;
+            FilmstripItems.Clear();
+            foreach (var sib in _siblings.Take(40))
+            {
+                FilmstripItems.Add(new PhotoFilmstripItem(
+                    sib,
+                    Path.GetFileName(sib),
+                    string.Equals(Path.GetFullPath(sib), full, PathComparison)));
+            }
         }
         else
         {
             CanNavigateSiblings = false;
             SiblingCounterText = string.Empty;
+            FilmstripItems.Clear();
         }
     }
 
@@ -279,7 +357,15 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
             Sepia: Sepia,
             Invert: Invert,
             Vignette: (float)(Vignette / 100.0),
-            Sharpen: (float)(Sharpen / 100.0));
+            Sharpen: (float)(Sharpen / 100.0),
+            Exposure: (float)Exposure,
+            Highlights: (float)(Highlights / 100.0),
+            Shadows: (float)(Shadows / 100.0),
+            Tint: (float)(Tint / 100.0),
+            LevelsBlack: (float)(LevelsBlack / 100.0),
+            LevelsGamma: (float)LevelsGamma,
+            LevelsWhite: (float)(LevelsWhite / 100.0),
+            StraightenDegrees: (float)Straighten);
         _session.SetAdjustments(next, recordUndo);
     }
 
@@ -290,6 +376,16 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
     partial void OnBlurChanged(double value) => PushAdjustments(recordUndo: false);
     partial void OnVignetteChanged(double value) => PushAdjustments(recordUndo: false);
     partial void OnSharpenChanged(double value) => PushAdjustments(recordUndo: false);
+    partial void OnExposureChanged(double value) => PushAdjustments(recordUndo: false);
+    partial void OnHighlightsChanged(double value) => PushAdjustments(recordUndo: false);
+    partial void OnShadowsChanged(double value) => PushAdjustments(recordUndo: false);
+    partial void OnTintChanged(double value) => PushAdjustments(recordUndo: false);
+    partial void OnLevelsBlackChanged(double value) => PushAdjustments(recordUndo: false);
+    partial void OnLevelsGammaChanged(double value) => PushAdjustments(recordUndo: false);
+    partial void OnLevelsWhiteChanged(double value) => PushAdjustments(recordUndo: false);
+    partial void OnStraightenChanged(double value) => PushAdjustments(recordUndo: false);
+    partial void OnExportQualityChanged(int value) => UpdateEstimatedSize();
+    partial void OnActiveMarkupToolChanged(string value) => OnPropertyChanged(nameof(IsMarkupActive));
     partial void OnGrayscaleChanged(bool value) => PushAdjustments(recordUndo: true);
     partial void OnSepiaChanged(bool value) => PushAdjustments(recordUndo: true);
     partial void OnInvertChanged(bool value) => PushAdjustments(recordUndo: true);
@@ -417,6 +513,62 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
     }
 
     [RelayCommand]
+    public void SetMarkupTool(string tool)
+    {
+        ActiveMarkupTool = string.Equals(ActiveMarkupTool, tool, StringComparison.OrdinalIgnoreCase) ? "None" : tool;
+        if (IsMarkupActive) IsCropMode = false;
+    }
+
+    [RelayCommand]
+    public void SetMarkupColor(string hex) => MarkupColorHex = hex;
+
+    public void OnMarkupDrawn(PhotoMarkupKind kind, double x1, double y1, double x2, double y2)
+    {
+        var nextStep = _session.Markups.Count(m => m.Kind == PhotoMarkupKind.StepBadge) + 1;
+        var text = kind == PhotoMarkupKind.Text
+            ? (string.IsNullOrWhiteSpace(MarkupTextInput) ? "Callout" : MarkupTextInput.Trim())
+            : string.Empty;
+        _session.AddMarkup(new PhotoMarkupItem(
+            Guid.NewGuid().ToString("N"), kind, x1, y1, x2, y2, text, MarkupColorHex, 3.2f, nextStep));
+    }
+
+    [RelayCommand] public void RemoveLastMarkup() => _session.RemoveLastMarkup();
+    [RelayCommand] public void ClearMarkups() => _session.ClearMarkups();
+    [RelayCommand] public void ApplyWatermark() => _session.SetWatermark(WatermarkInput);
+    [RelayCommand] public void ClearWatermark() { WatermarkInput = string.Empty; _session.SetWatermark(null); }
+
+    public async Task OpenFilmstripItemAsync(PhotoFilmstripItem item)
+    {
+        if (!File.Exists(item.FilePath)) return;
+        await _session.LoadFileAsync(item.FilePath);
+        FitRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    [RelayCommand]
+    public async Task ExportContactSheetPdfAsync()
+    {
+        try
+        {
+            IReadOnlyList<string> paths = _siblings.Count > 1 ? _siblings : [];
+            if (paths.Count == 0)
+            {
+                var folder = await _fileDialogService.ShowOpenFolderAsync("Select Photo Folder for PDF Contact Sheet");
+                if (string.IsNullOrWhiteSpace(folder)) return;
+                var supported = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".png", ".jpg", ".jpeg", ".webp", ".bmp" };
+                paths = Directory.EnumerateFiles(folder).Where(f => supported.Contains(Path.GetExtension(f))).OrderBy(f => f).ToList();
+            }
+            if (paths.Count == 0) return;
+            var dest = await _fileDialogService.ShowSaveFileAsync("ContactSheet.pdf", ".pdf");
+            if (string.IsNullOrWhiteSpace(dest)) return;
+            await PhotoDocumentSession.ExportContactSheetPdfAsync(paths, "Photo Contact Sheet", dest);
+            TelemetryText = string.Create(CultureInfo.InvariantCulture, $"Exported {paths.Count} photos to contact sheet PDF");
+            if (_openFileInShell is not null)
+                await _openFileInShell(dest);
+        }
+        catch { /* ignore */ }
+    }
+
+    [RelayCommand]
     public async Task BatchConvertFolderAsync(string format)
     {
         try
@@ -425,8 +577,13 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
             if (string.IsNullOrWhiteSpace(src)) return;
             var dst = await _fileDialogService.ShowOpenFolderAsync("Select Output Folder");
             if (string.IsNullOrWhiteSpace(dst)) return;
-            var count = await PhotoDocumentSession.BatchConvertFolderAsync(src, dst, format);
-            TelemetryText = string.Create(CultureInfo.InvariantCulture, $"Converted {count} images to .{format}");
+            var opts = new PhotoBatchOptions(
+                TargetExt: format,
+                Quality: ExportQuality,
+                WatermarkText: string.IsNullOrWhiteSpace(WatermarkInput) ? null : WatermarkInput.Trim(),
+                Adjustments: _session.Adjustments.IsIdentity ? null : _session.Adjustments);
+            var count = await PhotoDocumentSession.BatchProcessFolderAsync(src, dst, opts);
+            TelemetryText = string.Create(CultureInfo.InvariantCulture, $"Batch exported {count} image(s) to .{format} (Q{ExportQuality})");
         }
         catch { /* ignored */ }
     }
@@ -548,7 +705,7 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
             var baseName = Path.GetFileNameWithoutExtension(_session.Title);
             var dest = await _fileDialogService.ShowSaveFileAsync($"{baseName}{ext}", ext);
             if (string.IsNullOrWhiteSpace(dest)) return;
-            await _session.ExportCopyAsync(dest);
+            await _session.ExportCopyAsync(dest, ExportQuality);
         }
         catch { /* ignore failed export */ }
     }
@@ -604,6 +761,7 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
         new("photos.crop", "Photos: Toggle Crop Mode", "Photos", null, _ => { ToggleCrop(); return Task.CompletedTask; }),
         new("photos.autoEnhance", "Photos: Auto-Enhance Tone & Contrast", "Photos", null, _ => { AutoEnhance(); return Task.CompletedTask; }),
         new("photos.batchWebp", "Photos: Batch Convert Folder to WebP...", "Photos", null, _ => BatchConvertFolderAsync("webp")),
+        new("photos.contactSheet", "Photos: Export Folder Contact Sheet PDF...", "Photos", null, _ => ExportContactSheetPdfAsync()),
         new("photos.reset", "Photos: Reset Adjustments", "Photos", null, _ => { ResetAll(); return Task.CompletedTask; }),
         new("photos.exportPng", "Export Image as PNG...", "Photos", null, _ => ExportFormatAsync("png")),
         new("photos.exportJpg", "Export Image as JPEG...", "Photos", null, _ => ExportFormatAsync("jpg")),

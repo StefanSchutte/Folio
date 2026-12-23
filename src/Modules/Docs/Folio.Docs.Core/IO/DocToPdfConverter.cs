@@ -27,12 +27,29 @@ public sealed class DocToPdfConverter(string sourceExtension) : IDocumentConvert
         return Task.Run(() =>
         {
             var markdown = File.ReadAllText(request.SourcePath);
-            ExportMarkdownToPdf(markdown, Path.GetFileNameWithoutExtension(request.SourcePath), request.DestinationPath, cancellationToken);
+            ExportMarkdownToPdf(
+                markdown,
+                Path.GetFileNameWithoutExtension(request.SourcePath),
+                request.DestinationPath,
+                Path.GetDirectoryName(request.SourcePath),
+                cancellationToken);
             progress?.Report(1.0);
         }, cancellationToken);
     }
 
-    public static void ExportMarkdownToPdf(string markdown, string title, string destinationPath, CancellationToken cancellationToken = default)
+    public static void ExportMarkdownToPdf(
+        string markdown,
+        string title,
+        string destinationPath,
+        CancellationToken cancellationToken)
+        => ExportMarkdownToPdf(markdown, title, destinationPath, baseDirectory: null, cancellationToken);
+
+    public static void ExportMarkdownToPdf(
+        string markdown,
+        string title,
+        string destinationPath,
+        string? baseDirectory = null,
+        CancellationToken cancellationToken = default)
     {
         DocFontResolver.EnsureRegistered();
 
@@ -101,30 +118,108 @@ public sealed class DocToPdfConverter(string sourceExtension) : IDocumentConvert
             var codeFont = new XFont("FolioMono", 9.0, XFontStyleEx.Regular);
             var primaryBrush = new XSolidBrush(XColor.FromArgb(17, 24, 39));
             var mutedBrush = new XSolidBrush(XColor.FromArgb(75, 85, 99));
+            var linkBrush = new XSolidBrush(XColor.FromArgb(37, 99, 235));
+            var codeBgBrush = new XSolidBrush(XColor.FromArgb(241, 245, 249));
+
+            void DrawRichInlines(IReadOnlyList<MarkdownInline> inlines, double baseSize, XBrush defaultBrush, double x, double maxW, double lineHeight, bool forceBold = false, bool forceItalic = false)
+            {
+                var curX = x;
+                EnsureSpace(lineHeight);
+                foreach (var inline in inlines)
+                {
+                    var isBold = forceBold || inline is BoldInline or BoldItalicInline;
+                    var isItalic = forceItalic || inline is ItalicInline or BoldItalicInline;
+                    var isCode = inline is CodeInline;
+                    var isStrike = inline is StrikethroughInline;
+                    var isLink = inline is LinkInline or WikiLinkInline;
+                    var isSup = inline is FootnoteRefInline;
+
+                    var style = (isBold, isItalic) switch
+                    {
+                        (true, true) => XFontStyleEx.BoldItalic,
+                        (true, false) => XFontStyleEx.Bold,
+                        (false, true) => XFontStyleEx.Italic,
+                        _ => XFontStyleEx.Regular
+                    };
+                    if (isStrike) style |= XFontStyleEx.Strikeout;
+                    if (isLink) style |= XFontStyleEx.Underline;
+
+                    var font = isCode
+                        ? new XFont("FolioMono", Math.Max(8, baseSize - 1.0), XFontStyleEx.Regular)
+                        : new XFont("FolioSans", isSup ? Math.Max(7, baseSize * 0.72) : baseSize, style);
+                    var brush = isLink ? linkBrush : defaultBrush;
+
+                    var rawText = inline switch
+                    {
+                        TextInline t => t.Text,
+                        BoldInline b => b.Text,
+                        ItalicInline it => it.Text,
+                        BoldItalicInline bi => bi.Text,
+                        StrikethroughInline st => st.Text,
+                        CodeInline c => c.Text,
+                        LinkInline lk => lk.Text,
+                        WikiLinkInline wl => wl.Display,
+                        FootnoteRefInline fn => $"[{fn.Id}]",
+                        _ => string.Empty
+                    };
+                    if (string.IsNullOrEmpty(rawText)) continue;
+
+                    var tokens = rawText.Split(' ');
+                    for (var ti = 0; ti < tokens.Length; ti++)
+                    {
+                        var piece = ti < tokens.Length - 1 ? tokens[ti] + " " : tokens[ti];
+                        if (piece.Length == 0) continue;
+                        var sz = gfx.MeasureString(piece, font);
+                        if (curX > x && curX + sz.Width > x + maxW)
+                        {
+                            y += lineHeight;
+                            EnsureSpace(lineHeight);
+                            curX = x;
+                        }
+                        if (isCode)
+                            gfx.DrawRectangle(codeBgBrush, curX - 1, y, sz.Width + 2, lineHeight - 2);
+                        gfx.DrawString(piece, font, brush, new XPoint(curX, isSup ? y - 2 : y), XStringFormats.TopLeft);
+                        curX += sz.Width;
+                    }
+                }
+                y += lineHeight;
+            }
 
             foreach (var block in blocks)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 switch (block)
                 {
+                    case FrontmatterBlock fm:
+                    {
+                        var text = string.Join("  ·  ", fm.Fields.Select(f => $"{f.Key}: {f.Value}"));
+                        EnsureSpace(26);
+                        var boxStart = y;
+                        gfx.DrawRectangle(new XSolidBrush(XColor.FromArgb(241, 245, 249)), margin, y, contentW, 22);
+                        gfx.DrawString(text, new XFont("FolioSans", 8.5, XFontStyleEx.Bold), mutedBrush, new XRect(margin + 8, boxStart, contentW - 16, 22), XStringFormats.CenterLeft);
+                        y += 30;
+                        break;
+                    }
+
                     case HeadingBlock h:
                         var size = h.Level switch { 1 => 20.0, 2 => 15.0, 3 => 12.5, _ => 11.0 };
                         y += h.Level == 1 ? 4 : 10;
-                        DrawWrappedText(MarkdownParser.ToPlainText(h.Inlines), new XFont("FolioSans", size, XFontStyleEx.Bold), primaryBrush, margin, contentW, size * 1.35);
+                        DrawRichInlines(h.Inlines, size, primaryBrush, margin, contentW, size * 1.35, forceBold: true);
                         y += 6;
                         break;
 
                     case ParagraphBlock p:
-                        DrawWrappedText(MarkdownParser.ToPlainText(p.Inlines), bodyFont, primaryBrush, margin, contentW, 16);
+                        DrawRichInlines(p.Inlines, 10.5, primaryBrush, margin, contentW, 16);
                         y += 8;
                         break;
 
                     case BulletListBlock bl:
-                        foreach (var item in bl.Items)
+                        for (var idx = 0; idx < bl.Items.Count; idx++)
                         {
+                            var indentPx = (bl.IndentLevels is not null && idx < bl.IndentLevels.Count ? bl.IndentLevels[idx] : 0) * 14;
                             EnsureSpace(16);
-                            gfx.DrawString("•", bodyFont, primaryBrush, new XPoint(margin + 6, y), XStringFormats.TopLeft);
-                            DrawWrappedText(MarkdownParser.ToPlainText(item), bodyFont, primaryBrush, margin + 18, contentW - 18, 16);
+                            gfx.DrawString("•", bodyFont, primaryBrush, new XPoint(margin + 6 + indentPx, y), XStringFormats.TopLeft);
+                            DrawRichInlines(bl.Items[idx], 10.5, primaryBrush, margin + 18 + indentPx, contentW - 18 - indentPx, 16);
                             y += 2;
                         }
                         y += 6;
@@ -133,10 +228,11 @@ public sealed class DocToPdfConverter(string sourceExtension) : IDocumentConvert
                     case OrderedListBlock ol:
                         for (var idx = 0; idx < ol.Items.Count; idx++)
                         {
+                            var indentPx = (ol.IndentLevels is not null && idx < ol.IndentLevels.Count ? ol.IndentLevels[idx] : 0) * 14;
                             EnsureSpace(16);
                             var label = string.Create(CultureInfo.InvariantCulture, $"{idx + 1}.");
-                            gfx.DrawString(label, bodyFont, primaryBrush, new XPoint(margin + 4, y), XStringFormats.TopLeft);
-                            DrawWrappedText(MarkdownParser.ToPlainText(ol.Items[idx]), bodyFont, primaryBrush, margin + 22, contentW - 22, 16);
+                            gfx.DrawString(label, bodyFont, primaryBrush, new XPoint(margin + 4 + indentPx, y), XStringFormats.TopLeft);
+                            DrawRichInlines(ol.Items[idx], 10.5, primaryBrush, margin + 22 + indentPx, contentW - 22 - indentPx, 16);
                             y += 2;
                         }
                         y += 6;
@@ -144,10 +240,39 @@ public sealed class DocToPdfConverter(string sourceExtension) : IDocumentConvert
 
                     case QuoteBlock q:
                         var qStartY = y;
-                        DrawWrappedText(MarkdownParser.ToPlainText(q.Inlines), new XFont("FolioSans", 10.5, XFontStyleEx.Italic), mutedBrush, margin + 16, contentW - 16, 16);
+                        DrawRichInlines(q.Inlines, 10.5, mutedBrush, margin + 16, contentW - 16, 16, forceItalic: true);
                         gfx.DrawRectangle(new XSolidBrush(XColor.FromArgb(37, 99, 235)), margin + 4, qStartY, 2.5, Math.Max(14, y - qStartY));
                         y += 8;
                         break;
+
+                    case CalloutBlock cb:
+                    {
+                        var barColor = cb.Kind switch
+                        {
+                            "TIP" => XColor.FromArgb(16, 185, 129),
+                            "WARNING" => XColor.FromArgb(217, 119, 6),
+                            "CAUTION" => XColor.FromArgb(220, 38, 38),
+                            "IMPORTANT" => XColor.FromArgb(124, 58, 237),
+                            _ => XColor.FromArgb(37, 99, 235)
+                        };
+                        var cStartY = y;
+                        EnsureSpace(32);
+                        gfx.DrawString(cb.Kind, new XFont("FolioSans", 9.0, XFontStyleEx.Bold), new XSolidBrush(barColor), new XPoint(margin + 14, y), XStringFormats.TopLeft);
+                        y += 14;
+                        DrawRichInlines(cb.Inlines, 10.0, primaryBrush, margin + 14, contentW - 18, 15);
+                        gfx.DrawRectangle(new XSolidBrush(barColor), margin + 4, cStartY, 3.0, Math.Max(22, y - cStartY));
+                        y += 8;
+                        break;
+                    }
+
+                    case FootnoteDefinitionBlock fn:
+                    {
+                        EnsureSpace(16);
+                        gfx.DrawString($"[{fn.Id}]", new XFont("FolioSans", 8.5, XFontStyleEx.Bold), mutedBrush, new XPoint(margin, y), XStringFormats.TopLeft);
+                        DrawRichInlines(fn.Inlines, 9.0, mutedBrush, margin + 24, contentW - 24, 14);
+                        y += 3;
+                        break;
+                    }
 
                     case CodeBlock cb:
                     {
@@ -188,18 +313,43 @@ public sealed class DocToPdfConverter(string sourceExtension) : IDocumentConvert
                         {
                             EnsureSpace(16);
                             gfx.DrawString(item.IsChecked ? "[x]" : "[ ]", codeFont, primaryBrush, new XPoint(margin + 2, y + 1), XStringFormats.TopLeft);
-                            DrawWrappedText(MarkdownParser.ToPlainText(item.Inlines), bodyFont, item.IsChecked ? mutedBrush : primaryBrush, margin + 22, contentW - 22, 16);
+                            DrawRichInlines(item.Inlines, 10.5, item.IsChecked ? mutedBrush : primaryBrush, margin + 22, contentW - 22, 16);
                             y += 2;
                         }
                         y += 6;
                         break;
 
                     case ImageBlock img:
-                        EnsureSpace(20);
-                        var caption = string.IsNullOrWhiteSpace(img.AltText) ? img.Source : $"{img.AltText} ({img.Source})";
-                        DrawWrappedText($"[Image: {caption}]", new XFont("FolioSans", 9.5, XFontStyleEx.Italic), mutedBrush, margin, contentW, 14);
-                        y += 6;
+                    {
+                        var resolved = Path.IsPathRooted(img.Source)
+                            ? img.Source
+                            : (!string.IsNullOrEmpty(baseDirectory) ? Path.Combine(baseDirectory, img.Source) : img.Source);
+                        var embedded = false;
+                        if (File.Exists(resolved))
+                        {
+                            try
+                            {
+                                using var xImg = XImage.FromFile(resolved);
+                                var aspect = xImg.PixelHeight > 0 ? xImg.PixelWidth / (double)xImg.PixelHeight : 1.6;
+                                var drawW = Math.Min(contentW, 420);
+                                var drawH = Math.Min(drawW / aspect, 300);
+                                drawW = drawH * aspect;
+                                EnsureSpace(drawH + 14);
+                                gfx.DrawImage(xImg, margin, y, drawW, drawH);
+                                y += drawH + 10;
+                                embedded = true;
+                            }
+                            catch { /* fall back to caption */ }
+                        }
+                        if (!embedded)
+                        {
+                            EnsureSpace(20);
+                            var caption = string.IsNullOrWhiteSpace(img.AltText) ? img.Source : $"{img.AltText} ({img.Source})";
+                            DrawWrappedText($"[Image: {caption}]", new XFont("FolioSans", 9.5, XFontStyleEx.Italic), mutedBrush, margin, contentW, 14);
+                            y += 6;
+                        }
                         break;
+                    }
 
                     case TableBlock tb:
                     {

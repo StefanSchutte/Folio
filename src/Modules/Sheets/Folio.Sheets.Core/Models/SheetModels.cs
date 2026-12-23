@@ -56,6 +56,10 @@ public readonly record struct CellAddress(int Row, int Column)
 
 public readonly record struct CellRange(CellAddress Start, CellAddress End)
 {
+    public CellRange Normalize() => new(
+        new CellAddress(Math.Min(Start.Row, End.Row), Math.Min(Start.Column, End.Column)),
+        new CellAddress(Math.Max(Start.Row, End.Row), Math.Max(Start.Column, End.Column)));
+
     public IEnumerable<CellAddress> Expand()
     {
         var r0 = Math.Min(Start.Row, End.Row);
@@ -140,31 +144,53 @@ public readonly record struct CellValue
         }
     }
 
-    public string FormatDisplay(string? numberFormat = null) => Kind switch
+    public string FormatDisplay(string? numberFormat = null, int? decimalPlaces = null) => Kind switch
     {
         CellValueKind.Empty => string.Empty,
-        CellValueKind.Number => FormatNumber(Number, numberFormat),
+        CellValueKind.Number => FormatNumber(Number, numberFormat, decimalPlaces),
         CellValueKind.Text => Text ?? string.Empty,
         CellValueKind.Boolean => Boolean ? "TRUE" : "FALSE",
         CellValueKind.Error => Text ?? "#ERROR!",
         _ => string.Empty
     };
 
-    private static string FormatNumber(double n, string? fmt) => fmt switch
+    private static string FormatNumber(double n, string? fmt, int? decimalPlaces)
     {
-        "currency" => "$" + n.ToString("#,##0.00", CultureInfo.InvariantCulture),
-        "percent" => (n * 100.0).ToString("0.0", CultureInfo.InvariantCulture) + "%",
-        "decimal" => n.ToString("0.00", CultureInfo.InvariantCulture),
-        "comma" => n.ToString("#,##0", CultureInfo.InvariantCulture),
-        _ => n.ToString("G12", CultureInfo.InvariantCulture)
-    };
+        var dp = decimalPlaces.HasValue ? Math.Clamp(decimalPlaces.Value, 0, 8) : (int?)null;
+        return fmt switch
+        {
+            "currency" => "$" + n.ToString(dp.HasValue ? "#,##0" + (dp > 0 ? "." + new string('0', dp.Value) : "") : "#,##0.00", CultureInfo.InvariantCulture),
+            "percent" => (n * 100.0).ToString(dp.HasValue ? "0" + (dp > 0 ? "." + new string('0', dp.Value) : "") : "0.0", CultureInfo.InvariantCulture) + "%",
+            "decimal" => n.ToString(dp.HasValue ? "0" + (dp > 0 ? "." + new string('0', dp.Value) : "") : "0.00", CultureInfo.InvariantCulture),
+            "comma" => n.ToString(dp.HasValue ? "#,##0" + (dp > 0 ? "." + new string('0', dp.Value) : "") : "#,##0", CultureInfo.InvariantCulture),
+            "date" => FormatExcelSerialOrNumber(n),
+            _ => dp.HasValue
+                ? n.ToString("0" + (dp > 0 ? "." + new string('0', dp.Value) : ""), CultureInfo.InvariantCulture)
+                : n.ToString("G12", CultureInfo.InvariantCulture)
+        };
+    }
+
+    private static string FormatExcelSerialOrNumber(double n)
+    {
+        if (n is >= 1 and <= 2958465)
+        {
+            try
+            {
+                return new DateTime(1899, 12, 30).AddDays(n).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            }
+            catch { /* fall through */ }
+        }
+        return n.ToString("G12", CultureInfo.InvariantCulture);
+    }
 }
 
 public enum ConditionalFormatKind
 {
     LessThan,
     GreaterThan,
-    ColorScale
+    ColorScale,
+    Equal,
+    TextContains
 }
 
 public sealed record ConditionalFormatRule(
@@ -172,7 +198,8 @@ public sealed record ConditionalFormatRule(
     ConditionalFormatKind Kind,
     double Threshold,
     string FillHex,
-    string? TextHex = null)
+    string? TextHex = null,
+    string? TextCriteria = null)
 {
     public bool Contains(CellAddress addr)
     {
@@ -190,8 +217,14 @@ public sealed record CellStyle(
     string? TextColorHex = null,
     string? FillColorHex = null,
     string? Alignment = null, // "left", "center", "right"
-    string? NumberFormat = null, // "currency", "percent", "decimal", "comma"
-    string? BorderStyle = null) // "box", "bottom", "double"
+    string? NumberFormat = null, // "currency", "percent", "decimal", "comma", "date"
+    string? BorderStyle = null, // "box", "bottom", "double"
+    bool Underline = false,
+    bool WrapText = false,
+    int? DecimalPlaces = null)
 {
-    public bool IsDefault => !Bold && !Italic && TextColorHex is null && FillColorHex is null && Alignment is null && NumberFormat is null && BorderStyle is null;
+    public bool IsDefault => !Bold && !Italic && !Underline && !WrapText &&
+                             TextColorHex is null && FillColorHex is null &&
+                             Alignment is null && NumberFormat is null &&
+                             BorderStyle is null && DecimalPlaces is null;
 }

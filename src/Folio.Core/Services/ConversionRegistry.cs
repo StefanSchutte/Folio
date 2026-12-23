@@ -36,6 +36,13 @@ public sealed class ConversionRegistry : IConversionRegistry
             .ToList();
     }
 
+    public IReadOnlyList<IDocumentConverter> GetAll()
+        => _converters
+            .OrderBy(kv => kv.Key.Source, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(kv => kv.Key.Target, StringComparer.OrdinalIgnoreCase)
+            .Select(kv => kv.Value)
+            .ToList();
+
     private static string Normalize(string ext)
     {
         var trimmed = ext.Trim().ToLowerInvariant();

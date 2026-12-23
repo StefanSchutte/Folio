@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
+using System.IO.Compression;
 using System.Text;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
@@ -19,12 +20,30 @@ public sealed partial class ArchiveViewModel : ObservableObject, ISessionCommand
     private readonly ArchiveDocumentSession _session;
     private readonly IFileDialogService _fileDialogService;
     private readonly Func<string, Task>? _openFileInShell;
+    private readonly List<ArchiveEntryInfo> _selectedEntries = [];
+
+    public static IReadOnlyList<string> CompressionLevelOptions { get; } = ["Optimal", "Smallest", "Fastest", "Store"];
 
     [ObservableProperty]
     private string _currentFolder = string.Empty;
 
     [ObservableProperty]
     private string _searchQuery = string.Empty;
+
+    [ObservableProperty]
+    private string _sortColumn = "Name";
+
+    [ObservableProperty]
+    private bool _sortDescending;
+
+    [ObservableProperty]
+    private string _selectedCompressionLevel = "Optimal";
+
+    [ObservableProperty]
+    private string _newFolderInput = string.Empty;
+
+    [ObservableProperty]
+    private string _renameInput = string.Empty;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasSelectedFile))]
@@ -35,7 +54,7 @@ public sealed partial class ArchiveViewModel : ObservableObject, ISessionCommand
     private string _telemetryText = string.Empty;
 
     [ObservableProperty]
-    private string _statusNote = "Select any file for instant quick-preview, or double-click to open it in Folio.";
+    private string _statusNote = "Select any file for quick-preview, drop files to add to ZIP, or double-click to edit in place.";
 
     [ObservableProperty]
     private bool _isPreviewOpen = true;
@@ -45,6 +64,9 @@ public sealed partial class ArchiveViewModel : ObservableObject, ISessionCommand
 
     [ObservableProperty]
     private string _previewText = "Select a text, code, CSV, Markdown, JSON, or image file to preview it inline.";
+
+    [ObservableProperty]
+    private string _checksumSummary = string.Empty;
 
     [ObservableProperty]
     private Bitmap? _previewImage;
@@ -63,6 +85,7 @@ public sealed partial class ArchiveViewModel : ObservableObject, ISessionCommand
         _fileDialogService = fileDialogService;
         _openFileInShell = openFileInShell;
         _session.EntriesChanged += OnEntriesChanged;
+        _session.EntryAutoRepacked += OnEntryAutoRepacked;
         RefreshView();
     }
 
@@ -70,8 +93,23 @@ public sealed partial class ArchiveViewModel : ObservableObject, ISessionCommand
     public ObservableCollection<BreadcrumbSegment> Breadcrumbs { get; } = [];
     public bool CanModify => _session.CanModify;
     public bool CanGoUp => !string.IsNullOrEmpty(CurrentFolder);
-    public bool HasSelection => SelectedEntry is not null;
+    public bool HasSelection => SelectedEntry is not null || _selectedEntries.Count > 0;
     public bool HasSelectedFile => SelectedEntry is { IsDirectory: false };
+
+    public void UpdateSelectedEntries(IReadOnlyList<ArchiveEntryInfo> entries)
+    {
+        _selectedEntries.Clear();
+        _selectedEntries.AddRange(entries);
+        OnPropertyChanged(nameof(HasSelection));
+    }
+
+    private CompressionLevel ResolveCompressionLevel() => SelectedCompressionLevel switch
+    {
+        "Store" => CompressionLevel.NoCompression,
+        "Fastest" => CompressionLevel.Fastest,
+        "Smallest" => CompressionLevel.SmallestSize,
+        _ => CompressionLevel.Optimal
+    };
 
     partial void OnCurrentFolderChanged(string value)
     {
@@ -83,6 +121,8 @@ public sealed partial class ArchiveViewModel : ObservableObject, ISessionCommand
 
     partial void OnSelectedEntryChanged(ArchiveEntryInfo? value)
     {
+        RenameInput = value?.Name ?? string.Empty;
+        ChecksumSummary = string.Empty;
         if (IsPreviewOpen)
             _ = LoadInlinePreviewAsync(value);
     }
@@ -94,7 +134,37 @@ public sealed partial class ArchiveViewModel : ObservableObject, ISessionCommand
     }
 
     [RelayCommand]
+    public void SortBy(string column)
+    {
+        if (string.Equals(SortColumn, column, StringComparison.OrdinalIgnoreCase))
+            SortDescending = !SortDescending;
+        else
+        {
+            SortColumn = column;
+            SortDescending = false;
+        }
+        RefreshView();
+    }
+
+    [RelayCommand]
     private void TogglePreview() => IsPreviewOpen = !IsPreviewOpen;
+
+    [RelayCommand]
+    public async Task ComputeChecksumAsync()
+    {
+        if (SelectedEntry is not { IsDirectory: false } entry) return;
+        ChecksumSummary = "Computing SHA-256 & CRC32…";
+        try
+        {
+            var res = await _session.ComputeChecksumAsync(entry);
+            ChecksumSummary = $"CRC32: {res.Crc32Hex}\nSHA-256: {res.Sha256Hex}";
+            StatusNote = $"Computed SHA-256 & CRC32 for {entry.Name}";
+        }
+        catch (Exception ex)
+        {
+            ChecksumSummary = $"Hash error: {ex.Message}";
+        }
+    }
 
     private async Task LoadInlinePreviewAsync(ArchiveEntryInfo? entry)
     {
@@ -195,8 +265,9 @@ public sealed partial class ArchiveViewModel : ObservableObject, ISessionCommand
         if (string.IsNullOrWhiteSpace(dest)) return;
         try
         {
-            StatusNote = $"Packing {Path.GetFileName(dest)}...";
-            await Task.Run(() => ArchiveService.CreateArchiveFromFolder(folder, dest));
+            StatusNote = $"Packing {Path.GetFileName(dest)} ({SelectedCompressionLevel})...";
+            var lvl = ResolveCompressionLevel();
+            await Task.Run(() => ArchiveService.CreateArchiveFromFolder(folder, dest, lvl));
             StatusNote = $"Created {Path.GetFileName(dest)}";
             if (_openFileInShell is not null)
                 await _openFileInShell(dest);
@@ -207,32 +278,145 @@ public sealed partial class ArchiveViewModel : ObservableObject, ISessionCommand
         }
     }
 
+    [RelayCommand]
+    public async Task CreateEmptyZipAsync()
+    {
+        var dest = await _fileDialogService.ShowSaveFileAsync("NewArchive.zip", ".zip");
+        if (string.IsNullOrWhiteSpace(dest)) return;
+        try
+        {
+            await Task.Run(() => ArchiveService.CreateEmptyZip(dest));
+            StatusNote = $"Created blank archive: {Path.GetFileName(dest)}";
+            if (_openFileInShell is not null)
+                await _openFileInShell(dest);
+        }
+        catch (Exception ex)
+        {
+            StatusNote = $"Create ZIP failed: {ex.Message}";
+        }
+    }
+
+    [RelayCommand]
+    public async Task ConvertArchiveAsync(string targetExt)
+    {
+        var ext = "." + targetExt.TrimStart('.').ToLowerInvariant();
+        var baseName = Path.GetFileNameWithoutExtension(_session.Title);
+        if (baseName.EndsWith(".tar", StringComparison.OrdinalIgnoreCase))
+            baseName = baseName[..^4];
+        var dest = await _fileDialogService.ShowSaveFileAsync(baseName + ext, ext);
+        if (string.IsNullOrWhiteSpace(dest)) return;
+        try
+        {
+            StatusNote = $"Converting to {Path.GetFileName(dest)}...";
+            await _session.ConvertFormatAsync(dest, ResolveCompressionLevel());
+            StatusNote = $"Converted archive → {Path.GetFileName(dest)}";
+            if (_openFileInShell is not null)
+                await _openFileInShell(dest);
+        }
+        catch (Exception ex)
+        {
+            StatusNote = $"Convert failed: {ex.Message}";
+        }
+    }
+
+    [RelayCommand]
+    public async Task CreateFolderAsync()
+    {
+        if (!CanModify || string.IsNullOrWhiteSpace(NewFolderInput)) return;
+        try
+        {
+            var name = NewFolderInput.Trim();
+            await _session.CreateFolderAsync(CurrentFolder, name);
+            NewFolderInput = string.Empty;
+            StatusNote = $"Created folder '{name}'";
+        }
+        catch (Exception ex)
+        {
+            StatusNote = $"Create folder failed: {ex.Message}";
+        }
+    }
+
+    [RelayCommand]
+    public async Task RenameSelectedAsync()
+    {
+        if (!CanModify || SelectedEntry is null || string.IsNullOrWhiteSpace(RenameInput)) return;
+        try
+        {
+            var target = SelectedEntry;
+            var newName = RenameInput.Trim();
+            if (string.Equals(target.Name, newName, StringComparison.Ordinal)) return;
+            await _session.RenameEntryAsync(target, newName);
+            StatusNote = $"Renamed '{target.Name}' → '{newName}'";
+        }
+        catch (Exception ex)
+        {
+            StatusNote = $"Rename failed: {ex.Message}";
+        }
+    }
+
+    public async Task AddDroppedFilesAsync(IReadOnlyList<string> paths)
+    {
+        if (!CanModify || paths.Count == 0) return;
+        var added = 0;
+        var lvl = ResolveCompressionLevel();
+        foreach (var p in paths)
+        {
+            if (!File.Exists(p)) continue;
+            try
+            {
+                await _session.AddFileAsync(p, CurrentFolder, lvl);
+                added++;
+            }
+            catch { /* continue */ }
+        }
+        if (added > 0)
+            StatusNote = string.Create(CultureInfo.InvariantCulture, $"Added {added} dropped file(s) to archive");
+    }
+
     private void RefreshView()
     {
         var query = (SearchQuery ?? string.Empty).Trim();
         var prefix = CurrentFolder;
 
-        VisibleEntries.Clear();
+        IEnumerable<ArchiveEntryInfo> items;
         if (!string.IsNullOrEmpty(query))
         {
-            foreach (var e in _session.Entries)
-            {
-                if (e.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                    e.FullName.Contains(query, StringComparison.OrdinalIgnoreCase))
-                    VisibleEntries.Add(e);
-            }
+            items = _session.Entries.Where(e =>
+                e.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                e.FullName.Contains(query, StringComparison.OrdinalIgnoreCase));
         }
         else
         {
-            foreach (var e in _session.Entries)
+            items = _session.Entries.Where(e =>
             {
                 var trimmed = e.FullName.TrimEnd('/');
                 var parentSlash = trimmed.LastIndexOf('/');
                 var parent = parentSlash < 0 ? string.Empty : trimmed[..(parentSlash + 1)];
-                if (string.Equals(parent, prefix, StringComparison.Ordinal))
-                    VisibleEntries.Add(e);
-            }
+                return string.Equals(parent, prefix, StringComparison.Ordinal);
+            });
         }
+
+        IOrderedEnumerable<ArchiveEntryInfo> sorted = SortColumn switch
+        {
+            "Type" => SortDescending
+                ? items.OrderByDescending(e => e.IsDirectory).ThenByDescending(e => e.TypeLabel, StringComparer.OrdinalIgnoreCase)
+                : items.OrderByDescending(e => e.IsDirectory).ThenBy(e => e.TypeLabel, StringComparer.OrdinalIgnoreCase),
+            "Size" => SortDescending
+                ? items.OrderByDescending(e => e.IsDirectory).ThenByDescending(e => e.SizeBytes)
+                : items.OrderByDescending(e => e.IsDirectory).ThenBy(e => e.SizeBytes),
+            "Packed" => SortDescending
+                ? items.OrderByDescending(e => e.IsDirectory).ThenByDescending(e => e.CompressedBytes)
+                : items.OrderByDescending(e => e.IsDirectory).ThenBy(e => e.CompressedBytes),
+            "Modified" => SortDescending
+                ? items.OrderByDescending(e => e.IsDirectory).ThenByDescending(e => e.LastModifiedUtc)
+                : items.OrderByDescending(e => e.IsDirectory).ThenBy(e => e.LastModifiedUtc),
+            _ => SortDescending
+                ? items.OrderByDescending(e => e.IsDirectory).ThenByDescending(e => e.Name, StringComparer.OrdinalIgnoreCase)
+                : items.OrderByDescending(e => e.IsDirectory).ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase)
+        };
+
+        VisibleEntries.Clear();
+        foreach (var e in sorted) VisibleEntries.Add(e);
 
         Breadcrumbs.Clear();
         Breadcrumbs.Add(new(_session.Title, string.Empty));
@@ -258,6 +442,7 @@ public sealed partial class ArchiveViewModel : ObservableObject, ISessionCommand
         SearchQuery = string.Empty;
         CurrentFolder = folderPath ?? string.Empty;
         SelectedEntry = null;
+        _selectedEntries.Clear();
     }
 
     [RelayCommand]
@@ -268,6 +453,7 @@ public sealed partial class ArchiveViewModel : ObservableObject, ISessionCommand
         var slash = trimmed.LastIndexOf('/');
         CurrentFolder = slash < 0 ? string.Empty : trimmed[..(slash + 1)];
         SelectedEntry = null;
+        _selectedEntries.Clear();
     }
 
     [RelayCommand]
@@ -285,7 +471,9 @@ public sealed partial class ArchiveViewModel : ObservableObject, ISessionCommand
             var extracted = await _session.ExtractEntryForPreviewAsync(entry);
             if (_openFileInShell is not null)
                 await _openFileInShell(extracted);
-            StatusNote = $"Opened {entry.Name}";
+            StatusNote = CanModify
+                ? $"Opened {entry.Name} (Edit-in-Place active — saving auto-repacks into ZIP!)"
+                : $"Opened {entry.Name}";
         }
         catch (Exception ex)
         {
@@ -312,13 +500,34 @@ public sealed partial class ArchiveViewModel : ObservableObject, ISessionCommand
     [RelayCommand]
     public async Task ExtractSelectedAsync()
     {
-        if (SelectedEntry is not { IsDirectory: false } entry) return;
-        var dest = await _fileDialogService.ShowSaveFileAsync(entry.Name, string.IsNullOrEmpty(entry.Extension) ? ".bin" : entry.Extension);
-        if (string.IsNullOrWhiteSpace(dest)) return;
+        var targets = _selectedEntries.Count > 1
+            ? _selectedEntries.ToList()
+            : (SelectedEntry is not null ? [SelectedEntry] : []);
+        if (targets.Count == 0) return;
+
+        if (targets.Count == 1 && !targets[0].IsDirectory)
+        {
+            var entry = targets[0];
+            var dest = await _fileDialogService.ShowSaveFileAsync(entry.Name, string.IsNullOrEmpty(entry.Extension) ? ".bin" : entry.Extension);
+            if (string.IsNullOrWhiteSpace(dest)) return;
+            try
+            {
+                await _session.ExtractEntryAsync(entry, dest);
+                StatusNote = $"Extracted {entry.Name}";
+            }
+            catch (Exception ex)
+            {
+                StatusNote = $"Extract failed: {ex.Message}";
+            }
+            return;
+        }
+
+        var folder = await _fileDialogService.ShowOpenFolderAsync($"Extract {targets.Count} Selected Item(s)");
+        if (string.IsNullOrWhiteSpace(folder)) return;
         try
         {
-            await _session.ExtractEntryAsync(entry, dest);
-            StatusNote = $"Extracted {entry.Name}";
+            var count = await _session.ExtractEntriesAsync(targets, folder);
+            StatusNote = string.Create(CultureInfo.InvariantCulture, $"Extracted {count} selected file(s) to {folder}");
         }
         catch (Exception ex)
         {
@@ -334,8 +543,8 @@ public sealed partial class ArchiveViewModel : ObservableObject, ISessionCommand
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
         try
         {
-            await _session.AddFileAsync(path, CurrentFolder);
-            StatusNote = $"Added {Path.GetFileName(path)}";
+            await _session.AddFileAsync(path, CurrentFolder, ResolveCompressionLevel());
+            StatusNote = $"Added {Path.GetFileName(path)} ({SelectedCompressionLevel})";
         }
         catch (Exception ex)
         {
@@ -346,13 +555,18 @@ public sealed partial class ArchiveViewModel : ObservableObject, ISessionCommand
     [RelayCommand]
     public async Task DeleteSelectedAsync()
     {
-        if (!CanModify || SelectedEntry is null) return;
-        var target = SelectedEntry;
+        if (!CanModify) return;
+        var targets = _selectedEntries.Count > 0
+            ? _selectedEntries.ToList()
+            : (SelectedEntry is not null ? [SelectedEntry] : []);
+        if (targets.Count == 0) return;
+
         SelectedEntry = null;
+        _selectedEntries.Clear();
         try
         {
-            await _session.DeleteEntryAsync(target);
-            StatusNote = $"Deleted {target.Name}";
+            await _session.DeleteEntriesAsync(targets);
+            StatusNote = string.Create(CultureInfo.InvariantCulture, $"Deleted {targets.Count} item(s) from archive");
         }
         catch (Exception ex)
         {
@@ -369,17 +583,23 @@ public sealed partial class ArchiveViewModel : ObservableObject, ISessionCommand
 
     private void OnEntriesChanged(object? sender, EventArgs e) => Dispatcher.UIThread.Post(RefreshView);
 
+    private void OnEntryAutoRepacked(object? sender, string entryFullName)
+        => Dispatcher.UIThread.Post(() => StatusNote = $"Auto-repacked '{entryFullName}' back into {_session.Title}!");
+
     public IReadOnlyList<SuiteCommand> GetContextualCommands() =>
     [
         new("archive.extractAll", "Archive: Extract All...", "Archive", null, _ => ExtractAllAsync()),
         new("archive.verify", "Archive: Verify Integrity (CRC Check)", "Archive", null, _ => VerifyIntegrityAsync()),
         new("archive.pack", "Archive: Compress Folder to .zip / .tar.gz...", "Archive", null, _ => PackFolderAsync()),
+        new("archive.newZip", "Archive: Create Blank .zip...", "Archive", null, _ => CreateEmptyZipAsync()),
+        new("archive.toTarGz", "Archive: Convert to .tar.gz...", "Archive", null, _ => ConvertArchiveAsync(".tar.gz")),
         new("archive.add", "Archive: Add File to ZIP...", "Archive", null, _ => AddFileAsync(), () => CanModify)
     ];
 
     public void Dispose()
     {
         _session.EntriesChanged -= OnEntriesChanged;
+        _session.EntryAutoRepacked -= OnEntryAutoRepacked;
         _previewCts?.Cancel();
         _previewCts?.Dispose();
         var old = PreviewImage;

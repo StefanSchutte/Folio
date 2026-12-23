@@ -11,6 +11,7 @@ public static class ServiceCollectionExtensions
     {
         services.AddSingleton<IDocumentModule, WriterDocumentModule>();
         services.AddSingleton<IDocumentConverter, WriterToPdfConverter>();
+        services.AddSingleton<IDocumentConverter, WriterToMarkdownConverter>();
         return services;
     }
 }
