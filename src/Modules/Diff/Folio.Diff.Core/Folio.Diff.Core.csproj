@@ -14,5 +14,6 @@
     <PackageReference Include="PdfPig" />
     <PackageReference Include="PDFsharp" />
     <PackageReference Include="SkiaSharp" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" />
   </ItemGroup>
 </Project>
