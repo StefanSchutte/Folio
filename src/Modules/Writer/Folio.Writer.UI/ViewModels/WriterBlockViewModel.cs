@@ -15,7 +15,7 @@ public sealed partial class WriterTableCellViewModel : ObservableObject
     [ObservableProperty]
     private string _value;
 
-    public WriterTableCellViewModel(int row, int column, string value, bool isHeader, string headerFillHex, Action<int, int, string> onValueChanged)
+    public WriterTableCellViewModel(int row, int column, string value, bool isHeader, bool isStriped, bool isDarkPaper, string headerFillHex, Action<int, int, string> onValueChanged)
     {
         Row = row;
         Column = column;
@@ -24,13 +24,23 @@ public sealed partial class WriterTableCellViewModel : ObservableObject
         _onValueChanged = onValueChanged;
         if (isHeader)
         {
-            try { CellBackground = new SolidColorBrush(Color.Parse(headerFillHex)); }
-            catch { CellBackground = new SolidColorBrush(Color.Parse("#F1F5F9")); }
+            if (isDarkPaper)
+                CellBackground = new SolidColorBrush(Color.Parse("#263042"));
+            else
+            {
+                try { CellBackground = new SolidColorBrush(Color.Parse(headerFillHex)); }
+                catch { CellBackground = new SolidColorBrush(Color.Parse("#F1F5F9")); }
+            }
+        }
+        else if (isStriped)
+        {
+            CellBackground = new SolidColorBrush(Color.Parse(isDarkPaper ? "#1F2633" : "#F8FAFC"));
         }
         else
         {
             CellBackground = BodyBg;
         }
+        CellForeground = new SolidColorBrush(Color.Parse(isDarkPaper ? "#E2E8F0" : "#0F172A"));
     }
 
     public int Row { get; }
@@ -38,6 +48,7 @@ public sealed partial class WriterTableCellViewModel : ObservableObject
     public bool IsHeader { get; }
     public FontWeight CellFontWeight => IsHeader ? FontWeight.SemiBold : FontWeight.Normal;
     public IBrush CellBackground { get; }
+    public IBrush CellForeground { get; }
 
     partial void OnValueChanged(string value) => _onValueChanged(Row, Column, value ?? string.Empty);
 }
@@ -57,6 +68,8 @@ public sealed partial class WriterBlockViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowRichPreview))]
     [NotifyPropertyChangedFor(nameof(ShowPlainEditor))]
+    [NotifyPropertyChangedFor(nameof(ShowDropCapGlyph))]
+    [NotifyPropertyChangedFor(nameof(DisplayEditorText))]
     private bool _isActive;
 
     [ObservableProperty]
@@ -105,20 +118,36 @@ public sealed partial class WriterBlockViewModel : ObservableObject, IDisposable
     public bool IsListItem => Model.Kind is WriterBlockKind.BulletItem or WriterBlockKind.NumberedItem;
     public bool IsQuote => Model.Kind == WriterBlockKind.Quote;
     public bool IsCallout => Model.Kind == WriterBlockKind.Callout;
-    public bool HasDropCap => Model.DropCap && IsTextBlock && !string.IsNullOrWhiteSpace(Text);
+    public bool HasDropCap => Model.DropCap && IsTextBlock && !string.IsNullOrWhiteSpace(Text) && Text.TrimStart().Length > 1;
     public string DropCapLetter => HasDropCap ? Text.TrimStart()[..1].ToUpperInvariant() : string.Empty;
+    public string DisplayEditorText
+    {
+        get => HasDropCap && !IsActive ? Text.TrimStart()[1..] : Text;
+        set => Text = value;
+    }
+    public bool ShowDropCapGlyph => HasDropCap && !IsActive;
     public bool IsUnderlined => Model.Underline;
     public bool IsStruck => Model.Strikethrough;
 
     public IBrush CalloutBackground => IsCallout
-        ? Model.CalloutTone switch
-        {
-            "Tip" => new SolidColorBrush(Color.Parse("#ECFDF5")),
-            "Warning" => new SolidColorBrush(Color.Parse("#FEF3C7")),
-            "Sidebar" => new SolidColorBrush(Color.Parse("#F1F5F9")),
-            _ => new SolidColorBrush(Color.Parse("#EFF6FF"))
-        }
+        ? (IsDarkPaper
+            ? Model.CalloutTone switch
+            {
+                "Tip" => new SolidColorBrush(Color.Parse("#132E27")),
+                "Warning" => new SolidColorBrush(Color.Parse("#332610")),
+                "Sidebar" => new SolidColorBrush(Color.Parse("#222836")),
+                _ => new SolidColorBrush(Color.Parse("#1A2740"))
+            }
+            : Model.CalloutTone switch
+            {
+                "Tip" => new SolidColorBrush(Color.Parse("#ECFDF5")),
+                "Warning" => new SolidColorBrush(Color.Parse("#FEF3C7")),
+                "Sidebar" => new SolidColorBrush(Color.Parse("#F1F5F9")),
+                _ => new SolidColorBrush(Color.Parse("#EFF6FF"))
+            })
         : Brushes.Transparent;
+
+    public IBrush CaretBrush => new SolidColorBrush(Color.Parse(IsDarkPaper ? "#F1F5F9" : "#0F172A"));
 
     public IBrush BlockAccentBorderBrush => IsCallout
         ? Model.CalloutTone switch
@@ -167,7 +196,8 @@ public sealed partial class WriterBlockViewModel : ObservableObject, IDisposable
         "Times New Roman" => new FontFamily("Times New Roman, Georgia, serif"),
         "Consolas" => new FontFamily("Cascadia Code, Consolas, Menlo, monospace"),
         "Inter" => new FontFamily("Inter, Segoe UI, sans-serif"),
-        _ => new FontFamily("Segoe UI, Inter, Arial, sans-serif")
+        "Segoe UI" or "" or null => new FontFamily("Segoe UI, Inter, Arial, sans-serif"),
+        _ => new FontFamily($"{Model.FontFamily}, Segoe UI, sans-serif")
     };
 
     public double DisplayFontSize => Math.Round(Model.FontSize * 1.24, 1);
@@ -222,7 +252,13 @@ public sealed partial class WriterBlockViewModel : ObservableObject, IDisposable
     public Thickness QuoteBorderThickness => IsQuote || IsCallout ? new Thickness(3, 0, 0, 0) : new Thickness(0);
     public Thickness QuotePadding => IsCallout ? new Thickness(14, 10, 12, 10) : IsQuote ? new Thickness(14, 4, 4, 4) : new Thickness(0);
 
-    partial void OnIsDarkPaperChanged(bool value) => OnPropertyChanged(nameof(AvaloniaForeground));
+    partial void OnIsDarkPaperChanged(bool value)
+    {
+        OnPropertyChanged(nameof(AvaloniaForeground));
+        OnPropertyChanged(nameof(CalloutBackground));
+        OnPropertyChanged(nameof(CaretBrush));
+        if (IsTable) RebuildTableCells();
+    }
 
     public string Watermark => Model.Kind switch
     {
@@ -241,19 +277,16 @@ public sealed partial class WriterBlockViewModel : ObservableObject, IDisposable
         if (_suppressNotify) return;
         var track = _isTrackChanges();
         Model.UpdateTextPreservingRuns(value ?? string.Empty, trackChanges: track, author: Environment.UserName);
-        if (track && !string.Equals(value, Model.Text, StringComparison.Ordinal))
-        {
-            // When Track Changes retains deleted runs in Model.Text, resync the TextBox string cleanly
-            _suppressNotify = true;
-            Text = Model.Text;
-            _suppressNotify = false;
-        }
         if (Model.HasRichRuns)
         {
             RunsVersion++;
             OnPropertyChanged(nameof(HasRichRuns));
             OnPropertyChanged(nameof(EffectivePreviewRuns));
         }
+        OnPropertyChanged(nameof(HasDropCap));
+        OnPropertyChanged(nameof(ShowDropCapGlyph));
+        OnPropertyChanged(nameof(DropCapLetter));
+        OnPropertyChanged(nameof(DisplayEditorText));
         _onChanged();
     }
 
@@ -294,7 +327,8 @@ public sealed partial class WriterBlockViewModel : ObservableObject, IDisposable
             for (var c = 0; c < cols; c++)
             {
                 var isHdr = Model.TableHasHeaderRow && r == 0;
-                TableCells.Add(new WriterTableCellViewModel(r, c, Model.TableRows[r][c], isHdr, Model.TableHeaderFillHex, OnTableCellChanged));
+                var isStriped = Model.TableStripedRows && !isHdr && (r % 2 == 0);
+                TableCells.Add(new WriterTableCellViewModel(r, c, Model.TableRows[r][c], isHdr, isStriped, IsDarkPaper, Model.TableHeaderFillHex, OnTableCellChanged));
             }
         }
         OnPropertyChanged(nameof(ColumnCount));
@@ -323,6 +357,14 @@ public sealed partial class WriterBlockViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(IsTextBlock));
         OnPropertyChanged(nameof(IsListItem));
         OnPropertyChanged(nameof(IsQuote));
+        OnPropertyChanged(nameof(IsCallout));
+        OnPropertyChanged(nameof(HasDropCap));
+        OnPropertyChanged(nameof(ShowDropCapGlyph));
+        OnPropertyChanged(nameof(DropCapLetter));
+        OnPropertyChanged(nameof(DisplayEditorText));
+        OnPropertyChanged(nameof(CalloutBackground));
+        OnPropertyChanged(nameof(BlockAccentBorderBrush));
+        OnPropertyChanged(nameof(CaretBrush));
         OnPropertyChanged(nameof(IsUnderlined));
         OnPropertyChanged(nameof(IsStruck));
         RunsVersion++;

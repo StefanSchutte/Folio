@@ -50,10 +50,10 @@ public sealed record RecentFileEntry(
     public bool IsPdf => Extension == ".pdf";
     public bool IsSheets => Extension is ".csv" or ".fsheet" or ".xlsx";
     public bool IsMarkdown => Extension is ".md" or ".txt";
-    public bool IsWriter => Extension == ".docx";
+    public bool IsWriter => Extension is ".docx" or ".fbook";
     public bool IsPhoto => Extension is ".png" or ".jpg" or ".jpeg" or ".webp" or ".bmp" or ".gif";
     public bool IsSlides => Extension == ".pptx";
-    public bool IsArchive => Extension is ".zip" or ".tar" or ".tgz" or ".gz";
+    public bool IsArchive => Extension is ".zip" or ".tar" or ".tgz" or ".gz" or ".fvault";
     public bool IsDiff => Extension is ".diff" or ".patch";
     public bool IsDesign => Extension is ".fdesign" or ".svg";
 

@@ -18,7 +18,6 @@
       <Setter Property="CornerRadius" Value="0" />
       <Setter Property="TextWrapping" Value="Wrap" />
       <Setter Property="AcceptsReturn" Value="True" />
-      <Setter Property="CaretBrush" Value="#0F172A" />
       <Setter Property="SelectionBrush" Value="#BFDBFE" />
       <Setter Property="SelectionForegroundBrush" Value="#0F172A" />
     </Style>
@@ -34,23 +33,18 @@
       <Setter Property="Background" Value="Transparent" />
       <Setter Property="BorderThickness" Value="0" />
     </Style>
-    <Style Selector="TextBox.writer-block:focus /template/ TextPresenter#PART_TextPresenter">
-      <Setter Property="CaretBrush" Value="#0F172A" />
-    </Style>
     <Style Selector="TextBox.writer-block /template/ TextBlock#PART_Watermark">
       <Setter Property="Foreground" Value="#94A3B8" />
     </Style>
 
     <Style Selector="TextBox.writer-cell">
       <Setter Property="Background" Value="Transparent" />
-      <Setter Property="Foreground" Value="#0F172A" />
       <Setter Property="BorderThickness" Value="0" />
       <Setter Property="Padding" Value="8,6" />
       <Setter Property="FontSize" Value="12.5" />
       <Setter Property="MinHeight" Value="28" />
       <Setter Property="CornerRadius" Value="0" />
       <Setter Property="TextWrapping" Value="Wrap" />
-      <Setter Property="CaretBrush" Value="#0F172A" />
       <Setter Property="SelectionBrush" Value="#BFDBFE" />
     </Style>
     <Style Selector="TextBox.writer-cell /template/ Border#PART_BorderElement">
@@ -81,7 +75,7 @@
     <Border Grid.Row="0" Background="{DynamicResource FolioChromeBg}" Padding="10,0">
       <Grid ColumnDefinitions="Auto,*,Auto">
         <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
-          <Button Classes="toolbar" Classes.active="{Binding IsOutlineOpen}" Command="{Binding ToggleOutlineCommand}" Width="26" Padding="0" ToolTip.Tip="Toggle Document Outline Sidebar">
+          <Button Classes="toolbar" IsVisible="{Binding IsDocumentMode}" Classes.active="{Binding IsOutlineOpen}" Command="{Binding ToggleOutlineCommand}" Width="26" Padding="0" ToolTip.Tip="Toggle Document Outline Sidebar">
             <uiControls:FolioIcon Data="{StaticResource IconSidebar}" Size="13" />
           </Button>
           <Button Classes="toolbar"
@@ -89,17 +83,17 @@
                   Command="{Binding SaveCommand}"
                   Padding="9,4"
                   FontWeight="Medium"
-                  ToolTip.Tip="Save Word Document (Ctrl+S)">
+                  ToolTip.Tip="Save Document / Book Project (Ctrl+S)">
             <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
               <uiControls:FolioIcon Data="{StaticResource IconSave}" Size="13" />
               <TextBlock Text="Save" VerticalAlignment="Center" />
             </StackPanel>
           </Button>
-          <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" Margin="3,0" />
-          <Button Classes="toolbar" Command="{Binding UndoCommand}" IsEnabled="{Binding CanUndo}" Width="24" Padding="0" ToolTip.Tip="Undo (Ctrl+Z)">
+          <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" Margin="3,0" IsVisible="{Binding IsDocumentMode}" />
+          <Button Classes="toolbar" IsVisible="{Binding IsDocumentMode}" Command="{Binding UndoCommand}" IsEnabled="{Binding CanUndo}" Width="24" Padding="0" ToolTip.Tip="Undo (Ctrl+Z)">
             <uiControls:FolioIcon Data="{StaticResource IconUndo}" Size="12" />
           </Button>
-          <Button Classes="toolbar" Command="{Binding RedoCommand}" IsEnabled="{Binding CanRedo}" Width="24" Padding="0" ToolTip.Tip="Redo (Ctrl+Y)">
+          <Button Classes="toolbar" IsVisible="{Binding IsDocumentMode}" Command="{Binding RedoCommand}" IsEnabled="{Binding CanRedo}" Width="24" Padding="0" ToolTip.Tip="Redo (Ctrl+Y)">
             <uiControls:FolioIcon Data="{StaticResource IconRedo}" Size="12" />
           </Button>
           <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" Margin="3,0" IsVisible="{Binding IsDocumentMode}" />
@@ -213,7 +207,7 @@
                       ToolTip.Tip="Pro Book &amp; Long-Form Author Studio (Binder, Corkboard, Plot Grid, Story Bible, Prose Diagnostics, EPUB/Print Compile)" />
             </StackPanel>
           </Border>
-          <Button Classes="toolbar" Padding="8,4" ToolTip.Tip="Export Word Document">
+          <Button Classes="toolbar" IsVisible="{Binding IsDocumentMode}" Padding="8,4" ToolTip.Tip="Export Word Document">
             <StackPanel Orientation="Horizontal" Spacing="5">
               <uiControls:FolioIcon Data="{StaticResource IconFilePdf}" Size="13" />
               <TextBlock Text="Export" FontSize="12" />
@@ -261,6 +255,8 @@
                   <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding InsertQuoteCommand}" Content="Block Quote" FontSize="11.5" />
                   <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding InsertCalloutCommand}" CommandParameter="Note" Content="Callout Card (Note)" FontSize="11.5" />
                   <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding InsertCalloutCommand}" CommandParameter="Tip" Content="Callout Card (Tip)" FontSize="11.5" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding InsertCalloutCommand}" CommandParameter="Warning" Content="Callout Card (Warning)" FontSize="11.5" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding InsertCalloutCommand}" CommandParameter="Sidebar" Content="Callout Card (Sidebar)" FontSize="11.5" />
                   <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" Margin="2,3" />
                   <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding InsertTableCommand}" Content="Table (3×3)" FontSize="11.5" />
                   <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding InsertImageCommand}" Content="Image from Disk…" FontSize="11.5" />
@@ -269,6 +265,7 @@
                   <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" Margin="2,3" />
                   <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding InsertCoverPageCommand}" CommandParameter="Executive" Content="Cover Page (Executive)" FontSize="11.5" />
                   <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding InsertCoverPageCommand}" CommandParameter="Book" Content="Cover Page (Book Title)" FontSize="11.5" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding InsertCoverPageCommand}" CommandParameter="Academic" Content="Cover Page (Academic)" FontSize="11.5" />
                   <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding InsertTocCommand}" Content="Auto Table of Contents" FontSize="11.5" />
                   <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding InsertListOfFiguresCommand}" Content="List of Figures &amp; Tables" FontSize="11.5" />
                   <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding InsertIndexCommand}" Content="Alphabetical Index" FontSize="11.5" />
@@ -324,11 +321,10 @@
           </Button>
           <Button Classes="toolbar" Command="{Binding InsertPageBreakCommand}" Content="Page Break" FontSize="11" MinHeight="24" Padding="7,2" ToolTip.Tip="Insert Manual Page Break (Ctrl+Enter)" />
           <Border Width="1" Height="14" Background="{DynamicResource FolioBorderBrush}" Margin="3,0" />
-          <Button Classes="toolbar" Content="Layout" FontSize="11" MinHeight="24" Padding="7,2" ToolTip.Tip="Page Setup (Paper Size, Orientation, Margins)">
+          <Button Classes="toolbar" Content="Design" FontSize="11" MinHeight="24" Padding="7,2" ToolTip.Tip="Document Themes, Paper Tint, Drop Cap, Watermark &amp; Typography">
             <Button.Flyout>
               <Flyout Placement="BottomEdgeAlignedLeft" FlyoutPresenterClasses="folio-popover">
-                <ScrollViewer MaxHeight="520" VerticalScrollBarVisibility="Auto">
-                <StackPanel Width="244" Spacing="8">
+                <StackPanel Width="252" Spacing="8">
                   <TextBlock Text="DOCUMENT THEME &amp; PAPER" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
                   <Grid ColumnDefinitions="74,*" ColumnSpacing="8">
                     <TextBlock Grid.Column="0" Text="Theme" FontSize="11.5" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextSecondary}" />
@@ -342,7 +338,28 @@
                     <Button Classes="toolbar" Content="Update Style" Command="{Binding UpdateStyleGloballyCommand}" FontSize="10.5" Margin="0,0,2,0" ToolTip.Tip="Apply current block style to all matching blocks" />
                     <Button Classes="toolbar" Content="Drop Cap" Command="{Binding ToggleDropCapCommand}" FontSize="10.5" Margin="2,0,0,0" ToolTip.Tip="Toggle Drop Cap on active paragraph" />
                   </UniformGrid>
+                  <CheckBox IsChecked="{Binding ShowPageBorder}" Content="Show Page Border" FontSize="11.5" />
+                  <TextBlock Text="WATERMARK (E.G. DRAFT)" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+                  <TextBox Classes="compact" Text="{Binding WatermarkText}" Watermark="CONFIDENTIAL / DRAFT" />
                   <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" Margin="0,2" />
+                  <TextBlock Text="SMART TYPOGRAPHY &amp; CASE" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+                  <CheckBox IsChecked="{Binding SmartTypographyEnabled}" Content="Enable Smart Typography" FontSize="11.5" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" Content="Apply Smart Quotes &amp; Em-Dashes" Command="{Binding ApplySmartTypographyCommand}" FontSize="11" />
+                  <UniformGrid Columns="5">
+                    <Button Classes="toolbar" Content="UPPER" Command="{Binding ConvertCaseCommand}" CommandParameter="Upper" FontSize="9" Padding="2,2" />
+                    <Button Classes="toolbar" Content="lower" Command="{Binding ConvertCaseCommand}" CommandParameter="Lower" FontSize="9" Padding="2,2" />
+                    <Button Classes="toolbar" Content="Title" Command="{Binding ConvertCaseCommand}" CommandParameter="Title" FontSize="9" Padding="2,2" />
+                    <Button Classes="toolbar" Content="Sent." Command="{Binding ConvertCaseCommand}" CommandParameter="Sentence" FontSize="9" Padding="2,2" />
+                    <Button Classes="toolbar" Content="tOGG" Command="{Binding ConvertCaseCommand}" CommandParameter="Toggle" FontSize="9" Padding="2,2" />
+                  </UniformGrid>
+                </StackPanel>
+              </Flyout>
+            </Button.Flyout>
+          </Button>
+          <Button Classes="toolbar" Content="Layout" FontSize="11" MinHeight="24" Padding="7,2" ToolTip.Tip="Page Setup, Orientation, Margins, View Options &amp; Paragraph Sort">
+            <Button.Flyout>
+              <Flyout Placement="BottomEdgeAlignedLeft" FlyoutPresenterClasses="folio-popover">
+                <StackPanel Width="244" Spacing="8">
                   <TextBlock Text="PAGE SETUP &amp; VIEW" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
                   <Grid ColumnDefinitions="74,*" ColumnSpacing="8">
                     <TextBlock Grid.Column="0" Text="Paper" FontSize="11.5" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextSecondary}" />
@@ -353,33 +370,55 @@
                     <ComboBox Grid.Column="1" ItemsSource="{x:Static vm:WriterViewModel.MarginOptions}" SelectedItem="{Binding SelectedMargins}" HorizontalAlignment="Stretch" MinHeight="26" />
                   </Grid>
                   <CheckBox IsChecked="{Binding IsLandscape}" Content="Landscape orientation" FontSize="11.5" />
-                  <CheckBox IsChecked="{Binding IsTwoColumnLayout}" Content="2-Column Newsletter Layout (PDF)" FontSize="11.5" />
+                  <CheckBox IsChecked="{Binding IsTwoColumnLayout}" Content="2-Column Newsletter Layout (PDF/.docx)" FontSize="11.5" />
                   <CheckBox IsChecked="{Binding DifferentFirstPageHeader}" Content="Different First Page Header/Footer" FontSize="11.5" />
-                  <CheckBox IsChecked="{Binding ShowRuler}" Content="Show Horizontal Ruler" FontSize="11.5" />
+                  <CheckBox IsChecked="{Binding ShowRuler}" Content="Show Interactive Ruler" FontSize="11.5" />
                   <CheckBox IsChecked="{Binding ShowLineNumbers}" Content="Show Line Numbers" FontSize="11.5" />
-                  <CheckBox IsChecked="{Binding ShowPageBorder}" Content="Show Page Border" FontSize="11.5" />
                   <CheckBox IsChecked="{Binding ShowFormattingMarks}" Content="Show Formatting Marks (¶)" FontSize="11.5" />
                   <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" Margin="0,2" />
-                  <TextBlock Text="SMART TYPOGRAPHY &amp; CASE" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
-                  <Button Classes="toolbar" HorizontalAlignment="Stretch" Content="Apply Smart Quotes &amp; Em-Dashes" Command="{Binding ApplySmartTypographyCommand}" FontSize="11" />
-                  <UniformGrid Columns="4">
-                    <Button Classes="toolbar" Content="UPPER" Command="{Binding ConvertCaseCommand}" CommandParameter="Upper" FontSize="9.5" Padding="2,2" />
-                    <Button Classes="toolbar" Content="lower" Command="{Binding ConvertCaseCommand}" CommandParameter="Lower" FontSize="9.5" Padding="2,2" />
-                    <Button Classes="toolbar" Content="Title" Command="{Binding ConvertCaseCommand}" CommandParameter="Title" FontSize="9.5" Padding="2,2" />
-                    <Button Classes="toolbar" Content="Sent." Command="{Binding ConvertCaseCommand}" CommandParameter="Sentence" FontSize="9.5" Padding="2,2" />
+                  <TextBlock Text="SORT PARAGRAPHS" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+                  <UniformGrid Columns="2">
+                    <Button Classes="toolbar" Content="Sort A → Z" Command="{Binding SortParagraphsCommand}" CommandParameter="Asc" FontSize="10.5" Margin="0,0,2,0" />
+                    <Button Classes="toolbar" Content="Sort Z → A" Command="{Binding SortParagraphsCommand}" CommandParameter="Desc" FontSize="10.5" Margin="2,0,0,0" />
                   </UniformGrid>
-                  <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" Margin="0,2" />
-                  <TextBlock Text="WATERMARK (E.G. DRAFT)" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
-                  <TextBox Classes="compact" Text="{Binding WatermarkText}" Watermark="CONFIDENTIAL / DRAFT" />
-                  <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" Margin="0,2" />
-                  <TextBlock Text="ENDNOTES, INDEX &amp; CROSS-REFS" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+                </StackPanel>
+              </Flyout>
+            </Button.Flyout>
+          </Button>
+          <Button Classes="toolbar" Content="References" FontSize="11" MinHeight="24" Padding="7,2" ToolTip.Tip="Endnotes, Citations, Index, Bookmarks, Cross-References &amp; Compare">
+            <Button.Flyout>
+              <Flyout Placement="BottomEdgeAlignedLeft" FlyoutPresenterClasses="folio-popover">
+                <ScrollViewer MaxHeight="500" VerticalScrollBarVisibility="Auto">
+                <StackPanel Width="264" Spacing="7">
+                  <TextBlock Text="ENDNOTES &amp; INDEX" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
                   <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
                     <TextBox Grid.Column="0" Classes="compact" Text="{Binding NewEndnoteText}" Watermark="Endnote text..." />
                     <Button Grid.Column="1" Classes="toolbar" Content="+Endnote" Command="{Binding AddEndnoteCommand}" FontSize="10.5" Padding="6,2" />
                   </Grid>
-                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
+                  <Grid ColumnDefinitions="*,*,Auto" ColumnSpacing="4">
                     <TextBox Grid.Column="0" Classes="compact" Text="{Binding NewIndexTerm}" Watermark="Index term..." />
-                    <Button Grid.Column="1" Classes="toolbar" Content="Mark IX" Command="{Binding MarkIndexEntryCommand}" FontSize="10.5" Padding="6,2" />
+                    <TextBox Grid.Column="1" Classes="compact" Text="{Binding NewIndexSubTerm}" Watermark="Sub-term" />
+                    <Button Grid.Column="2" Classes="toolbar" Content="Mark IX" Command="{Binding MarkIndexEntryCommand}" FontSize="10" Padding="5,2" />
+                  </Grid>
+                  <ItemsControl IsVisible="{Binding HasIndexEntries}" ItemsSource="{Binding IndexEntries}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="models:WriterIndexEntry">
+                        <Grid ColumnDefinitions="*,Auto" Margin="0,1">
+                          <TextBlock Grid.Column="0" Text="{Binding Term}" FontSize="10.5" Foreground="{DynamicResource FolioTextSecondary}" VerticalAlignment="Center" />
+                          <Button Grid.Column="1" Classes="toolbar" Content="×" FontSize="9.5" Width="18" MinHeight="18" Padding="0" Click="OnDeleteIndexClicked" Tag="{Binding Id}" />
+                        </Grid>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                  <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" Margin="0,2" />
+                  <TextBlock Text="BOOKMARKS &amp; CROSS-REFERENCES" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
+                    <TextBox Grid.Column="0" Classes="compact" Text="{Binding ActiveBookmarkInput}" Watermark="Bookmark name..." />
+                    <Button Grid.Column="1" Classes="toolbar" Content="Set" Command="{Binding SetActiveBookmarkCommand}" FontSize="10.5" Padding="6,2" />
+                  </Grid>
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
+                    <TextBox Grid.Column="0" Classes="compact" Text="{Binding CrossRefTargetInput}" Watermark="Section 1 / Figure 1" />
+                    <Button Grid.Column="1" Classes="toolbar" Content="+Ref" Command="{Binding InsertCrossRefTokenCommand}" FontSize="10.5" Padding="6,2" />
                   </Grid>
                   <UniformGrid Columns="2">
                     <Button Classes="toolbar" Content="Refresh Refs (F9)" Command="{Binding RefreshCrossRefsCommand}" FontSize="10.5" Margin="0,0,2,0" />
@@ -387,8 +426,12 @@
                   </UniformGrid>
                   <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" Margin="0,2" />
                   <TextBlock Text="CITATIONS &amp; BIBLIOGRAPHY" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
-                  <TextBox Classes="compact" Text="{Binding CitationAuthor}" Watermark="Author (e.g. Knuth)" />
+                  <Grid ColumnDefinitions="*,68" ColumnSpacing="4">
+                    <TextBox Grid.Column="0" Classes="compact" Text="{Binding CitationAuthor}" Watermark="Author (e.g. Knuth)" />
+                    <TextBox Grid.Column="1" Classes="compact" Text="{Binding CitationYear}" Watermark="Year" />
+                  </Grid>
                   <TextBox Classes="compact" Text="{Binding CitationTitle}" Watermark="Title of source" />
+                  <TextBox Classes="compact" Text="{Binding CitationUrl}" Watermark="URL (optional)" />
                   <StackPanel Orientation="Horizontal" Spacing="4">
                     <Button Classes="primary" Content="+ Cite" Command="{Binding AddCitationCommand}" Padding="8,3" FontSize="11" />
                     <Button Classes="toolbar" Content="Insert References" Command="{Binding InsertBibliographyCommand}" Padding="8,3" FontSize="11" />
@@ -545,10 +588,12 @@
               <ScaleTransform ScaleX="{Binding ZoomScale}" ScaleY="{Binding ZoomScale}" />
             </LayoutTransformControl.LayoutTransform>
             <StackPanel Spacing="8" Margin="36,16,36,48">
-              <!-- MS Word Horizontal Ruler -->
-              <Border IsVisible="{Binding ShowRuler}" Width="{Binding PaperCanvasWidth}" Height="20"
+              <!-- Interactive MS Word Horizontal Ruler (drag margins or click for tab stops) -->
+              <Border IsVisible="{Binding ShowRuler}" Width="{Binding PaperCanvasWidth}" Height="22"
                       CornerRadius="3" ClipToBounds="True" BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1">
-                <writerControls:WriterRulerControl PageWidth="{Binding PaperCanvasWidth}" MarginPixels="{Binding PaperMarginPixels}" />
+                <writerControls:WriterRulerControl PageWidth="{Binding PaperCanvasWidth}"
+                                                   MarginPixels="{Binding PaperMarginPixels}"
+                                                   MarginPointsCommitted="OnRulerMarginCommitted" />
               </Border>
               <Border Width="{Binding PaperCanvasWidth}"
                       MinHeight="1040"
@@ -615,7 +660,7 @@
                                          Margin="0,2,4,0"
                                          VerticalAlignment="Top" />
                               <TextBlock Grid.Column="2"
-                                         IsVisible="{Binding HasDropCap}"
+                                         IsVisible="{Binding ShowDropCapGlyph}"
                                          Text="{Binding DropCapLetter}"
                                          FontFamily="{Binding AvaloniaFontFamily}"
                                          FontSize="36" FontWeight="Bold" LineHeight="34"
@@ -626,6 +671,7 @@
                                     IsVisible="{Binding ShowRichPreview}"
                                     Runs="{Binding EffectivePreviewRuns}"
                                     RenderVersion="{Binding RunsVersion}"
+                                    IsDarkPaper="{Binding IsDarkPaper}"
                                     FontFamily="{Binding AvaloniaFontFamily}"
                                     FontSize="{Binding DisplayFontSize}"
                                     LineHeight="{Binding DisplayLineHeight}"
@@ -634,7 +680,8 @@
                                     Padding="2,1" />
                                 <TextBox IsVisible="{Binding ShowPlainEditor}"
                                          Classes="writer-block"
-                                         Text="{Binding Text}"
+                                         Text="{Binding DisplayEditorText}"
+                                         IsReadOnly="{Binding #RootWriter.((vm:WriterViewModel)DataContext).IsReadOnlyProtected}"
                                          Watermark="{Binding Watermark}"
                                          FontFamily="{Binding AvaloniaFontFamily}"
                                          FontSize="{Binding DisplayFontSize}"
@@ -642,6 +689,7 @@
                                          FontWeight="{Binding AvaloniaFontWeight}"
                                          FontStyle="{Binding AvaloniaFontStyle}"
                                          Foreground="{Binding AvaloniaForeground}"
+                                         CaretBrush="{Binding CaretBrush}"
                                          TextAlignment="{Binding AvaloniaTextAlignment}"
                                          GotFocus="OnBlockTextBoxGotFocus"
                                          PropertyChanged="OnBlockTextBoxPropertyChanged" />
@@ -663,7 +711,8 @@
                                      FontStyle="Italic"
                                      FontSize="11"
                                      Foreground="#64748B"
-                                     TextAlignment="Center" />
+                                     TextAlignment="Center"
+                                     GotFocus="OnBlockTextBoxGotFocus" />
                           </StackPanel>
 
                           <!-- Horizontal Divider -->
@@ -698,6 +747,8 @@
                                           BorderThickness="0,0,1,1">
                                     <TextBox Classes="writer-cell"
                                              Text="{Binding Value}"
+                                             Foreground="{Binding CellForeground}"
+                                             IsReadOnly="{Binding #RootWriter.((vm:WriterViewModel)DataContext).IsReadOnlyProtected}"
                                              FontWeight="{Binding CellFontWeight}"
                                              GotFocus="OnTableCellGotFocus" />
                                   </Border>
@@ -790,9 +841,11 @@
                   <DataTemplate x:DataType="services:SpellIssue">
                     <Border Background="{DynamicResource FolioSurfaceBg}" BorderBrush="{DynamicResource FolioBorderSubtleBrush}" BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="0,0,0,5">
                       <StackPanel Spacing="4">
-                        <Grid ColumnDefinitions="*,Auto">
-                          <TextBlock Grid.Column="0" Text="{Binding Word}" FontSize="12" FontWeight="SemiBold" Foreground="#F87171" />
-                          <Button Grid.Column="1" Classes="toolbar" Content="+ Dict" FontSize="10" MinHeight="20" Padding="5,1" Click="OnAddDictWordClicked" Tag="{Binding Word}" />
+                        <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="3">
+                          <TextBlock Grid.Column="0" Text="{Binding Word}" FontSize="12" FontWeight="SemiBold" Foreground="#F87171" VerticalAlignment="Center" />
+                          <Button Grid.Column="1" Classes="toolbar" Content="Jump" FontSize="9.5" MinHeight="20" Padding="5,1" Click="OnSpellJumpClicked" Tag="{Binding}" />
+                          <Button Grid.Column="2" Classes="toolbar" Content="Ignore" FontSize="9.5" MinHeight="20" Padding="5,1" Click="OnSpellIgnoreClicked" Tag="{Binding Word}" />
+                          <Button Grid.Column="3" Classes="toolbar" Content="+ Dict" FontSize="9.5" MinHeight="20" Padding="5,1" Click="OnAddDictWordClicked" Tag="{Binding Word}" />
                         </Grid>
                         <ItemsControl ItemsSource="{Binding Suggestions}">
                           <ItemsControl.ItemsPanel>
@@ -820,7 +873,7 @@
           <StackPanel Spacing="5">
             <StackPanel Orientation="Horizontal" Spacing="5">
               <TextBox x:Name="WriterFindBox" Classes="compact" Width="140" Text="{Binding FindQuery}" Watermark="Find..." KeyDown="OnWriterFindKeyDown" />
-              <TextBox Classes="compact" Width="125" Text="{Binding ReplaceQuery}" Watermark="Replace..." />
+              <TextBox x:Name="WriterReplaceBox" Classes="compact" Width="125" Text="{Binding ReplaceQuery}" Watermark="Replace..." KeyDown="OnWriterReplaceKeyDown" />
               <Button Classes="toolbar" Content="Prev" FontSize="11" Padding="6,3" Command="{Binding FindPrevCommand}" />
               <Button Classes="toolbar" Content="Next" FontSize="11" Padding="6,3" Command="{Binding FindNextCommand}" />
               <Button Classes="toolbar" Content="Replace" FontSize="11" Padding="6,3" Command="{Binding ReplaceCurrentCommand}" />
@@ -832,6 +885,7 @@
             <StackPanel Orientation="Horizontal" Spacing="12">
               <CheckBox IsChecked="{Binding FindMatchCase}" Content="Match case" FontSize="10.5" />
               <CheckBox IsChecked="{Binding FindWholeWord}" Content="Whole word" FontSize="10.5" />
+              <CheckBox IsChecked="{Binding FindUseRegex}" Content="Regex" FontSize="10.5" />
               <TextBlock Text="{Binding FindStatus}" FontSize="10.5" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
             </StackPanel>
           </StackPanel>

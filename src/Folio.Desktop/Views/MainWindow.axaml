@@ -225,6 +225,13 @@
                     <TextBlock Grid.Column="2" Text=".docx" FontSize="10.5" Foreground="{DynamicResource FolioTextMuted}" VerticalAlignment="Center" />
                   </Grid>
                 </Button>
+                <Button Classes="nav-item" Command="{Binding OpenAppFromMenuCommand}" CommandParameter="author">
+                  <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                    <controls:FolioIcon Grid.Column="0" Data="{StaticResource IconWriter}" Size="14" Stroke="#2DD4BF" />
+                    <TextBlock Grid.Column="1" Text="★ Author Studio" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="2" Text=".fbook" FontSize="10.5" Foreground="#2DD4BF" VerticalAlignment="Center" />
+                  </Grid>
+                </Button>
                 <Button Classes="nav-item" Command="{Binding OpenAppFromMenuCommand}" CommandParameter="sheets">
                   <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
                     <controls:FolioIcon Grid.Column="0" Data="{StaticResource IconSheets}" Size="14" Stroke="{DynamicResource FolioBadgeSheetsFg}" />
@@ -607,6 +614,15 @@
                         </StackPanel>
                       </Grid>
                     </Button>
+                    <Button Classes="quick-tile" Margin="4" Command="{Binding NewBookCommand}">
+                      <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                        <controls:FolioIcon Grid.Column="0" Data="{StaticResource IconWriter}" Size="16" Stroke="#2DD4BF" />
+                        <StackPanel Grid.Column="1" Spacing="1">
+                          <TextBlock Text="Blank Book Project" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource FolioTextPrimary}" />
+                          <TextBlock Text="★ Author Studio · .fbook" FontSize="11" Foreground="#2DD4BF" />
+                        </StackPanel>
+                      </Grid>
+                    </Button>
                     <Button Classes="quick-tile" Margin="4" Command="{Binding NewSpreadsheetCommand}">
                       <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
                         <controls:FolioIcon Grid.Column="0" Data="{StaticResource IconSheets}" Size="16" Stroke="{DynamicResource FolioBadgeSheetsFg}" />
@@ -659,6 +675,16 @@
                   <TextBlock Text="STARTER TEMPLATES" FontSize="10" FontWeight="SemiBold" LetterSpacing="0.9"
                              Foreground="{DynamicResource FolioTextMuted}" />
                   <UniformGrid Columns="2" Margin="-4,0">
+                    <Button Classes="quick-tile" Margin="4" Command="{Binding OpenSampleBookCommand}">
+                      <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                        <controls:FolioIcon Grid.Column="0" Data="{StaticResource IconWriter}" Size="15" Stroke="#2DD4BF" />
+                        <StackPanel Grid.Column="1" Spacing="1">
+                          <TextBlock Text="The Glass Meridian (Novel)" FontSize="12.5" FontWeight="Medium" Foreground="{DynamicResource FolioTextPrimary}" />
+                          <TextBlock Text="★ Author Studio: Binder, Corkboard, Story Bible, Prose Edit &amp; EPUB/Print" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                        <TextBlock Grid.Column="2" Text="FBOOK" FontSize="10" FontWeight="SemiBold" Foreground="#2DD4BF" VerticalAlignment="Center" />
+                      </Grid>
+                    </Button>
                     <Button Classes="quick-tile" Margin="4" Command="{Binding OpenSampleWriterDocumentCommand}">
                       <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
                         <controls:FolioIcon Grid.Column="0" Data="{StaticResource IconWriter}" Size="15" Stroke="{DynamicResource FolioBadgeWriterFg}" />
@@ -886,7 +912,7 @@
           </StackPanel>
 
           <TextBlock Grid.Column="2"
-                     Text="Folio v9.0 · .NET 10"
+                     Text="Folio v9.1 · .NET 10"
                      FontSize="11"
                      VerticalAlignment="Center"
                      Foreground="{DynamicResource FolioTextMuted}" />

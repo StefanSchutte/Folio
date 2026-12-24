@@ -82,7 +82,7 @@ Folio/
 │       ├── Photos/             # Folio.Photos.Core + Folio.Photos.UI
 │       ├── Archive/            # Folio.Archive.Core + Folio.Archive.UI
 │       └── Diff/               # Folio.Diff.Core + Folio.Diff.UI
-└── tests/                      # 167 automated xUnit tests across 11 test assemblies (31 projects total)
+└── tests/                      # 169 automated xUnit tests across 11 test assemblies (31 projects total)
 ```
 
 ## Download

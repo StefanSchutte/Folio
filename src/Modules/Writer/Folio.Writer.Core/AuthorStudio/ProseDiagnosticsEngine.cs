@@ -19,14 +19,18 @@ public sealed record ProseIssue(
     string Badge,
     string Excerpt,
     string Advice,
-    string SceneTitle);
+    string SceneTitle,
+    string SceneId = "");
 
 public sealed record SentenceLengthPoint(
     int Index,
     int WordCount,
     double GluePercent,
     bool IsHard,
-    bool IsVeryHard);
+    bool IsVeryHard,
+    string SceneId = "",
+    string SceneTitle = "",
+    string Excerpt = "");
 
 public sealed record WordFrequencyItem(string Word, int Count);
 
@@ -85,6 +89,15 @@ public static partial class ProseDiagnosticsEngine
     };
 
     public static ProseDiagnosticsReport Analyze(IEnumerable<(string SceneTitle, string Text)> scenes)
+        => AnalyzeWithIds(scenes.Select(s => ("", s.SceneTitle, s.Text)));
+
+    public static ProseDiagnosticsReport AnalyzeBook(BookProject book)
+        => AnalyzeWithIds(book.ActiveScenes.Select(s => (s.Id, s.Title, s.Content)));
+
+    public static ProseDiagnosticsReport AnalyzeScene(BookSceneNode scene)
+        => AnalyzeWithIds([(scene.Id, scene.Title, scene.Content)]);
+
+    public static ProseDiagnosticsReport AnalyzeWithIds(IEnumerable<(string SceneId, string SceneTitle, string Text)> scenes)
     {
         var issues = new List<ProseIssue>();
         var pacing = new List<SentenceLengthPoint>();
@@ -94,8 +107,10 @@ public static partial class ProseDiagnosticsEngine
         int passiveCount = 0, adverbCount = 0, filterCount = 0, echoCount = 0, dialogueWords = 0, tagCount = 0;
         double totalGluePct = 0;
         int totalSyllables = 0;
+        const int maxIssues = 240;
+        const int maxPacing = 160;
 
-        foreach (var (sceneTitle, rawText) in scenes)
+        foreach (var (sceneId, sceneTitle, rawText) in scenes)
         {
             if (string.IsNullOrWhiteSpace(rawText)) continue;
 
@@ -110,10 +125,10 @@ public static partial class ProseDiagnosticsEngine
                 var adv = tm.Groups[2].Value;
                 if (!string.IsNullOrEmpty(adv) || (!verb.Equals("said", StringComparison.OrdinalIgnoreCase) && !verb.Equals("asked", StringComparison.OrdinalIgnoreCase)))
                 {
-                    if (issues.Count < 80)
+                    if (issues.Count < maxIssues)
                         issues.Add(new ProseIssue(ProseIssueKind.DialogueTag, "DIALOGUE", tm.Value.Trim(),
                             string.IsNullOrEmpty(adv) ? $"Exotic dialogue tag '{verb}' — consider letting action beat or 'said' carry the line." : $"Adverb dialogue tag '{verb} {adv}' — show emotion through action instead.",
-                            sceneTitle));
+                            sceneTitle, sceneId));
                 }
             }
 
@@ -132,8 +147,8 @@ public static partial class ProseDiagnosticsEngine
                     if (lastSeen.TryGetValue(w, out var prevIdx) && i - prevIdx <= 40 && i - prevIdx > 1)
                     {
                         echoCount++;
-                        if (issues.Count < 80 && echoCount <= 12)
-                            issues.Add(new ProseIssue(ProseIssueKind.ProximityEcho, "ECHO", w, $"'{w}' repeated within {i - prevIdx} words — vary wording if unintentional.", sceneTitle));
+                        if (issues.Count < maxIssues && echoCount <= 32)
+                            issues.Add(new ProseIssue(ProseIssueKind.ProximityEcho, "ECHO", w, $"'{w}' repeated within {i - prevIdx} words — vary wording if unintentional.", sceneTitle, sceneId));
                     }
                     lastSeen[w] = i;
                 }
@@ -141,8 +156,8 @@ public static partial class ProseDiagnosticsEngine
                 if (FilterWords.Contains(w))
                 {
                     filterCount++;
-                    if (issues.Count < 80 && filterCount <= 10)
-                        issues.Add(new ProseIssue(ProseIssueKind.FilterWord, "FILTER", w, $"Filter/crutch word '{w}' — consider direct sensory action.", sceneTitle));
+                    if (issues.Count < maxIssues && filterCount <= 32)
+                        issues.Add(new ProseIssue(ProseIssueKind.FilterWord, "FILTER", w, $"Filter/crutch word '{w}' — consider direct sensory action.", sceneTitle, sceneId));
                 }
             }
 
@@ -150,8 +165,8 @@ public static partial class ProseDiagnosticsEngine
             foreach (Match pm in PassiveRegex().Matches(rawText))
             {
                 passiveCount++;
-                if (issues.Count < 80 && passiveCount <= 12)
-                    issues.Add(new ProseIssue(ProseIssueKind.PassiveVoice, "PASSIVE", pm.Value, "Passive construction — rewrite in active voice for punchier prose.", sceneTitle));
+                if (issues.Count < maxIssues && passiveCount <= 32)
+                    issues.Add(new ProseIssue(ProseIssueKind.PassiveVoice, "PASSIVE", pm.Value, "Passive construction — rewrite in active voice for punchier prose.", sceneTitle, sceneId));
             }
 
             // Adverbs (-ly)
@@ -160,8 +175,8 @@ public static partial class ProseDiagnosticsEngine
                 var w = am.Groups[1].Value;
                 if (NonAdverbLyWords.Contains(w)) continue;
                 adverbCount++;
-                if (issues.Count < 80 && adverbCount <= 12)
-                    issues.Add(new ProseIssue(ProseIssueKind.Adverb, "ADVERB", w, $"Weak -ly adverb '{w}' — consider a stronger standalone verb.", sceneTitle));
+                if (issues.Count < maxIssues && adverbCount <= 32)
+                    issues.Add(new ProseIssue(ProseIssueKind.Adverb, "ADVERB", w, $"Weak -ly adverb '{w}' — consider a stronger standalone verb.", sceneTitle, sceneId));
             }
 
             // Sentence-level Hemingway & Sticky Sentence analysis
@@ -186,18 +201,18 @@ public static partial class ProseDiagnosticsEngine
                 if (sWords.Count >= 10 && gluePct >= 48.0)
                 {
                     sticky++;
-                    if (issues.Count < 80 && sticky <= 12)
+                    if (issues.Count < maxIssues && sticky <= 32)
                         issues.Add(new ProseIssue(ProseIssueKind.StickySentence, "STICKY", Truncate(s, 86),
-                            $"Glue index {gluePct:0}% ({glueCount}/{sWords.Count} glue words) — trim filler to speed up flow.", sceneTitle));
+                            $"Glue index {gluePct:0}% ({glueCount}/{sWords.Count} glue words) — trim filler to speed up flow.", sceneTitle, sceneId));
                 }
 
-                if (isVeryHard && issues.Count < 80)
-                    issues.Add(new ProseIssue(ProseIssueKind.VeryHardSentence, "VERY HARD", Truncate(s, 86), $"{sWords.Count} words — split into two crisper sentences.", sceneTitle));
-                else if (isHard && issues.Count < 80 && hard <= 10)
-                    issues.Add(new ProseIssue(ProseIssueKind.HardSentence, "HARD", Truncate(s, 86), $"{sWords.Count} words — consider tightening clause density.", sceneTitle));
+                if (isVeryHard && issues.Count < maxIssues)
+                    issues.Add(new ProseIssue(ProseIssueKind.VeryHardSentence, "VERY HARD", Truncate(s, 86), $"{sWords.Count} words — split into two crisper sentences.", sceneTitle, sceneId));
+                else if (isHard && issues.Count < maxIssues && hard <= 32)
+                    issues.Add(new ProseIssue(ProseIssueKind.HardSentence, "HARD", Truncate(s, 86), $"{sWords.Count} words — consider tightening clause density.", sceneTitle, sceneId));
 
-                if (pacing.Count < 80)
-                    pacing.Add(new SentenceLengthPoint(sentenceIdx, sWords.Count, Math.Round(gluePct, 1), isHard, isVeryHard));
+                if (pacing.Count < maxPacing)
+                    pacing.Add(new SentenceLengthPoint(sentenceIdx, sWords.Count, Math.Round(gluePct, 1), isHard, isVeryHard, sceneId, sceneTitle, Truncate(s, 72)));
             }
         }
 

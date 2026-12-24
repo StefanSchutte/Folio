@@ -1,6 +1,8 @@
+using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
+using Avalonia.Input;
 using Avalonia.Media;
 using Folio.Writer.Core.Models;
 
@@ -19,15 +21,41 @@ public sealed class RichRunTextBlock : TextBlock
     public static readonly StyledProperty<int> RenderVersionProperty =
         AvaloniaProperty.Register<RichRunTextBlock, int>(nameof(RenderVersion));
 
+    public static readonly StyledProperty<bool> IsDarkPaperProperty =
+        AvaloniaProperty.Register<RichRunTextBlock, bool>(nameof(IsDarkPaper));
+
     static RichRunTextBlock()
     {
         RunsProperty.Changed.AddClassHandler<RichRunTextBlock>((tb, _) => tb.Rebuild());
         RenderVersionProperty.Changed.AddClassHandler<RichRunTextBlock>((tb, _) => tb.Rebuild());
+        IsDarkPaperProperty.Changed.AddClassHandler<RichRunTextBlock>((tb, _) => tb.Rebuild());
     }
 
     public RichRunTextBlock()
     {
         TextWrapping = TextWrapping.Wrap;
+        PointerPressed += OnPointerPressed;
+    }
+
+    public bool IsDarkPaper
+    {
+        get => GetValue(IsDarkPaperProperty);
+        set => SetValue(IsDarkPaperProperty, value);
+    }
+
+    private void OnPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (!e.KeyModifiers.HasFlag(KeyModifiers.Control)) return;
+        var url = Runs?.FirstOrDefault(r => !string.IsNullOrWhiteSpace(r.HyperlinkUrl))?.HyperlinkUrl;
+        if (!string.IsNullOrWhiteSpace(url) && Uri.TryCreate(url, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo(uri.ToString()) { UseShellExecute = true });
+                e.Handled = true;
+            }
+            catch { /* ignore launch failure */ }
+        }
     }
 
     public IReadOnlyList<WriterInlineRun>? Runs
@@ -76,7 +104,14 @@ public sealed class RichRunTextBlock : TextBlock
             }
             else if (!string.IsNullOrWhiteSpace(r.HyperlinkUrl))
             {
-                span.Foreground = new SolidColorBrush(Color.Parse("#2563EB"));
+                span.Foreground = new SolidColorBrush(Color.Parse(IsDarkPaper ? "#60A5FA" : "#2563EB"));
+            }
+            else if (IsDarkPaper)
+            {
+                if (!string.IsNullOrWhiteSpace(r.TextColorHex) && Color.TryParse(r.TextColorHex, out var fg) && (fg.R + fg.G + fg.B) > 220)
+                    span.Foreground = new SolidColorBrush(fg);
+                else
+                    span.Foreground = new SolidColorBrush(Color.Parse("#E2E8F0"));
             }
             else if (!string.IsNullOrWhiteSpace(r.TextColorHex) && Color.TryParse(r.TextColorHex, out var fg))
             {

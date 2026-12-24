@@ -103,7 +103,8 @@ public sealed record WriterPageSetup(
     WriterPaperSize PaperSize = WriterPaperSize.A4,
     bool Landscape = false,
     WriterMarginPreset Margins = WriterMarginPreset.Normal,
-    int ColumnCount = 1)
+    int ColumnCount = 1,
+    double? CustomMarginPoints = null)
 {
     public double WidthPoints
     {
@@ -123,12 +124,14 @@ public sealed record WriterPageSetup(
         }
     }
 
-    public double MarginPoints => Margins switch
-    {
-        WriterMarginPreset.Narrow => 36.0,
-        WriterMarginPreset.Wide => 84.0,
-        _ => 56.0
-    };
+    public double MarginPoints => CustomMarginPoints.HasValue
+        ? Math.Clamp(CustomMarginPoints.Value, 24.0, 144.0)
+        : Margins switch
+        {
+            WriterMarginPreset.Narrow => 36.0,
+            WriterMarginPreset.Wide => 84.0,
+            _ => 56.0
+        };
 
     private (double W, double H) RawDimensions() => PaperSize switch
     {
@@ -222,6 +225,79 @@ public sealed class WriterBlock
     public List<WriterInlineRun> Runs { get; set; } = [];
     public bool HasRichRuns => Runs.Count > 0;
     public bool HasRevisions => Runs.Any(r => r.RevisionKind != WriterRevisionKind.None);
+
+    /// <summary>
+    /// Transforms text across all inline runs (if present) or plain Text while preserving
+    /// bold/italic/color/highlight/hyperlink/revision metadata.
+    /// </summary>
+    public void TransformTextPreservingRuns(Func<string, string> transform)
+    {
+        if (HasRichRuns)
+        {
+            Runs = CoalesceRuns(Runs.Select(r => r with { Text = transform(r.Text) }).Where(r => r.Text.Length > 0).ToList());
+            Text = string.Concat(Runs.Select(r => r.Text));
+        }
+        else
+        {
+            Text = transform(Text ?? string.Empty);
+        }
+    }
+
+    /// <summary>
+    /// Replaces a substring at [start..start+length] while preserving inline run styles.
+    /// </summary>
+    public void ReplaceSpanPreservingRuns(int start, int length, string replacement)
+    {
+        var full = Text ?? string.Empty;
+        if (start < 0 || start > full.Length) return;
+        length = Math.Clamp(length, 0, full.Length - start);
+        if (!HasRichRuns)
+        {
+            Text = string.Concat(full.AsSpan(0, start), replacement, full.AsSpan(start + length));
+            return;
+        }
+
+        var end = start + length;
+        var next = new List<WriterInlineRun>(Runs.Count + 1);
+        var pos = 0;
+        var inserted = false;
+        foreach (var r in Runs)
+        {
+            var rStart = pos;
+            var rEnd = pos + r.Text.Length;
+            pos = rEnd;
+
+            if (rEnd <= start || rStart >= end)
+            {
+                if (!inserted && rStart >= start)
+                {
+                    if (!string.IsNullOrEmpty(replacement))
+                        next.Add(r with { Text = replacement });
+                    inserted = true;
+                }
+                next.Add(r);
+                continue;
+            }
+
+            var beforeLen = Math.Max(0, start - rStart);
+            var afterOffset = Math.Min(r.Text.Length, end - rStart);
+            if (beforeLen > 0)
+                next.Add(r with { Text = r.Text[..beforeLen] });
+            if (!inserted)
+            {
+                if (!string.IsNullOrEmpty(replacement))
+                    next.Add(r with { Text = replacement });
+                inserted = true;
+            }
+            if (afterOffset < r.Text.Length)
+                next.Add(r with { Text = r.Text[afterOffset..] });
+        }
+        if (!inserted && !string.IsNullOrEmpty(replacement))
+            next.Add(new WriterInlineRun(replacement, Bold, Italic, Underline, Strikethrough, TextColorHex));
+
+        Runs = CoalesceRuns(next);
+        Text = string.Concat(Runs.Select(r => r.Text));
+    }
 
     public void ApplyInlineStyle(int start, int length, Func<WriterInlineRun, WriterInlineRun> transform)
     {

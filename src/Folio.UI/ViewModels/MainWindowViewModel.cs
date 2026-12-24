@@ -867,6 +867,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         switch (appId?.ToLowerInvariant())
         {
             case "writer": NewWriterDocument(); break;
+            case "author": NewBook(); break;
             case "sheets": NewSpreadsheet(); break;
             case "slides": NewSlides(); break;
             case "markdown": NewDocument(); break;
@@ -1079,6 +1080,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     public void OpenSampleWriterDocument() => OpenCreatedSession(NewWriterFactory, true, "Opened sample Project Proposal");
 
     [RelayCommand]
+    public void NewBook() => OpenCreatedSession(NewBookFactory, false, "Created new Author Studio book project (.fbook)");
+
+    [RelayCommand]
     public void OpenSampleBook() => OpenCreatedSession(NewBookFactory, true, "Opened Author Studio sample novel 'The Glass Meridian'");
 
     [RelayCommand]
@@ -1204,6 +1208,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             new("file.home", "New Home Tab", "File", "Ctrl+T", _ => { OpenHomeTab(); return Task.CompletedTask; }),
             new("file.open", "Open File...", "File", "Ctrl+O", _ => OpenFileDialogAsync()),
             new("file.newWriter", "New Word Document (.docx)", "File", null, _ => { NewWriterDocument(); return Task.CompletedTask; }, () => NewWriterFactory is not null),
+            new("file.newBook", "New Author Studio Book Project (.fbook)", "File", null, _ => { NewBook(); return Task.CompletedTask; }, () => NewBookFactory is not null),
             new("file.newSlides", "New Presentation (.pptx)", "File", null, _ => { NewSlides(); return Task.CompletedTask; }, () => NewSlidesFactory is not null),
             new("file.newSheet", "New Spreadsheet", "File", null, _ => { NewSpreadsheet(); return Task.CompletedTask; }, () => NewSpreadsheetFactory is not null),
             new("file.newDoc", "New Markdown Document", "File", null, _ => { NewDocument(); return Task.CompletedTask; }, () => NewDocumentFactory is not null),
@@ -1289,17 +1294,31 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             : string.Empty;
         if (string.IsNullOrEmpty(ext))
         {
-            ext = tab.Session.ModuleId switch
+            var titleExt = Path.GetExtension(tab.Title);
+            if (!string.IsNullOrEmpty(titleExt) && tab.Session.ModuleId == "folio.writer" &&
+                string.Equals(titleExt, ".fbook", StringComparison.OrdinalIgnoreCase))
             {
-                "folio.sheets" => ".fsheet",
-                "folio.docs" => ".md",
-                "folio.writer" => ".docx",
-                "folio.photos" => ".png",
-                "folio.slides" => ".pptx",
-                "folio.diff" => ".patch",
-                "folio.design" => ".fdesign",
-                _ => ".pdf"
-            };
+                ext = ".fbook";
+            }
+            else if (tab.Session.ModuleId == "folio.writer" &&
+                     tab.Content.DataContext?.GetType().GetProperty("IsAuthorStudioMode")?.GetValue(tab.Content.DataContext) is true)
+            {
+                ext = ".fbook";
+            }
+            else
+            {
+                ext = tab.Session.ModuleId switch
+                {
+                    "folio.sheets" => ".fsheet",
+                    "folio.docs" => ".md",
+                    "folio.writer" => ".docx",
+                    "folio.photos" => ".png",
+                    "folio.slides" => ".pptx",
+                    "folio.diff" => ".patch",
+                    "folio.design" => ".fdesign",
+                    _ => ".pdf"
+                };
+            }
         }
 
         string? dest;

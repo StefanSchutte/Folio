@@ -1,5 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
+using Avalonia;
+using Avalonia.Media;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -19,6 +21,26 @@ public enum AuthorWorkspaceTab
     Compile
 }
 
+public sealed record BinderNodeRow(
+    BookSceneNode Node,
+    int DisplayWords,
+    Thickness RowPadding,
+    FontWeight TitleWeight,
+    IBrush BarBrush,
+    IBrush StatusBrush,
+    string KindTag);
+
+public sealed record StoryRelationRow(
+    string RelationId,
+    string DirectionText,
+    string TargetName,
+    string Label);
+
+public sealed record PlotBeatRow(
+    PlotBeat Beat,
+    IBrush AccentBrush,
+    string LinkedSceneTitle);
+
 public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposable
 {
     private readonly WriterDocumentSession _session;
@@ -30,13 +52,19 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
     private int _sprintStartWords;
     private int _lastTrackedWords;
     private bool _syncing;
+    private List<BookSceneNode> _activeScriveningsScenes = [];
 
     public static IReadOnlyList<string> StatusOptions { get; } = ["Outline", "FirstDraft", "Revised", "Final"];
+    public static IReadOnlyList<string> CorkboardFilterStatusOptions { get; } = ["All", "Outline", "FirstDraft", "Revised", "Final"];
     public static IReadOnlyList<string> EntityKindOptions { get; } = ["Character", "Location", "Faction", "Item", "ResearchSource"];
     public static IReadOnlyList<string> BeatTemplateOptions { get; } = ["Save the Cat (15 Beats)", "Three-Act Structure", "Hero's Journey (12 Stages)", "Non-Fiction Book Blueprint"];
     public static IReadOnlyList<string> CompileThemeOptions { get; } = ["Classic Literary", "Modern Thriller", "Non-Fiction Trade", "Academic Monograph"];
     public static IReadOnlyList<string> TrimSizeOptions { get; } = ["6x9", "5.5x8.5", "5x8", "A5", "A4"];
     public static IReadOnlyList<string> FocusThemeOptions { get; } = ["Midnight Ink", "Ivory Paper", "Sepia Manuscript", "Forest Slate"];
+    public static IReadOnlyList<string> SceneBreakOptions { get; } = ["✦  ✦  ✦", "*  *  *", "~  ~  ~", "#", "§"];
+    public static IReadOnlyList<string> ProseScopeOptions { get; } = ["Full Manuscript", "Current Scene"];
+    public static IReadOnlyList<string> ProseCategoryOptions { get; } = ["All", "Sticky", "Passive", "Adverb", "Filter", "Echo", "Long", "Dialogue"];
+    public static IReadOnlyList<string> LabelColorOptions { get; } = ["#6366F1", "#2DD4BF", "#10B981", "#F59E0B", "#EF4444", "#A855F7", "#3B82F6", "#EC4899"];
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsDraftTab))]
@@ -48,6 +76,7 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
     private AuthorWorkspaceTab _activeTab = AuthorWorkspaceTab.Draft;
 
     [ObservableProperty] private BookProject _book;
+    [ObservableProperty] private BinderNodeRow? _selectedBinderRow;
     [ObservableProperty] private BookSceneNode? _selectedNode;
     [ObservableProperty] private string _editorTitle = string.Empty;
     [ObservableProperty] private string _editorContent = string.Empty;
@@ -57,13 +86,31 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
     [ObservableProperty] private string _editorStoryDate = string.Empty;
     [ObservableProperty] private string _editorNotes = string.Empty;
     [ObservableProperty] private string _editorStatus = "FirstDraft";
+    [ObservableProperty] private string _editorLabelColorHex = "#6366F1";
+    [ObservableProperty] private string _editorTargetWordsText = "1500";
+    [ObservableProperty] private double _sceneTargetProgress;
+    [ObservableProperty] private string _sceneTargetSummary = string.Empty;
     [ObservableProperty] private bool _isScriveningsMode;
+    [ObservableProperty] private string _scriveningsBannerText = string.Empty;
     [ObservableProperty] private bool _isZenFocusMode;
     [ObservableProperty] private string _selectedFocusTheme = "Midnight Ink";
+
+    // Global Manuscript Find & Replace
+    [ObservableProperty] private bool _isManuscriptFindOpen;
+    [ObservableProperty] private string _manuscriptFindQuery = string.Empty;
+    [ObservableProperty] private string _manuscriptReplaceQuery = string.Empty;
+    [ObservableProperty] private bool _manuscriptFindMatchCase;
+    [ObservableProperty] private string _manuscriptFindStatus = string.Empty;
+
+    // Corkboard Filters
+    [ObservableProperty] private string _corkboardSearchText = string.Empty;
+    [ObservableProperty] private string _corkboardFilterStatus = "All";
 
     // Story Bible
     [ObservableProperty] private StoryEntity? _selectedEntity;
     [ObservableProperty] private string _entityName = string.Empty;
+    [ObservableProperty] private string _entityKind = "Character";
+    [ObservableProperty] private string _entityColorHex = "#2DD4BF";
     [ObservableProperty] private string _entityRole = string.Empty;
     [ObservableProperty] private string _entityAliases = string.Empty;
     [ObservableProperty] private string _entitySummary = string.Empty;
@@ -78,15 +125,31 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
     [ObservableProperty] private string _newBeatPlotline = "Main Plot";
     [ObservableProperty] private string _newBeatTitle = string.Empty;
     [ObservableProperty] private string _newBeatDesc = string.Empty;
-    [ObservableProperty] private int _newBeatChapter = 1;
+    [ObservableProperty] private string _newBeatChapterText = "1";
+    [ObservableProperty] private BookSceneNode? _newBeatLinkedScene;
 
     // Prose Diagnostics
     [ObservableProperty] private ProseDiagnosticsReport? _diagnostics;
-    [ObservableProperty] private string _diagnosticsHeadline = "Click Run Analysis to scan prose for sticky sentences, passive voice, adverbs, echoes & pacing.";
+    [ObservableProperty] private string _selectedProseScope = "Full Manuscript";
+    [ObservableProperty] private string _selectedProseCategory = "All";
+    [ObservableProperty] private string _diagnosticsHeadline = "Click Re-Run Diagnostics to scan prose for sticky sentences, passive voice, adverbs, echoes & pacing.";
+    [ObservableProperty] private string _kpiGrade = "—";
+    [ObservableProperty] private string _kpiGlue = "—";
+    [ObservableProperty] private string _kpiDialogue = "—";
+    [ObservableProperty] private string _kpiPassive = "0";
+    [ObservableProperty] private string _kpiAdverbs = "0";
+    [ObservableProperty] private string _kpiFilter = "0";
+    [ObservableProperty] private string _kpiEchoes = "0";
+    [ObservableProperty] private string _kpiHard = "0";
 
     // Goals & Sprint Timer
     [ObservableProperty] private string _goalProgressText = string.Empty;
     [ObservableProperty] private string _streakText = string.Empty;
+    [ObservableProperty] private double _manuscriptGoalPercent;
+    [ObservableProperty] private string _goalManuscriptTargetText = "80000";
+    [ObservableProperty] private string _goalDailyTargetText = "1500";
+    [ObservableProperty] private string _goalDeadlineIso = string.Empty;
+    [ObservableProperty] private string _goalPaceHintText = string.Empty;
     [ObservableProperty] private string _sprintTimerText = "25:00";
     [ObservableProperty] private bool _isSprintRunning;
     [ObservableProperty] private string _sprintStatusText = "Start a 15m or 25m sprint";
@@ -97,11 +160,19 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
     [ObservableProperty] private string _compileAuthor = string.Empty;
     [ObservableProperty] private string _compilePublisher = string.Empty;
     [ObservableProperty] private string _compileIsbn = string.Empty;
+    [ObservableProperty] private string _compileLanguage = "en";
+    [ObservableProperty] private string _compileCopyrightYear = DateTime.Now.Year.ToString(CultureInfo.InvariantCulture);
     [ObservableProperty] private string _compileDedication = string.Empty;
+    [ObservableProperty] private string _compileEpigraph = string.Empty;
+    [ObservableProperty] private string _compileAcknowledgements = string.Empty;
+    [ObservableProperty] private string _compileAboutAuthor = string.Empty;
     [ObservableProperty] private string _compileTheme = "Classic Literary";
     [ObservableProperty] private string _compileTrimSize = "6x9";
+    [ObservableProperty] private string _compileSceneBreak = "✦  ✦  ✦";
     [ObservableProperty] private bool _compileDropCaps = true;
-    [ObservableProperty] private string _compileStatusText = "Ready to compile validated EPUB 3.0, KDP Print Paperback PDF, or Agent Shunn .docx.";
+    [ObservableProperty] private bool _compileIncludeToc = true;
+    [ObservableProperty] private string _compileCoverImagePath = string.Empty;
+    [ObservableProperty] private string _compileStatusText = "Ready to compile validated EPUB 3.0, KDP Print Paperback PDF, Agent Shunn .docx, Markdown, or Plain Text.";
     [ObservableProperty] private string _statusMessage = "Author Studio active";
 
     public AuthorStudioViewModel(
@@ -125,18 +196,21 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
         LoadFromBook();
     }
 
-    public ObservableCollection<BookSceneNode> BinderNodes { get; } = [];
+    public ObservableCollection<BinderNodeRow> BinderRows { get; } = [];
+    public ObservableCollection<BookSceneNode> AllActiveScenes { get; } = [];
     public ObservableCollection<BookSceneNode> CorkboardCards { get; } = [];
     public ObservableCollection<BookSceneNode> ResearchLinks { get; } = [];
     public ObservableCollection<BookSceneNode> TrashedNodes { get; } = [];
     public ObservableCollection<BookSnapshot> SelectedSnapshots { get; } = [];
     public ObservableCollection<StoryEntity> Entities { get; } = [];
     public ObservableCollection<StoryRelation> Relations { get; } = [];
+    public ObservableCollection<StoryRelationRow> SelectedEntityRelations { get; } = [];
     public ObservableCollection<EntityMention> EntityMentions { get; } = [];
-    public ObservableCollection<PlotBeat> PlotBeats { get; } = [];
+    public ObservableCollection<PlotBeatRow> PlotBeats { get; } = [];
     public ObservableCollection<TimelineWarning> TimelineWarnings { get; } = [];
     public ObservableCollection<ProseIssue> ProseIssues { get; } = [];
     public ObservableCollection<WordFrequencyItem> TopOverusedWords { get; } = [];
+    public ObservableCollection<ManuscriptSearchHit> ManuscriptSearchHits { get; } = [];
 
     public bool IsDraftTab => ActiveTab == AuthorWorkspaceTab.Draft;
     public bool IsCorkboardTab => ActiveTab == AuthorWorkspaceTab.Corkboard;
@@ -147,6 +221,10 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
     public bool HasSelectedScene => SelectedNode is { Kind: not BookNodeKind.Chapter };
     public bool HasTrashedNodes => TrashedNodes.Count > 0;
     public bool HasTimelineWarnings => TimelineWarnings.Count > 0;
+    public bool HasScriveningsBanner => !string.IsNullOrEmpty(ScriveningsBannerText);
+    public bool HasCoverImage => !string.IsNullOrWhiteSpace(CompileCoverImagePath);
+    public string CoverImageLabel => HasCoverImage ? Path.GetFileName(CompileCoverImagePath) : "No cover image selected";
+    public string? SelectedEntityId => SelectedEntity?.Id;
     public IReadOnlyList<SentenceLengthPoint>? PacingPoints => Diagnostics?.PacingPoints;
 
     public string FocusCanvasBgHex => SelectedFocusTheme switch
@@ -158,6 +236,10 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
     };
 
     public string FocusCanvasFgHex => SelectedFocusTheme is "Ivory Paper" or "Sepia Manuscript" ? "#1C1917" : "#E2E8F0";
+
+    public void RefreshAll() => LoadFromBook();
+
+    public void FlushPendingEditsToBook() => SyncCompileFieldsToBook();
 
     partial void OnSelectedFocusThemeChanged(string value)
     {
@@ -175,16 +257,33 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
             CompileAuthor = Book.Compile.AuthorName;
             CompilePublisher = Book.Compile.Publisher;
             CompileIsbn = Book.Compile.Isbn;
+            CompileLanguage = Book.Compile.Language;
+            CompileCopyrightYear = Book.Compile.CopyrightYear;
             CompileDedication = Book.Compile.Dedication;
+            CompileEpigraph = Book.Compile.Epigraph;
+            CompileAcknowledgements = Book.Compile.Acknowledgements;
+            CompileAboutAuthor = Book.Compile.AboutAuthor;
             CompileTheme = Book.Compile.ThemeName;
             CompileTrimSize = Book.Compile.TrimSize;
+            CompileSceneBreak = Book.Compile.SceneBreakOrnament;
             CompileDropCaps = Book.Compile.UseDropCaps;
+            CompileIncludeToc = Book.Compile.IncludeToc;
+            CompileCoverImagePath = Book.Compile.CoverImagePath ?? string.Empty;
+
+            GoalManuscriptTargetText = Book.Goals.ManuscriptTargetWords.ToString(CultureInfo.InvariantCulture);
+            GoalDailyTargetText = Book.Goals.DailyTargetWords.ToString(CultureInfo.InvariantCulture);
+            GoalDeadlineIso = Book.Goals.DeadlineIso;
+
             RefreshCollections();
-            SelectedNode = BinderNodes.FirstOrDefault(n => n.Kind == BookNodeKind.Scene) ?? BinderNodes.FirstOrDefault();
+            var initial = BinderRows.FirstOrDefault(r => r.Node.Kind == BookNodeKind.Scene) ?? BinderRows.FirstOrDefault();
+            SelectedBinderRow = initial;
+            SelectedNode = initial?.Node;
             SelectedEntity = Entities.FirstOrDefault();
         }
         finally { _syncing = false; }
 
+        OnPropertyChanged(nameof(HasCoverImage));
+        OnPropertyChanged(nameof(CoverImageLabel));
         SyncSelectedNodeToEditor();
         SyncSelectedEntityToFields();
         RefreshGoals();
@@ -193,38 +292,100 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
 
     private void RefreshCollections()
     {
-        BinderNodes.Clear();
+        var prevNodeId = SelectedNode?.Id;
+        var prevEntityId = SelectedEntity?.Id;
+
+        BinderRows.Clear();
+        AllActiveScenes.Clear();
         CorkboardCards.Clear();
         ResearchLinks.Clear();
         TrashedNodes.Clear();
+
+        var search = CorkboardSearchText?.Trim() ?? string.Empty;
         foreach (var n in Book.Nodes)
         {
             if (n.IsTrashed) { TrashedNodes.Add(n); continue; }
             if (n.Kind == BookNodeKind.ResearchLink) { ResearchLinks.Add(n); continue; }
-            BinderNodes.Add(n);
+
+            var isChap = n.Kind == BookNodeKind.Chapter;
+            var isSub = n.Kind == BookNodeKind.Scene && !string.IsNullOrEmpty(n.ParentId);
+            var barColor = ParseBrush(n.LabelColorHex, "#6366F1");
+            var statusColor = ParseBrush(n.StatusColorHex, "#2DD4BF");
+            var row = new BinderNodeRow(
+                n,
+                Book.GetNodeDisplayWords(n),
+                new Thickness(isSub ? 14 : 2, 1, 2, 1),
+                isChap ? FontWeight.SemiBold : FontWeight.Normal,
+                barColor,
+                statusColor,
+                n.KindBadge);
+            BinderRows.Add(row);
+
             if (n.Kind is BookNodeKind.Scene or BookNodeKind.FrontMatter or BookNodeKind.BackMatter)
-                CorkboardCards.Add(n);
+            {
+                AllActiveScenes.Add(n);
+                var statusMatch = string.Equals(CorkboardFilterStatus, "All", StringComparison.OrdinalIgnoreCase) ||
+                                  string.Equals(n.Status.ToString(), CorkboardFilterStatus, StringComparison.OrdinalIgnoreCase);
+                var textMatch = string.IsNullOrEmpty(search) ||
+                                n.Title.Contains(search, StringComparison.OrdinalIgnoreCase) ||
+                                n.Synopsis.Contains(search, StringComparison.OrdinalIgnoreCase) ||
+                                n.PovCharacter.Contains(search, StringComparison.OrdinalIgnoreCase);
+                if (statusMatch && textMatch)
+                    CorkboardCards.Add(n);
+            }
         }
+
+        if (prevNodeId is not null)
+            SelectedBinderRow = BinderRows.FirstOrDefault(r => string.Equals(r.Node.Id, prevNodeId, StringComparison.Ordinal));
 
         Entities.Clear();
         foreach (var e in Book.Entities) Entities.Add(e);
+        if (prevEntityId is not null)
+            SelectedEntity = Entities.FirstOrDefault(e => string.Equals(e.Id, prevEntityId, StringComparison.Ordinal));
+
         Relations.Clear();
         foreach (var r in Book.Relations) Relations.Add(r);
+
+        var sceneTitleById = Book.Nodes.ToDictionary(n => n.Id, n => n.Title, StringComparer.Ordinal);
         PlotBeats.Clear();
-        foreach (var b in Book.PlotBeats.OrderBy(x => x.ChapterIndex).ThenBy(x => x.Plotline)) PlotBeats.Add(b);
+        foreach (var b in Book.PlotBeats.OrderBy(x => x.ChapterIndex).ThenBy(x => x.Plotline))
+        {
+            var linkedTitle = !string.IsNullOrEmpty(b.LinkedSceneId) && sceneTitleById.TryGetValue(b.LinkedSceneId, out var t) ? t : string.Empty;
+            PlotBeats.Add(new PlotBeatRow(b, ParseBrush(b.ColorHex, "#2DD4BF"), linkedTitle));
+        }
+
         TimelineWarnings.Clear();
         foreach (var w in Book.DetectTimelineConflicts()) TimelineWarnings.Add(w);
 
         OnPropertyChanged(nameof(HasTrashedNodes));
         OnPropertyChanged(nameof(HasTimelineWarnings));
+        RefreshSelectedEntityRelations();
         WebRenderVersion++;
+    }
+
+    private static SolidColorBrush ParseBrush(string? hex, string fallback)
+    {
+        if (!string.IsNullOrWhiteSpace(hex) && Color.TryParse(hex, out var c))
+            return new SolidColorBrush(c);
+        return new SolidColorBrush(Color.Parse(fallback));
+    }
+
+    partial void OnSelectedBinderRowChanged(BinderNodeRow? value)
+    {
+        if (value is not null && !ReferenceEquals(SelectedNode, value.Node))
+            SelectedNode = value.Node;
     }
 
     partial void OnSelectedNodeChanged(BookSceneNode? value)
     {
+        if (value is not null && (SelectedBinderRow is null || !ReferenceEquals(SelectedBinderRow.Node, value)))
+            SelectedBinderRow = BinderRows.FirstOrDefault(r => ReferenceEquals(r.Node, value));
         OnPropertyChanged(nameof(HasSelectedScene));
         SyncSelectedNodeToEditor();
     }
+
+    partial void OnCorkboardSearchTextChanged(string value) { if (!_syncing) RefreshCollections(); }
+    partial void OnCorkboardFilterStatusChanged(string value) { if (!_syncing) RefreshCollections(); }
 
     private void SyncSelectedNodeToEditor()
     {
@@ -235,7 +396,10 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
             if (n is null)
             {
                 EditorTitle = EditorContent = EditorSynopsis = EditorPov = EditorLocation = EditorStoryDate = EditorNotes = string.Empty;
+                ScriveningsBannerText = string.Empty;
+                _activeScriveningsScenes.Clear();
                 SelectedSnapshots.Clear();
+                UpdateSceneTargetProgress(null);
                 return;
             }
             EditorTitle = n.Title;
@@ -245,21 +409,46 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
             EditorStoryDate = n.StoryDate;
             EditorNotes = n.Notes;
             EditorStatus = n.Status.ToString();
+            EditorLabelColorHex = n.LabelColorHex;
+            EditorTargetWordsText = n.TargetWords.ToString(CultureInfo.InvariantCulture);
 
-            if (IsScriveningsMode && n.Kind == BookNodeKind.Chapter)
+            if (IsScriveningsMode)
             {
-                var childScenes = Book.Nodes.Where(x => !x.IsTrashed && x.ParentId == n.Id && x.Kind == BookNodeKind.Scene);
-                EditorContent = string.Join("\n\n─── ✦ ───\n\n", childScenes.Select(s => $"## {s.Title}\n\n{s.Content}"));
+                var chap = Book.FindContainingChapter(n);
+                var scenes = chap is not null ? Book.GetChapterScenes(chap) : Book.ActiveScenes.ToList();
+                _activeScriveningsScenes = scenes;
+                ScriveningsBannerText = chap is not null
+                    ? $"SCRIVENINGS · {chap.Title} ({scenes.Count} scenes — keep '### Scene Title' markers to edit continuously)"
+                    : $"SCRIVENINGS · Full Manuscript ({scenes.Count} scenes)";
+                EditorContent = string.Join("\n\n", scenes.Select(s => $"### {s.Title}\n\n{s.Content.Trim()}"));
             }
             else
             {
+                _activeScriveningsScenes.Clear();
+                ScriveningsBannerText = string.Empty;
                 EditorContent = n.Content;
             }
 
             SelectedSnapshots.Clear();
             foreach (var sn in n.Snapshots) SelectedSnapshots.Add(sn);
+            UpdateSceneTargetProgress(n);
         }
         finally { _syncing = false; }
+        OnPropertyChanged(nameof(HasScriveningsBanner));
+    }
+
+    private void UpdateSceneTargetProgress(BookSceneNode? n)
+    {
+        if (n is null)
+        {
+            SceneTargetProgress = 0;
+            SceneTargetSummary = string.Empty;
+            return;
+        }
+        var words = Book.GetNodeDisplayWords(n);
+        var target = Math.Max(100, n.TargetWords);
+        SceneTargetProgress = Math.Min(100.0, Math.Round(words * 100.0 / target, 1));
+        SceneTargetSummary = string.Create(CultureInfo.InvariantCulture, $"{words:N0} / {target:N0} words ({SceneTargetProgress:0}%)");
     }
 
     partial void OnIsScriveningsModeChanged(bool value) => SyncSelectedNodeToEditor();
@@ -274,13 +463,49 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
 
     partial void OnEditorContentChanged(string value)
     {
-        if (_syncing || SelectedNode is null || (IsScriveningsMode && SelectedNode.Kind == BookNodeKind.Chapter)) return;
-        SelectedNode.Content = value ?? string.Empty;
+        if (_syncing || SelectedNode is null) return;
+        if (IsScriveningsMode && _activeScriveningsScenes.Count > 0)
+        {
+            ApplyScriveningsEditBack(value ?? string.Empty);
+        }
+        else
+        {
+            SelectedNode.Content = value ?? string.Empty;
+        }
         var total = Book.TotalManuscriptWords;
         if (total > _lastTrackedWords) Book.Goals.RecordSessionWords(total - _lastTrackedWords);
         _lastTrackedWords = total;
+        UpdateSceneTargetProgress(SelectedNode);
+        RefreshBinderWordCounts();
         RefreshGoals();
         NotifyBookChanged();
+    }
+
+    private void ApplyScriveningsEditBack(string composite)
+    {
+        var normalized = composite.Replace("\r\n", "\n", StringComparison.Ordinal);
+        var parts = System.Text.RegularExpressions.Regex.Split(normalized, @"(?m)^###\s+(.+?)\s*$");
+        // parts[0] is preamble before first ###; then pairs (title, body)
+        var sceneIndex = 0;
+        for (var i = 1; i + 1 < parts.Length && sceneIndex < _activeScriveningsScenes.Count; i += 2)
+        {
+            var body = parts[i + 1].Trim();
+            _activeScriveningsScenes[sceneIndex].Content = body;
+            sceneIndex++;
+        }
+        if (sceneIndex == 0 && _activeScriveningsScenes.Count == 1)
+            _activeScriveningsScenes[0].Content = normalized.Trim();
+    }
+
+    private void RefreshBinderWordCounts()
+    {
+        for (var i = 0; i < BinderRows.Count; i++)
+        {
+            var r = BinderRows[i];
+            var w = Book.GetNodeDisplayWords(r.Node);
+            if (w != r.DisplayWords)
+                BinderRows[i] = r with { DisplayWords = w };
+        }
     }
 
     partial void OnEditorSynopsisChanged(string value) { if (!_syncing && SelectedNode is not null) { SelectedNode.Synopsis = value ?? string.Empty; NotifyBookChanged(); } }
@@ -306,8 +531,43 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
             NotifyBookChanged();
         }
     }
+    partial void OnEditorLabelColorHexChanged(string value)
+    {
+        if (_syncing || SelectedNode is null || string.IsNullOrWhiteSpace(value)) return;
+        SelectedNode.LabelColorHex = value;
+        RefreshCollections();
+        NotifyBookChanged();
+    }
+    partial void OnEditorTargetWordsTextChanged(string value)
+    {
+        if (_syncing || SelectedNode is null) return;
+        if (int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var target) && target >= 50)
+        {
+            SelectedNode.TargetWords = target;
+            UpdateSceneTargetProgress(SelectedNode);
+            NotifyBookChanged();
+        }
+    }
 
-    partial void OnSelectedEntityChanged(StoryEntity? value) => SyncSelectedEntityToFields();
+    [RelayCommand]
+    public void SetSceneLabelColor(string? hex)
+    {
+        if (!string.IsNullOrWhiteSpace(hex)) EditorLabelColorHex = hex;
+    }
+
+    // --- Story Bible Binding & CRUD ---
+    partial void OnSelectedEntityChanged(StoryEntity? value)
+    {
+        OnPropertyChanged(nameof(SelectedEntityId));
+        SyncSelectedEntityToFields();
+        WebRenderVersion++;
+    }
+
+    public void SelectEntityById(string entityId)
+    {
+        var ent = Entities.FirstOrDefault(e => string.Equals(e.Id, entityId, StringComparison.Ordinal));
+        if (ent is not null) SelectedEntity = ent;
+    }
 
     private void SyncSelectedEntityToFields()
     {
@@ -316,24 +576,140 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
         {
             var e = SelectedEntity;
             EntityName = e?.Name ?? string.Empty;
+            EntityKind = e?.Kind.ToString() ?? "Character";
+            EntityColorHex = e?.ColorHex ?? "#2DD4BF";
             EntityRole = e?.Role ?? string.Empty;
             EntityAliases = e?.Aliases ?? string.Empty;
             EntitySummary = e?.Summary ?? string.Empty;
             EntityTraits = e?.Traits ?? string.Empty;
             EntityArc = e?.ArcNotes ?? string.Empty;
-            EntityMentions.Clear();
-            if (e is not null)
-                foreach (var m in Book.FindEntityMentions(e)) EntityMentions.Add(m);
+            RefreshEntityMentions();
+            RefreshSelectedEntityRelations();
         }
         finally { _syncing = false; }
     }
 
-    partial void OnEntityNameChanged(string value) { if (!_syncing && SelectedEntity is not null) { SelectedEntity.Name = value ?? string.Empty; WebRenderVersion++; NotifyBookChanged(); } }
-    partial void OnEntityRoleChanged(string value) { if (!_syncing && SelectedEntity is not null) { SelectedEntity.Role = value ?? string.Empty; NotifyBookChanged(); } }
-    partial void OnEntityAliasesChanged(string value) { if (!_syncing && SelectedEntity is not null) { SelectedEntity.Aliases = value ?? string.Empty; NotifyBookChanged(); } }
+    private void RefreshEntityMentions()
+    {
+        EntityMentions.Clear();
+        if (SelectedEntity is not null)
+            foreach (var m in Book.FindEntityMentions(SelectedEntity)) EntityMentions.Add(m);
+    }
+
+    private void RefreshSelectedEntityRelations()
+    {
+        SelectedEntityRelations.Clear();
+        if (SelectedEntity is null) return;
+        var byId = Book.Entities.ToDictionary(e => e.Id, e => e.Name, StringComparer.Ordinal);
+        foreach (var r in Book.Relations)
+        {
+            if (string.Equals(r.SourceEntityId, SelectedEntity.Id, StringComparison.Ordinal))
+            {
+                var targetName = byId.GetValueOrDefault(r.TargetEntityId, "Unknown");
+                SelectedEntityRelations.Add(new StoryRelationRow(r.Id, "→", targetName, r.Label));
+            }
+            else if (string.Equals(r.TargetEntityId, SelectedEntity.Id, StringComparison.Ordinal))
+            {
+                var srcName = byId.GetValueOrDefault(r.SourceEntityId, "Unknown");
+                SelectedEntityRelations.Add(new StoryRelationRow(r.Id, "←", srcName, r.Label));
+            }
+        }
+    }
+
+    partial void OnEntityNameChanged(string value)
+    {
+        if (_syncing || SelectedEntity is null) return;
+        SelectedEntity.Name = value ?? string.Empty;
+        RefreshEntityListItem();
+        RefreshEntityMentions();
+        WebRenderVersion++;
+        NotifyBookChanged();
+    }
+    partial void OnEntityKindChanged(string value)
+    {
+        if (_syncing || SelectedEntity is null) return;
+        if (Enum.TryParse<StoryEntityKind>(value, true, out var k))
+        {
+            SelectedEntity.Kind = k;
+            NotifyBookChanged();
+        }
+    }
+    partial void OnEntityColorHexChanged(string value)
+    {
+        if (_syncing || SelectedEntity is null || string.IsNullOrWhiteSpace(value)) return;
+        SelectedEntity.ColorHex = value;
+        WebRenderVersion++;
+        NotifyBookChanged();
+    }
+    partial void OnEntityRoleChanged(string value)
+    {
+        if (_syncing || SelectedEntity is null) return;
+        SelectedEntity.Role = value ?? string.Empty;
+        RefreshEntityListItem();
+        NotifyBookChanged();
+    }
+    partial void OnEntityAliasesChanged(string value)
+    {
+        if (_syncing || SelectedEntity is null) return;
+        SelectedEntity.Aliases = value ?? string.Empty;
+        RefreshEntityMentions();
+        NotifyBookChanged();
+    }
     partial void OnEntitySummaryChanged(string value) { if (!_syncing && SelectedEntity is not null) { SelectedEntity.Summary = value ?? string.Empty; NotifyBookChanged(); } }
     partial void OnEntityTraitsChanged(string value) { if (!_syncing && SelectedEntity is not null) { SelectedEntity.Traits = value ?? string.Empty; NotifyBookChanged(); } }
     partial void OnEntityArcChanged(string value) { if (!_syncing && SelectedEntity is not null) { SelectedEntity.ArcNotes = value ?? string.Empty; NotifyBookChanged(); } }
+
+    [RelayCommand]
+    public void SetEntityColor(string? hex)
+    {
+        if (!string.IsNullOrWhiteSpace(hex)) EntityColorHex = hex;
+    }
+
+    private void RefreshEntityListItem()
+    {
+        if (SelectedEntity is null) return;
+        var idx = Entities.IndexOf(SelectedEntity);
+        if (idx >= 0)
+        {
+            var e = SelectedEntity;
+            _syncing = true;
+            Entities.RemoveAt(idx);
+            Entities.Insert(idx, e);
+            SelectedEntity = e;
+            _syncing = false;
+        }
+    }
+
+    // --- Compile Settings Auto-Sync (never lost on Ctrl+S!) ---
+    private void OnCompileFieldMutated()
+    {
+        if (_syncing) return;
+        SyncCompileFieldsToBook();
+        NotifyBookChanged();
+    }
+
+    partial void OnCompileTitleChanged(string value) => OnCompileFieldMutated();
+    partial void OnCompileSubtitleChanged(string value) => OnCompileFieldMutated();
+    partial void OnCompileAuthorChanged(string value) => OnCompileFieldMutated();
+    partial void OnCompilePublisherChanged(string value) => OnCompileFieldMutated();
+    partial void OnCompileIsbnChanged(string value) => OnCompileFieldMutated();
+    partial void OnCompileLanguageChanged(string value) => OnCompileFieldMutated();
+    partial void OnCompileCopyrightYearChanged(string value) => OnCompileFieldMutated();
+    partial void OnCompileDedicationChanged(string value) => OnCompileFieldMutated();
+    partial void OnCompileEpigraphChanged(string value) => OnCompileFieldMutated();
+    partial void OnCompileAcknowledgementsChanged(string value) => OnCompileFieldMutated();
+    partial void OnCompileAboutAuthorChanged(string value) => OnCompileFieldMutated();
+    partial void OnCompileThemeChanged(string value) => OnCompileFieldMutated();
+    partial void OnCompileTrimSizeChanged(string value) => OnCompileFieldMutated();
+    partial void OnCompileSceneBreakChanged(string value) => OnCompileFieldMutated();
+    partial void OnCompileDropCapsChanged(bool value) => OnCompileFieldMutated();
+    partial void OnCompileIncludeTocChanged(bool value) => OnCompileFieldMutated();
+    partial void OnCompileCoverImagePathChanged(string value)
+    {
+        OnPropertyChanged(nameof(HasCoverImage));
+        OnPropertyChanged(nameof(CoverImageLabel));
+        OnCompileFieldMutated();
+    }
 
     private void SyncCompileFieldsToBook()
     {
@@ -342,20 +718,55 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
         Book.Compile.AuthorName = CompileAuthor ?? string.Empty;
         Book.Compile.Publisher = CompilePublisher ?? string.Empty;
         Book.Compile.Isbn = CompileIsbn ?? string.Empty;
+        Book.Compile.Language = string.IsNullOrWhiteSpace(CompileLanguage) ? "en" : CompileLanguage.Trim();
+        Book.Compile.CopyrightYear = string.IsNullOrWhiteSpace(CompileCopyrightYear) ? DateTime.Now.Year.ToString(CultureInfo.InvariantCulture) : CompileCopyrightYear.Trim();
         Book.Compile.Dedication = CompileDedication ?? string.Empty;
+        Book.Compile.Epigraph = CompileEpigraph ?? string.Empty;
+        Book.Compile.Acknowledgements = CompileAcknowledgements ?? string.Empty;
+        Book.Compile.AboutAuthor = CompileAboutAuthor ?? string.Empty;
         Book.Compile.ThemeName = CompileTheme;
         Book.Compile.TrimSize = CompileTrimSize;
+        Book.Compile.SceneBreakOrnament = string.IsNullOrWhiteSpace(CompileSceneBreak) ? "✦  ✦  ✦" : CompileSceneBreak;
         Book.Compile.UseDropCaps = CompileDropCaps;
+        Book.Compile.IncludeToc = CompileIncludeToc;
+        Book.Compile.CoverImagePath = string.IsNullOrWhiteSpace(CompileCoverImagePath) ? null : CompileCoverImagePath.Trim();
+    }
+
+    // --- Writing Goals ---
+    [RelayCommand]
+    public void ApplyGoals()
+    {
+        if (int.TryParse(GoalManuscriptTargetText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var mt) && mt >= 500)
+            Book.Goals.ManuscriptTargetWords = mt;
+        if (int.TryParse(GoalDailyTargetText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var dt) && dt >= 50)
+            Book.Goals.DailyTargetWords = dt;
+        if (!string.IsNullOrWhiteSpace(GoalDeadlineIso))
+            Book.Goals.DeadlineIso = GoalDeadlineIso.Trim();
+        RefreshGoals();
+        NotifyBookChanged();
     }
 
     private void RefreshGoals()
     {
         var total = Book.TotalManuscriptWords;
-        var target = Math.Max(1000, Book.Goals.ManuscriptTargetWords);
+        var target = Math.Max(500, Book.Goals.ManuscriptTargetWords);
         var pct = Math.Min(100, (int)Math.Round(total * 100.0 / target));
+        ManuscriptGoalPercent = pct;
         GoalProgressText = string.Create(CultureInfo.InvariantCulture, $"{total:N0} / {target:N0} words ({pct}%) · Today: {Book.Goals.TodayWords:N0}/{Book.Goals.DailyTargetWords:N0}");
         var streak = Book.Goals.ComputeStreakDays();
         StreakText = streak == 1 ? "1-day streak" : string.Create(CultureInfo.InvariantCulture, $"{streak}-day streak");
+
+        if (DateOnly.TryParse(Book.Goals.DeadlineIso, CultureInfo.InvariantCulture, DateTimeStyles.None, out var due))
+        {
+            var daysLeft = Math.Max(1, due.DayNumber - DateOnly.FromDateTime(DateTime.Today).DayNumber);
+            var remaining = Math.Max(0, target - total);
+            var perDay = (int)Math.Ceiling(remaining / (double)daysLeft);
+            GoalPaceHintText = string.Create(CultureInfo.InvariantCulture, $"{daysLeft} days left · Need ~{perDay:N0} words/day to finish by {due:yyyy-MM-dd}");
+        }
+        else
+        {
+            GoalPaceHintText = "Set a YYYY-MM-DD deadline to calculate required daily pace.";
+        }
     }
 
     private void NotifyBookChanged()
@@ -364,14 +775,71 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
         _onProjectMutated();
     }
 
+    // --- Global Manuscript Search & Replace ---
+    [RelayCommand]
+    public void OpenManuscriptFind()
+    {
+        ActiveTab = AuthorWorkspaceTab.Draft;
+        IsManuscriptFindOpen = true;
+    }
+
+    [RelayCommand]
+    public void CloseManuscriptFind()
+    {
+        IsManuscriptFindOpen = false;
+        ManuscriptSearchHits.Clear();
+        ManuscriptFindStatus = string.Empty;
+    }
+
+    [RelayCommand]
+    public void RunManuscriptSearch()
+    {
+        ManuscriptSearchHits.Clear();
+        if (string.IsNullOrWhiteSpace(ManuscriptFindQuery))
+        {
+            ManuscriptFindStatus = string.Empty;
+            return;
+        }
+        var hits = Book.SearchManuscript(ManuscriptFindQuery, ManuscriptFindMatchCase);
+        foreach (var h in hits) ManuscriptSearchHits.Add(h);
+        ManuscriptFindStatus = string.Create(CultureInfo.InvariantCulture, $"{hits.Count} match{(hits.Count == 1 ? "" : "es")} across manuscript");
+    }
+
+    [RelayCommand]
+    public void ReplaceAllInManuscript()
+    {
+        if (string.IsNullOrEmpty(ManuscriptFindQuery)) return;
+        var count = Book.ReplaceAllInManuscript(ManuscriptFindQuery, ManuscriptReplaceQuery ?? string.Empty, ManuscriptFindMatchCase);
+        SyncSelectedNodeToEditor();
+        RefreshCollections();
+        RefreshGoals();
+        NotifyBookChanged();
+        RunManuscriptSearch();
+        ManuscriptFindStatus = string.Create(CultureInfo.InvariantCulture, $"Replaced {count} occurrence{(count == 1 ? "" : "s")} across manuscript");
+    }
+
+    public void JumpToSceneById(string sceneId)
+    {
+        if (string.IsNullOrWhiteSpace(sceneId)) return;
+        var target = Book.Nodes.FirstOrDefault(n => !n.IsTrashed && string.Equals(n.Id, sceneId, StringComparison.Ordinal));
+        if (target is not null)
+        {
+            IsScriveningsMode = false;
+            SelectedNode = target;
+            ActiveTab = AuthorWorkspaceTab.Draft;
+        }
+    }
+
     // --- Tab Switching ---
-    [RelayCommand] public void SetTab(string tabName)
+    [RelayCommand]
+    public void SetTab(string tabName)
     {
         if (Enum.TryParse<AuthorWorkspaceTab>(tabName, true, out var parsed))
         {
             ActiveTab = parsed;
             if (parsed == AuthorWorkspaceTab.ProseEdit) RunProseAnalysis();
             if (parsed == AuthorWorkspaceTab.StoryBible) SyncSelectedEntityToFields();
+            if (parsed == AuthorWorkspaceTab.Corkboard) RefreshCollections();
         }
     }
 
@@ -384,6 +852,7 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
         _session.Book = Book;
         _lastTrackedWords = Book.TotalManuscriptWords;
         LoadFromBook();
+        NotifyBookChanged();
         StatusMessage = "Loaded sample novel 'The Glass Meridian'";
     }
 
@@ -404,11 +873,46 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
     [RelayCommand]
     public void AddScene()
     {
-        var parentCh = SelectedNode?.Kind == BookNodeKind.Chapter ? SelectedNode.Id : SelectedNode?.ParentId;
-        var sc = new BookSceneNode { ParentId = parentCh, Kind = BookNodeKind.Scene, Title = $"Scene {CorkboardCards.Count + 1}", Synopsis = "Scene summary..." };
-        Book.Nodes.Add(sc);
+        var parentCh = Book.FindContainingChapter(SelectedNode);
+        var sc = new BookSceneNode { ParentId = parentCh?.Id, Kind = BookNodeKind.Scene, Title = $"Scene {AllActiveScenes.Count + 1}", Synopsis = "Scene summary..." };
+        // Insert right after the active chapter's last scene instead of always at the end
+        if (parentCh is not null)
+        {
+            var lastIdx = Book.Nodes.IndexOf(parentCh);
+            for (var i = lastIdx + 1; i < Book.Nodes.Count; i++)
+            {
+                if (Book.Nodes[i].Kind == BookNodeKind.Chapter && !Book.Nodes[i].IsTrashed) break;
+                if (string.Equals(Book.Nodes[i].ParentId, parentCh.Id, StringComparison.Ordinal))
+                    lastIdx = i;
+            }
+            Book.Nodes.Insert(lastIdx + 1, sc);
+        }
+        else
+        {
+            Book.Nodes.Add(sc);
+        }
         RefreshCollections();
         SelectedNode = sc;
+        NotifyBookChanged();
+    }
+
+    [RelayCommand]
+    public void AddFrontMatter()
+    {
+        var fm = new BookSceneNode { Kind = BookNodeKind.FrontMatter, Title = "Prologue / Foreword", LabelColorHex = "#A855F7", Synopsis = "Front matter section." };
+        Book.Nodes.Insert(0, fm);
+        RefreshCollections();
+        SelectedNode = fm;
+        NotifyBookChanged();
+    }
+
+    [RelayCommand]
+    public void AddBackMatter()
+    {
+        var bm = new BookSceneNode { Kind = BookNodeKind.BackMatter, Title = "Epilogue / Appendix", LabelColorHex = "#A855F7", Synopsis = "Back matter section." };
+        Book.Nodes.Add(bm);
+        RefreshCollections();
+        SelectedNode = bm;
         NotifyBookChanged();
     }
 
@@ -421,8 +925,20 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
         if (SelectedNode is null) return;
         Book.TrashNode(SelectedNode.Id);
         RefreshCollections();
-        SelectedNode = BinderNodes.FirstOrDefault();
+        SelectedNode = BinderRows.FirstOrDefault()?.Node;
         NotifyBookChanged();
+    }
+
+    [RelayCommand]
+    public void EmptyTrash()
+    {
+        var removed = Book.EmptyTrash();
+        if (removed > 0)
+        {
+            RefreshCollections();
+            NotifyBookChanged();
+            StatusMessage = $"Permanently deleted {removed} trashed item(s)";
+        }
     }
 
     public void RestoreTrashedNode(string nodeId)
@@ -434,8 +950,31 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
 
     public void OpenCardInDraft(BookSceneNode card)
     {
+        IsScriveningsMode = false;
         SelectedNode = card;
         ActiveTab = AuthorWorkspaceTab.Draft;
+    }
+
+    public void CycleCardStatus(BookSceneNode card)
+    {
+        card.Status = card.Status switch
+        {
+            SceneStatus.Outline => SceneStatus.FirstDraft,
+            SceneStatus.FirstDraft => SceneStatus.Revised,
+            SceneStatus.Revised => SceneStatus.Final,
+            _ => SceneStatus.Outline
+        };
+        RefreshCollections();
+        NotifyBookChanged();
+    }
+
+    public void MoveCard(BookSceneNode card, bool moveUp)
+    {
+        if (Book.MoveNode(card.Id, moveUp))
+        {
+            RefreshCollections();
+            NotifyBookChanged();
+        }
     }
 
     [RelayCommand]
@@ -457,7 +996,19 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
         if (Book.RestoreSnapshot(SelectedNode.Id, snapshotId))
         {
             SyncSelectedNodeToEditor();
+            RefreshBinderWordCounts();
+            RefreshGoals();
             StatusMessage = "Restored snapshot (previous draft auto-backed up).";
+            NotifyBookChanged();
+        }
+    }
+
+    public void DeleteSnapshot(string snapshotId)
+    {
+        if (SelectedNode is null) return;
+        if (Book.DeleteSnapshot(SelectedNode.Id, snapshotId))
+        {
+            SyncSelectedNodeToEditor();
             NotifyBookChanged();
         }
     }
@@ -478,6 +1029,15 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
         RefreshCollections();
         StatusMessage = $"Attached research file '{Path.GetFileName(path)}'";
         NotifyBookChanged();
+    }
+
+    public void RemoveResearchLink(string linkId)
+    {
+        if (Book.RemoveResearchLink(linkId))
+        {
+            RefreshCollections();
+            NotifyBookChanged();
+        }
     }
 
     public async Task OpenResearchLinkAsync(BookSceneNode link)
@@ -507,6 +1067,18 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
     }
 
     [RelayCommand]
+    public void DeleteSelectedEntity()
+    {
+        if (SelectedEntity is null) return;
+        if (Book.DeleteEntity(SelectedEntity.Id))
+        {
+            RefreshCollections();
+            SelectedEntity = Entities.FirstOrDefault();
+            NotifyBookChanged();
+        }
+    }
+
+    [RelayCommand]
     public void AddRelationship()
     {
         if (SelectedEntity is null || RelationTargetEntity is null || SelectedEntity.Id == RelationTargetEntity.Id) return;
@@ -516,11 +1088,16 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
         NotifyBookChanged();
     }
 
-    public void JumpToMentionScene(string sceneId)
+    public void DeleteRelationship(string relationId)
     {
-        var target = Book.Nodes.FirstOrDefault(n => string.Equals(n.Id, sceneId, StringComparison.Ordinal));
-        if (target is not null) { SelectedNode = target; ActiveTab = AuthorWorkspaceTab.Draft; }
+        if (Book.DeleteRelation(relationId))
+        {
+            RefreshCollections();
+            NotifyBookChanged();
+        }
     }
+
+    public void JumpToMentionScene(string sceneId) => JumpToSceneById(sceneId);
 
     [RelayCommand]
     public void ApplyBeatTemplate()
@@ -535,12 +1112,15 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
     public void AddPlotBeat()
     {
         if (string.IsNullOrWhiteSpace(NewBeatTitle)) return;
+        var ch = int.TryParse(NewBeatChapterText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedCh) ? Math.Max(1, parsedCh) : 1;
         Book.PlotBeats.Add(new PlotBeat
         {
             Plotline = string.IsNullOrWhiteSpace(NewBeatPlotline) ? "Main Plot" : NewBeatPlotline.Trim(),
-            ChapterIndex = Math.Max(1, NewBeatChapter),
+            ChapterIndex = ch,
             Title = NewBeatTitle.Trim(),
-            Description = NewBeatDesc?.Trim() ?? string.Empty
+            Description = NewBeatDesc?.Trim() ?? string.Empty,
+            LinkedSceneId = NewBeatLinkedScene?.Id,
+            ColorHex = "#6366F1"
         });
         NewBeatTitle = string.Empty;
         NewBeatDesc = string.Empty;
@@ -548,20 +1128,72 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
         NotifyBookChanged();
     }
 
+    public void DeletePlotBeat(string beatId)
+    {
+        if (Book.DeletePlotBeat(beatId))
+        {
+            RefreshCollections();
+            NotifyBookChanged();
+        }
+    }
+
     // --- Prose Diagnostics ---
+    partial void OnSelectedProseScopeChanged(string value) { if (!_syncing) RunProseAnalysis(); }
+    partial void OnSelectedProseCategoryChanged(string value) { if (!_syncing) ApplyProseCategoryFilter(); }
+
+    [RelayCommand]
+    public void SetProseCategory(string? cat)
+    {
+        if (!string.IsNullOrWhiteSpace(cat)) SelectedProseCategory = cat;
+    }
+
     [RelayCommand]
     public void RunProseAnalysis()
     {
-        var scenes = Book.ActiveScenes.Select(s => (s.Title, s.Content));
-        var report = ProseDiagnosticsEngine.Analyze(scenes);
+        ProseDiagnosticsReport report;
+        if (SelectedProseScope == "Current Scene" && SelectedNode is not null && SelectedNode.Kind != BookNodeKind.Chapter)
+            report = ProseDiagnosticsEngine.AnalyzeScene(SelectedNode);
+        else
+            report = ProseDiagnosticsEngine.AnalyzeBook(Book);
+
         Diagnostics = report;
-        ProseIssues.Clear();
-        foreach (var iss in report.Issues) ProseIssues.Add(iss);
         TopOverusedWords.Clear();
         foreach (var w in report.TopOverusedWords) TopOverusedWords.Add(w);
+
+        KpiGrade = string.Create(CultureInfo.InvariantCulture, $"Grade {report.FleschKincaidGrade:0.0}");
+        KpiGlue = string.Create(CultureInfo.InvariantCulture, $"{report.AvgGluePercent:0}%");
+        KpiDialogue = string.Create(CultureInfo.InvariantCulture, $"{report.DialoguePercent:0}%");
+        KpiPassive = report.PassiveVoiceCount.ToString(CultureInfo.InvariantCulture);
+        KpiAdverbs = report.AdverbCount.ToString(CultureInfo.InvariantCulture);
+        KpiFilter = report.FilterWordCount.ToString(CultureInfo.InvariantCulture);
+        KpiEchoes = report.EchoCount.ToString(CultureInfo.InvariantCulture);
+        KpiHard = (report.HardSentences + report.VeryHardSentences).ToString(CultureInfo.InvariantCulture);
+
         DiagnosticsHeadline = string.Create(CultureInfo.InvariantCulture,
-            $"Grade {report.FleschKincaidGrade:0.0} (Flesch {report.FleschReadingEase:0.0}) · Glue {report.AvgGluePercent:0}% · Dialogue {report.DialoguePercent:0}% · {report.PassiveVoiceCount} Passive · {report.AdverbCount} Adverbs · {report.EchoCount} Echoes");
+            $"{report.TotalWords:N0} words · {report.SentenceCount} sentences · Flesch {report.FleschReadingEase:0.0} · Avg {report.AvgWordsPerSentence:0.0} words/sent");
+        ApplyProseCategoryFilter();
         OnPropertyChanged(nameof(PacingPoints));
+    }
+
+    private void ApplyProseCategoryFilter()
+    {
+        ProseIssues.Clear();
+        if (Diagnostics is null) return;
+        foreach (var iss in Diagnostics.Issues)
+        {
+            var keep = SelectedProseCategory switch
+            {
+                "Sticky" => iss.Kind == ProseIssueKind.StickySentence,
+                "Passive" => iss.Kind == ProseIssueKind.PassiveVoice,
+                "Adverb" => iss.Kind == ProseIssueKind.Adverb,
+                "Filter" => iss.Kind == ProseIssueKind.FilterWord,
+                "Echo" => iss.Kind == ProseIssueKind.ProximityEcho,
+                "Long" => iss.Kind is ProseIssueKind.HardSentence or ProseIssueKind.VeryHardSentence,
+                "Dialogue" => iss.Kind == ProseIssueKind.DialogueTag,
+                _ => true
+            };
+            if (keep) ProseIssues.Add(iss);
+        }
     }
 
     // --- Writing Sprint Timer ---
@@ -614,12 +1246,23 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
 
     // --- 1-Click Book Compile ---
     [RelayCommand]
+    public async Task PickCoverImageAsync()
+    {
+        var path = await _fileDialogService.ShowOpenFileAsync([".png", ".jpg", ".jpeg"]);
+        if (!string.IsNullOrWhiteSpace(path) && File.Exists(path))
+            CompileCoverImagePath = path;
+    }
+
+    [RelayCommand]
+    public void ClearCoverImage() => CompileCoverImagePath = string.Empty;
+
+    [RelayCommand]
     public async Task SaveFbookAsync()
     {
         SyncCompileFieldsToBook();
         var dest = await _fileDialogService.ShowSaveFileAsync($"{Book.Title}.fbook", ".fbook");
         if (string.IsNullOrWhiteSpace(dest)) return;
-        await Task.Run(() => BookCompileEngine.SaveFbook(Book, dest));
+        await _session.SaveAsAsync(dest);
         CompileStatusText = $"Saved manuscript project → {Path.GetFileName(dest)}";
     }
 
@@ -648,11 +1291,32 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
     public async Task CompileShunnDocxAsync()
     {
         SyncCompileFieldsToBook();
-        var dest = await _fileDialogService.ShowSaveFileAsync($"{Book.Title}_AgentSubmission.docx", ".docx");
+        var dest = await _fileDialogService.ShowSaveFileAsync($"{Book.Title}_Agent_Shunn.docx", ".docx");
         if (string.IsNullOrWhiteSpace(dest)) return;
         await Task.Run(() => BookCompileEngine.CompileToShunnDocx(Book, dest));
-        CompileStatusText = $"Compiled Shunn Agent Manuscript (.docx) → {Path.GetFileName(dest)}";
+        CompileStatusText = $"Compiled Shunn Literary Agent manuscript → {Path.GetFileName(dest)}";
         if (_openFileInShell is not null) await _openFileInShell(dest);
+    }
+
+    [RelayCommand]
+    public async Task CompileMarkdownAsync()
+    {
+        SyncCompileFieldsToBook();
+        var dest = await _fileDialogService.ShowSaveFileAsync($"{Book.Title}.md", ".md");
+        if (string.IsNullOrWhiteSpace(dest)) return;
+        await Task.Run(() => BookCompileEngine.CompileToMarkdown(Book, dest));
+        CompileStatusText = $"Compiled Markdown manuscript → {Path.GetFileName(dest)}";
+        if (_openFileInShell is not null) await _openFileInShell(dest);
+    }
+
+    [RelayCommand]
+    public async Task CompilePlainTextAsync()
+    {
+        SyncCompileFieldsToBook();
+        var dest = await _fileDialogService.ShowSaveFileAsync($"{Book.Title}.txt", ".txt");
+        if (string.IsNullOrWhiteSpace(dest)) return;
+        await Task.Run(() => BookCompileEngine.CompileToPlainText(Book, dest));
+        CompileStatusText = $"Compiled Plain Text manuscript → {Path.GetFileName(dest)}";
     }
 
     public void Dispose()

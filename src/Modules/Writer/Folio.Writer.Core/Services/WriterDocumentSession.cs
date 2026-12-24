@@ -78,6 +78,8 @@ public sealed class WriterDocumentSession : IDocumentSession
     public WriterDocumentModel Model { get; }
     public BookProject? Book { get; set; }
     public bool StartInAuthorStudio { get; }
+    public bool IsInAuthorStudioMode { get; set; }
+    public Action? BeforePersistSync { get; set; }
     public string DefaultTitle { get; }
     public string SessionId { get; }
     public string ModuleId => WriterDocumentModule.Id;
@@ -99,42 +101,50 @@ public sealed class WriterDocumentSession : IDocumentSession
 
     public void ExecuteSnapshotCommand(string description, Action mutate)
     {
-        var before = Model.Blocks.Select(b => b.Clone()).ToList();
-        var beforeSpacing = Model.LineSpacing;
-        var beforeSetup = Model.PageSetup with { };
-        var beforeComments = Model.Comments.Select(c => c with { }).ToList();
-        var beforeFootnotes = Model.Footnotes.Select(f => f with { }).ToList();
+        var before = CreateSnapshot();
         mutate();
-        var after = Model.Blocks.Select(b => b.Clone()).ToList();
-        var afterSpacing = Model.LineSpacing;
-        var afterSetup = Model.PageSetup with { };
-        var afterComments = Model.Comments.Select(c => c with { }).ToList();
-        var afterFootnotes = Model.Footnotes.Select(f => f with { }).ToList();
+        var after = CreateSnapshot();
+
+        void Restore(WriterDocumentModel snap)
+        {
+            Model.Blocks.Clear();
+            Model.Blocks.AddRange(snap.Blocks.Select(b => b.Clone()));
+            Model.Comments.Clear();
+            Model.Comments.AddRange(snap.Comments.Select(c => c with { }));
+            Model.Footnotes.Clear();
+            Model.Footnotes.AddRange(snap.Footnotes.Select(f => f with { }));
+            Model.Endnotes.Clear();
+            Model.Endnotes.AddRange(snap.Endnotes.Select(e => e with { }));
+            Model.Citations.Clear();
+            Model.Citations.AddRange(snap.Citations.Select(c => c with { }));
+            Model.IndexEntries.Clear();
+            Model.IndexEntries.AddRange(snap.IndexEntries.Select(x => x with { }));
+            Model.LineSpacing = snap.LineSpacing;
+            Model.PageSetup = snap.PageSetup with { };
+            Model.HeaderText = snap.HeaderText;
+            Model.FooterText = snap.FooterText;
+            Model.ShowPageNumbers = snap.ShowPageNumbers;
+            Model.TrackChangesEnabled = snap.TrackChangesEnabled;
+            Model.IsReadOnlyProtected = snap.IsReadOnlyProtected;
+            Model.WatermarkText = snap.WatermarkText;
+            Model.DifferentFirstPageHeader = snap.DifferentFirstPageHeader;
+            Model.ShowLineNumbers = snap.ShowLineNumbers;
+            Model.ShowPageBorder = snap.ShowPageBorder;
+            Model.SmartTypographyEnabled = snap.SmartTypographyEnabled;
+            Model.PaperTint = snap.PaperTint;
+            Model.ThemeName = snap.ThemeName;
+        }
 
         CommandHistory.Execute(new DelegateWriterCommand(
             description,
             () =>
             {
-                Model.Blocks.Clear();
-                Model.Blocks.AddRange(after.Select(b => b.Clone()));
-                Model.Comments.Clear();
-                Model.Comments.AddRange(afterComments.Select(c => c with { }));
-                Model.Footnotes.Clear();
-                Model.Footnotes.AddRange(afterFootnotes.Select(f => f with { }));
-                Model.LineSpacing = afterSpacing;
-                Model.PageSetup = afterSetup with { };
+                Restore(after);
                 _mutationVersion++;
             },
             () =>
             {
-                Model.Blocks.Clear();
-                Model.Blocks.AddRange(before.Select(b => b.Clone()));
-                Model.Comments.Clear();
-                Model.Comments.AddRange(beforeComments.Select(c => c with { }));
-                Model.Footnotes.Clear();
-                Model.Footnotes.AddRange(beforeFootnotes.Select(f => f with { }));
-                Model.LineSpacing = beforeSpacing;
-                Model.PageSetup = beforeSetup with { };
+                Restore(before);
                 _mutationVersion--;
             },
             skipFirstExecute: true));
@@ -175,6 +185,7 @@ public sealed class WriterDocumentSession : IDocumentSession
 
     public Task SaveAsAsync(string destinationPath, CancellationToken cancellationToken = default)
     {
+        BeforePersistSync?.Invoke();
         var fullDest = Path.GetFullPath(destinationPath);
         var savedVersion = _mutationVersion;
         if (string.Equals(Path.GetExtension(fullDest), ".fbook", StringComparison.OrdinalIgnoreCase))
@@ -191,6 +202,9 @@ public sealed class WriterDocumentSession : IDocumentSession
             }, cancellationToken);
         }
 
+        if (IsInAuthorStudioMode && Book is not null)
+            Book.SyncToWriterDocument(Model);
+
         var snapshot = CreateSnapshot();
         snapshot.Title = Path.GetFileNameWithoutExtension(fullDest);
 
@@ -206,6 +220,9 @@ public sealed class WriterDocumentSession : IDocumentSession
 
     public Task ExportPdfAsync(string destinationPath, CancellationToken cancellationToken = default)
     {
+        BeforePersistSync?.Invoke();
+        if (IsInAuthorStudioMode && Book is not null)
+            Book.SyncToWriterDocument(Model);
         var snapshot = CreateSnapshot();
         var docTitle = Path.GetFileNameWithoutExtension(Title);
         return Task.Run(() => WriterToPdfConverter.ExportToPdf(snapshot, docTitle, destinationPath, cancellationToken), cancellationToken);
@@ -213,6 +230,9 @@ public sealed class WriterDocumentSession : IDocumentSession
 
     public Task ExportMarkdownAsync(string destinationPath, CancellationToken cancellationToken = default)
     {
+        BeforePersistSync?.Invoke();
+        if (IsInAuthorStudioMode && Book is not null)
+            Book.SyncToWriterDocument(Model);
         var snapshot = CreateSnapshot();
         return Task.Run(() => WriterToMarkdownConverter.ExportToMarkdown(snapshot, destinationPath), cancellationToken);
     }
@@ -282,6 +302,22 @@ public sealed class WriterDocumentModule : IDocumentModule
             var model = DocxSerializer.Load(fullPath);
             return new WriterDocumentSession(model, fullPath);
         }, cancellationToken);
+    }
+
+    public static WriterDocumentSession CreateNewBook()
+    {
+        var book = new BookProject
+        {
+            Title = "Untitled Book",
+            Compile = new BookCompileSettings { AuthorName = Environment.UserName }
+        };
+        var ch1 = new BookSceneNode { Kind = BookNodeKind.Chapter, Title = "Chapter 1", LabelColorHex = "#6366F1" };
+        var sc1 = new BookSceneNode { Kind = BookNodeKind.Scene, ParentId = ch1.Id, Title = "Opening Scene", LabelColorHex = "#3B82F6", TargetWords = 1500 };
+        book.Nodes.Add(ch1);
+        book.Nodes.Add(sc1);
+        var docModel = new WriterDocumentModel { Title = book.Title };
+        book.SyncToWriterDocument(docModel);
+        return new WriterDocumentSession(docModel, defaultTitle: "Untitled Book.fbook", bookProject: book, startInAuthorStudio: true);
     }
 
     public static WriterDocumentSession CreateSampleBook()

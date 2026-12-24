@@ -108,6 +108,79 @@ public sealed class WriterV9WordParityTests : IDisposable
         Assert.Contains(compared.Blocks[0].Runs, r => r.RevisionKind == WriterRevisionKind.Inserted && r.Text.Contains("red"));
     }
 
+    [Fact]
+    public void Docx_And_Pdf_RoundTrip_EndnoteAnchors_Callouts_DropCaps_2Col_Borders_LineNums_And_TableCells()
+    {
+        Directory.CreateDirectory(_tempDir);
+        var doc = new WriterDocumentModel
+        {
+            Title = "Full RoundTrip",
+            ShowPageNumbers = true,
+            ShowPageBorder = true,
+            ShowLineNumbers = true,
+            DifferentFirstPageHeader = true,
+            TrackChangesEnabled = true,
+            IsReadOnlyProtected = true,
+            WatermarkText = "DRAFT",
+            PaperTint = WriterPaperTint.Sepia,
+            PageSetup = new WriterPageSetup(WriterPaperSize.Letter, false, WriterMarginPreset.Normal, ColumnCount: 2, CustomMarginPoints: 64.0)
+        };
+        var pDrop = WriterBlock.Create(WriterBlockKind.Paragraph, "Once upon a time in a distributed system with rich text.");
+        pDrop.DropCap = true;
+        pDrop.ApplyInlineStyle(0, 4, r => r with { Bold = true });
+        pDrop.TransformTextPreservingRuns(t => WriterWordTools.ApplySmartTypography(t));
+        Assert.True(pDrop.HasRichRuns);
+
+        var callout = WriterBlock.Create(WriterBlockKind.Callout, "Watch out for clock skew across replicas.");
+        callout.CalloutTone = "Warning";
+
+        var tbl = WriterBlock.Create(WriterBlockKind.Table);
+        tbl.TableStripedRows = true;
+        tbl.TableRows = [["Metric", "Notes"], ["P99", "Line 1\nLine 2"], ["P50", "Teh fast path"]];
+
+        var b1 = WriterBlock.Create(WriterBlockKind.BulletItem, "Bullet one");
+        var n1 = WriterBlock.Create(WriterBlockKind.NumberedItem, "Number one");
+
+        doc.Blocks.AddRange([pDrop, callout, tbl, b1, n1]);
+        doc.Endnotes.Add(new WriterEndnote("en1", 1, pDrop.Id, "Anchored endnote reference."));
+        doc.IndexEntries.Add(new WriterIndexEntry("ix1", "Systems", pDrop.Id, "Distributed"));
+
+        // Table spell check detects misspelled word inside table cell
+        var spellIssues = WriterSpellChecker.CheckDocument(doc);
+        Assert.Contains(spellIssues, i => i.Word == "Teh" && i.TableRow == 2 && i.TableCol == 1);
+
+        // Index includes sub-term
+        var idx = WriterWordTools.BuildAlphabeticalIndex(doc);
+        Assert.Contains(idx, b => b.Text.StartsWith("Distributed", StringComparison.Ordinal) && b.IndentLevel == 1);
+
+        // Save & reload .docx verifying full OOXML fidelity
+        var docxPath = Path.Combine(_tempDir, "full_v91.docx");
+        DocxSerializer.Save(doc, docxPath);
+        var loaded = DocxSerializer.Load(docxPath);
+
+        Assert.Equal(2, loaded.PageSetup.ColumnCount);
+        Assert.True(loaded.DifferentFirstPageHeader);
+        Assert.True(loaded.ShowPageBorder);
+        Assert.True(loaded.ShowLineNumbers);
+        Assert.True(loaded.TrackChangesEnabled);
+        Assert.True(loaded.IsReadOnlyProtected);
+        Assert.Contains(loaded.Blocks, b => b.DropCap);
+        Assert.Contains(loaded.Blocks, b => b.Kind == WriterBlockKind.Callout && b.CalloutTone == "Warning");
+        Assert.Contains(loaded.Blocks, b => b.Kind == WriterBlockKind.BulletItem);
+        Assert.Contains(loaded.Blocks, b => b.Kind == WriterBlockKind.NumberedItem);
+        var loadedTable = loaded.Blocks.First(b => b.Kind == WriterBlockKind.Table);
+        Assert.True(loadedTable.TableStripedRows);
+        Assert.Contains("\n", loadedTable.TableRows[1][1]);
+        Assert.Single(loaded.Endnotes);
+        Assert.False(string.IsNullOrEmpty(loaded.Endnotes[0].BlockId));
+
+        // 2-column + Callout + DropCap + Sepia + Watermark + LineNumbers + Wrapped Table PDF export
+        var pdfPath = Path.Combine(_tempDir, "full_v91.pdf");
+        WriterToPdfConverter.ExportToPdf(doc, doc.Title, pdfPath);
+        Assert.True(File.Exists(pdfPath));
+        Assert.True(new FileInfo(pdfPath).Length > 2000);
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_tempDir)) Directory.Delete(_tempDir, true);

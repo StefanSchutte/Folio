@@ -43,13 +43,28 @@ public static class DocxSerializer
         if (!string.IsNullOrWhiteSpace(headerText))
             model.HeaderText = headerText.Trim();
 
+        var hasPageField = mainPart.FooterParts
+            .Any(fp => fp.Footer?.Descendants<SimpleField>().Any(sf => sf.Instruction?.Value?.Contains("PAGE", StringComparison.OrdinalIgnoreCase) == true) == true);
         var footerText = mainPart.FooterParts
             .Select(fp => string.Join(" ", fp.Footer?.Descendants<Paragraph>().Select(ExtractParagraphText) ?? []))
             .FirstOrDefault(t => !string.IsNullOrWhiteSpace(t));
         if (!string.IsNullOrWhiteSpace(footerText))
-            model.FooterText = footerText.Trim();
+        {
+            var cleanedFooter = footerText.Trim();
+            if (hasPageField)
+            {
+                if (cleanedFooter.EndsWith("·  Page", StringComparison.OrdinalIgnoreCase))
+                    cleanedFooter = cleanedFooter[..^7].Trim();
+                else if (string.Equals(cleanedFooter, "Page", StringComparison.OrdinalIgnoreCase))
+                    cleanedFooter = string.Empty;
+            }
+            if (!string.IsNullOrWhiteSpace(cleanedFooter))
+                model.FooterText = cleanedFooter;
+        }
+        if (hasPageField)
+            model.ShowPageNumbers = true;
 
-        // Read PageSetup from SectionProperties
+        // Read PageSetup & section properties
         var sect = body.Elements<SectionProperties>().FirstOrDefault();
         if (sect is not null)
         {
@@ -67,12 +82,36 @@ public static class DocxSerializer
             var marginPreset = leftMar <= 820 ? WriterMarginPreset.Narrow
                              : leftMar >= 1500 ? WriterMarginPreset.Wide
                              : WriterMarginPreset.Normal;
-            model.PageSetup = new WriterPageSetup(paper, landscape, marginPreset);
+            var colsEl = sect.GetFirstChild<Columns>();
+            var colCount = colsEl?.ColumnCount?.HasValue == true ? Math.Clamp((int)colsEl.ColumnCount.Value, 1, 2) : 1;
+            double? customMargin = null;
+            var marginPts = leftMar / 20.0;
+            if (Math.Abs(marginPts - 36.0) > 4.0 && Math.Abs(marginPts - 56.0) > 4.0 && Math.Abs(marginPts - 84.0) > 4.0)
+                customMargin = Math.Clamp(marginPts, 24.0, 144.0);
+            model.PageSetup = new WriterPageSetup(paper, landscape, marginPreset, colCount, customMargin);
+
+            model.DifferentFirstPageHeader = sect.GetFirstChild<TitlePage>() is not null;
+            model.ShowPageBorder = sect.GetFirstChild<PageBorders>() is not null;
+            model.ShowLineNumbers = sect.GetFirstChild<LineNumberType>() is not null;
         }
 
-        // Map commentId -> blockId while reading body paragraphs
+        // Read DocumentSettingsPart (TrackChanges, ReadOnlyProtection)
+        if (mainPart.DocumentSettingsPart?.Settings is { } docSettings)
+        {
+            model.TrackChangesEnabled = docSettings.GetFirstChild<TrackRevisions>() is not null;
+            var prot = docSettings.GetFirstChild<DocumentProtection>();
+            if (prot?.Enforcement?.Value == true)
+                model.IsReadOnlyProtected = true;
+        }
+
+        // Build lookup from NumberingId -> isBullet from NumberingDefinitionsPart so external .docx lists import faithfully
+        var numberingBulletMap = BuildNumberingBulletMap(mainPart);
+
+        // Map commentId / footnoteId / endnoteId -> blockId while reading body paragraphs
         var commentToBlock = new Dictionary<string, string>(StringComparer.Ordinal);
         var footnoteToBlock = new Dictionary<long, string>();
+        var endnoteToBlock = new Dictionary<long, string>();
+        var printableWidthPtsLoad = Math.Max(200.0, model.PageSetup.WidthPoints - model.PageSetup.MarginPoints * 2);
 
         foreach (var child in body.ChildElements)
         {
@@ -91,12 +130,18 @@ public static class DocxSerializer
                         var imgBlock = WriterBlock.Create(WriterBlockKind.Image, string.Empty);
                         imgBlock.ImageBytes = ms.ToArray();
                         imgBlock.ImageCaption = ExtractParagraphText(p).Trim();
+                        var extent = p.Descendants<DW.Extent>().FirstOrDefault();
+                        if (extent?.Cx?.HasValue == true && extent.Cx.Value > 0)
+                        {
+                            var imgPts = extent.Cx.Value / 12700.0;
+                            imgBlock.ImageWidthPercent = Math.Clamp(Math.Round((imgPts / printableWidthPtsLoad) * 100.0), 20.0, 100.0);
+                        }
                         var jc = p.ParagraphProperties?.Justification?.Val?.Value;
                         if (jc == JustificationValues.Left) imgBlock.Alignment = WriterAlignment.Left;
                         else if (jc == JustificationValues.Right) imgBlock.Alignment = WriterAlignment.Right;
                         else imgBlock.Alignment = WriterAlignment.Center;
                         model.Blocks.Add(imgBlock);
-                        RecordAnchors(p, imgBlock.Id, commentToBlock, footnoteToBlock);
+                        RecordAnchors(p, imgBlock.Id, commentToBlock, footnoteToBlock, endnoteToBlock);
                     }
                     else if (IsPageBreakParagraph(p))
                     {
@@ -105,9 +150,11 @@ public static class DocxSerializer
                     }
                     else
                     {
-                        var block = ReadParagraph(p, mainPart);
+                        var block = ReadParagraph(p, mainPart, numberingBulletMap, out var parsedLineSpacing);
+                        if (parsedLineSpacing.HasValue)
+                            model.LineSpacing = parsedLineSpacing.Value;
                         model.Blocks.Add(block);
-                        RecordAnchors(p, block.Id, commentToBlock, footnoteToBlock);
+                        RecordAnchors(p, block.Id, commentToBlock, footnoteToBlock, endnoteToBlock);
                     }
                     break;
                 }
@@ -151,7 +198,7 @@ public static class DocxSerializer
             }
         }
 
-        // Read EndnotesPart
+        // Read EndnotesPart with restored BlockId anchors
         var endnotesPart = mainPart.EndnotesPart;
         if (endnotesPart?.Endnotes is { } docxEndnotes)
         {
@@ -164,7 +211,8 @@ public static class DocxSerializer
                     continue;
                 var enText = string.Join(" ", en.Elements<Paragraph>().Select(ExtractParagraphText)).Trim();
                 if (string.IsNullOrWhiteSpace(enText)) continue;
-                model.Endnotes.Add(new WriterEndnote(enId.ToString(CultureInfo.InvariantCulture), eNum++, string.Empty, enText));
+                var blockId = endnoteToBlock.TryGetValue(enId, out var bId) ? bId : string.Empty;
+                model.Endnotes.Add(new WriterEndnote(enId.ToString(CultureInfo.InvariantCulture), eNum++, blockId, enText));
             }
         }
 
@@ -221,6 +269,19 @@ public static class DocxSerializer
                     }
                 }
 
+                var endnotesByBlock = new Dictionary<string, List<(long OoxmlId, WriterEndnote Item)>>(StringComparer.Ordinal);
+                for (var ei = 0; ei < model.Endnotes.Count; ei++)
+                {
+                    var en = model.Endnotes[ei];
+                    var eid = (long)(ei + 1);
+                    if (!string.IsNullOrEmpty(en.BlockId))
+                    {
+                        if (!endnotesByBlock.TryGetValue(en.BlockId, out var list))
+                            endnotesByBlock[en.BlockId] = list = [];
+                        list.Add((eid, en));
+                    }
+                }
+
                 var body = new Body();
                 uint nextDocPrId = 1;
                 int nextRevId = 1;
@@ -244,11 +305,12 @@ public static class DocxSerializer
                     {
                         commentsByBlock.TryGetValue(block.Id, out var blockComments);
                         footnotesByBlock.TryGetValue(block.Id, out var blockFootnotes);
-                        body.AppendChild(BuildParagraph(mainPart, block, model.LineSpacing, blockComments, blockFootnotes, ref nextRevId));
+                        endnotesByBlock.TryGetValue(block.Id, out var blockEndnotes);
+                        body.AppendChild(BuildParagraph(mainPart, block, model.LineSpacing, blockComments, blockFootnotes, blockEndnotes, ref nextRevId));
                     }
                 }
 
-                // Page setup dimensions & margins in twips (1 pt = 20 twips)
+                // Page setup dimensions, margins, columns, borders, line numbers in twips (1 pt = 20 twips)
                 var wTwips = (uint)Math.Round(model.PageSetup.WidthPoints * 20.0);
                 var hTwips = (uint)Math.Round(model.PageSetup.HeightPoints * 20.0);
                 var mTwips = (int)Math.Round(model.PageSetup.MarginPoints * 20.0);
@@ -257,8 +319,33 @@ public static class DocxSerializer
                 var sectPr = new SectionProperties(
                     pageSize,
                     new PageMargin { Top = mTwips, Bottom = mTwips, Left = (uint)mTwips, Right = (uint)mTwips });
+                if (model.PageSetup.ColumnCount >= 2)
+                    sectPr.AppendChild(new Columns { ColumnCount = (short)Math.Clamp(model.PageSetup.ColumnCount, 1, 2), Space = "720" });
                 if (model.DifferentFirstPageHeader)
                     sectPr.AppendChild(new TitlePage());
+                if (model.ShowPageBorder)
+                {
+                    sectPr.AppendChild(new PageBorders(
+                        new TopBorder { Val = BorderValues.Single, Color = "94A3B8", Size = 8U, Space = 24U },
+                        new BottomBorder { Val = BorderValues.Single, Color = "94A3B8", Size = 8U, Space = 24U },
+                        new LeftBorder { Val = BorderValues.Single, Color = "94A3B8", Size = 8U, Space = 24U },
+                        new RightBorder { Val = BorderValues.Single, Color = "94A3B8", Size = 8U, Space = 24U }));
+                }
+                if (model.ShowLineNumbers)
+                    sectPr.AppendChild(new LineNumberType { CountBy = 1 });
+
+                // Persist DocumentSettingsPart for TrackChanges & Review Protection
+                if (model.TrackChangesEnabled || model.IsReadOnlyProtected)
+                {
+                    var settingsPart = mainPart.AddNewPart<DocumentSettingsPart>();
+                    var settings = new Settings();
+                    if (model.TrackChangesEnabled)
+                        settings.AppendChild(new TrackRevisions());
+                    if (model.IsReadOnlyProtected)
+                        settings.AppendChild(new DocumentProtection { Edit = DocumentProtectionValues.TrackedChanges, Enforcement = true });
+                    settingsPart.Settings = settings;
+                    settingsPart.Settings.Save();
+                }
 
                 if (model.Comments.Count > 0)
                 {
@@ -334,15 +421,33 @@ public static class DocxSerializer
                     sectPr.PrependChild(new HeaderReference { Type = HeaderFooterValues.Default, Id = mainPart.GetIdOfPart(headerPart) });
                 }
 
-                if (!string.IsNullOrWhiteSpace(model.FooterText))
+                if (!string.IsNullOrWhiteSpace(model.FooterText) || model.ShowPageNumbers)
                 {
                     var footerPart = mainPart.AddNewPart<FooterPart>();
-                    footerPart.Footer = new Footer(
-                        new Paragraph(
-                            new ParagraphProperties(new Justification { Val = JustificationValues.Center }),
-                            new Run(
+                    var fPara = new Paragraph(new ParagraphProperties(new Justification { Val = JustificationValues.Center }));
+                    if (!string.IsNullOrWhiteSpace(model.FooterText))
+                    {
+                        fPara.AppendChild(new Run(
+                            new RunProperties(new Color { Val = "64748B" }, new FontSize { Val = "18" }),
+                            new Text(model.FooterText) { Space = SpaceProcessingModeValues.Preserve }));
+                    }
+                    if (model.ShowPageNumbers)
+                    {
+                        if (!string.IsNullOrWhiteSpace(model.FooterText))
+                        {
+                            fPara.AppendChild(new Run(
                                 new RunProperties(new Color { Val = "64748B" }, new FontSize { Val = "18" }),
-                                new Text(model.FooterText) { Space = SpaceProcessingModeValues.Preserve })));
+                                new Text("  ·  Page ") { Space = SpaceProcessingModeValues.Preserve }));
+                        }
+                        else
+                        {
+                            fPara.AppendChild(new Run(
+                                new RunProperties(new Color { Val = "64748B" }, new FontSize { Val = "18" }),
+                                new Text("Page ") { Space = SpaceProcessingModeValues.Preserve }));
+                        }
+                        fPara.AppendChild(new SimpleField { Instruction = " PAGE " });
+                    }
+                    footerPart.Footer = new Footer(fPara);
                     footerPart.Footer.Save();
                     sectPr.PrependChild(new FooterReference { Type = HeaderFooterValues.Default, Id = mainPart.GetIdOfPart(footerPart) });
                 }
@@ -369,7 +474,8 @@ public static class DocxSerializer
         Paragraph p,
         string blockId,
         Dictionary<string, string> commentToBlock,
-        Dictionary<long, string> footnoteToBlock)
+        Dictionary<long, string> footnoteToBlock,
+        Dictionary<long, string> endnoteToBlock)
     {
         foreach (var crs in p.Descendants<CommentRangeStart>())
         {
@@ -386,6 +492,36 @@ public static class DocxSerializer
             if (fnRef.Id?.HasValue == true)
                 footnoteToBlock[fnRef.Id.Value] = blockId;
         }
+        foreach (var enRef in p.Descendants<EndnoteReference>())
+        {
+            if (enRef.Id?.HasValue == true)
+                endnoteToBlock[enRef.Id.Value] = blockId;
+        }
+    }
+
+    private static Dictionary<int, bool> BuildNumberingBulletMap(MainDocumentPart mainPart)
+    {
+        var result = new Dictionary<int, bool>();
+        var numbering = mainPart.NumberingDefinitionsPart?.Numbering;
+        if (numbering is null) return result;
+
+        var abstractIsBullet = new Dictionary<int, bool>();
+        foreach (var abs in numbering.Elements<AbstractNum>())
+        {
+            if (abs.AbstractNumberId?.HasValue != true) continue;
+            var lvl0 = abs.Elements<Level>().FirstOrDefault(l => (l.LevelIndex?.Value ?? 0) == 0)
+                       ?? abs.Elements<Level>().FirstOrDefault();
+            var fmt = lvl0?.NumberingFormat?.Val?.Value;
+            abstractIsBullet[abs.AbstractNumberId.Value] = fmt == NumberFormatValues.Bullet;
+        }
+        foreach (var inst in numbering.Elements<NumberingInstance>())
+        {
+            if (inst.NumberID?.HasValue != true) continue;
+            var absId = inst.AbstractNumId?.Val?.Value;
+            if (absId.HasValue && abstractIsBullet.TryGetValue(absId.Value, out var isBullet))
+                result[inst.NumberID.Value] = isBullet;
+        }
+        return result;
     }
 
     private static bool IsPageBreakParagraph(Paragraph p)
@@ -394,21 +530,34 @@ public static class DocxSerializer
         return hasPageBreak && string.IsNullOrWhiteSpace(ExtractParagraphText(p));
     }
 
-    private static WriterBlock ReadParagraph(Paragraph p, MainDocumentPart mainPart)
+    private static WriterBlock ReadParagraph(
+        Paragraph p,
+        MainDocumentPart mainPart,
+        Dictionary<int, bool> numberingBulletMap,
+        out double? parsedLineSpacing)
     {
+        parsedLineSpacing = null;
         var pPr = p.ParagraphProperties;
         var styleId = pPr?.ParagraphStyleId?.Val?.Value;
         var numId = pPr?.NumberingProperties?.NumberingId?.Val?.Value;
         var numLevel = pPr?.NumberingProperties?.NumberingLevelReference?.Val?.Value ?? 0;
         var hasBottomBorder = pPr?.ParagraphBorders?.BottomBorder?.Val?.Value is BorderValues border &&
                               border != BorderValues.None && border != BorderValues.Nil;
+        var shadingFill = pPr?.Shading?.Fill?.Value;
+        var hasLeftBorder = pPr?.ParagraphBorders?.LeftBorder?.Val?.Value is BorderValues lb &&
+                            lb != BorderValues.None && lb != BorderValues.Nil;
 
         var text = ExtractParagraphText(p);
 
         WriterBlockKind kind;
+        string? detectedCalloutTone = null;
         if (hasBottomBorder && string.IsNullOrWhiteSpace(text))
         {
             kind = WriterBlockKind.Divider;
+        }
+        else if (numId.HasValue && numberingBulletMap.TryGetValue(numId.Value, out var isBullet))
+        {
+            kind = isBullet ? WriterBlockKind.BulletItem : WriterBlockKind.NumberedItem;
         }
         else if (numId == 1 || string.Equals(styleId, "ListBullet", StringComparison.OrdinalIgnoreCase))
         {
@@ -417,6 +566,18 @@ public static class DocxSerializer
         else if (numId == 2 || string.Equals(styleId, "ListNumber", StringComparison.OrdinalIgnoreCase))
         {
             kind = WriterBlockKind.NumberedItem;
+        }
+        else if (string.Equals(styleId, "Callout", StringComparison.OrdinalIgnoreCase) ||
+                 (hasLeftBorder && !string.IsNullOrWhiteSpace(shadingFill) && !string.Equals(shadingFill, "auto", StringComparison.OrdinalIgnoreCase)))
+        {
+            kind = WriterBlockKind.Callout;
+            detectedCalloutTone = shadingFill?.ToUpperInvariant() switch
+            {
+                "ECFDF5" => "Tip",
+                "FEF3C7" => "Warning",
+                "F1F5F9" => "Sidebar",
+                _ => "Note"
+            };
         }
         else
         {
@@ -433,6 +594,21 @@ public static class DocxSerializer
         }
 
         var block = WriterBlock.Create(kind, text);
+        if (detectedCalloutTone is not null)
+            block.CalloutTone = detectedCalloutTone;
+        if (pPr?.FrameProperties?.DropCap?.Value is DropCapLocationValues dc && dc != DropCapLocationValues.None)
+            block.DropCap = true;
+
+        // Read paragraph spacing & line spacing
+        if (pPr?.SpacingBetweenLines is { } sbl)
+        {
+            if (int.TryParse(sbl.Before?.Value, out var befTw) && befTw >= 0)
+                block.SpacingBeforePt = Math.Round(befTw / 20.0, 1);
+            if (int.TryParse(sbl.After?.Value, out var aftTw) && aftTw >= 0)
+                block.SpacingAfterPt = Math.Round(aftTw / 20.0, 1);
+            if (int.TryParse(sbl.Line?.Value, out var lnTw) && lnTw >= 200)
+                parsedLineSpacing = Math.Clamp(Math.Round(lnTw / 240.0, 2), 1.0, 2.5);
+        }
 
         // Indentation
         if (kind is WriterBlockKind.BulletItem or WriterBlockKind.NumberedItem)
@@ -443,13 +619,15 @@ public static class DocxSerializer
         {
             block.IndentLevel = Math.Clamp((int)Math.Round(leftTwips / 540.0), 0, 3);
         }
+        if (int.TryParse(pPr?.Indentation?.FirstLine?.Value, out var flTwips) && flTwips > 0)
+            block.FirstLineIndentPt = Math.Round(flTwips / 20.0, 1);
 
         var jc = pPr?.Justification?.Val?.Value;
         if (jc == JustificationValues.Center) block.Alignment = WriterAlignment.Center;
         else if (jc == JustificationValues.Right) block.Alignment = WriterAlignment.Right;
         else if (jc == JustificationValues.Both) block.Alignment = WriterAlignment.Justify;
 
-        var runElements = p.Elements<Run>().ToList();
+        var runElements = p.Descendants<Run>().ToList();
         var rPr = runElements.FirstOrDefault(r => !string.IsNullOrEmpty(r.InnerText))?.RunProperties
                   ?? runElements.FirstOrDefault()?.RunProperties;
         if (rPr is not null)
@@ -622,7 +800,8 @@ public static class DocxSerializer
         var block = WriterBlock.Create(WriterBlockKind.Table);
         block.TableRows.Clear();
 
-        var firstRowShading = table.Elements<TableRow>().FirstOrDefault()?
+        var rowsList = table.Elements<TableRow>().ToList();
+        var firstRowShading = rowsList.FirstOrDefault()?
             .Elements<TableCell>().FirstOrDefault()?
             .TableCellProperties?.Shading?.Fill?.Value;
         if (!string.IsNullOrWhiteSpace(firstRowShading) && !string.Equals(firstRowShading, "auto", StringComparison.OrdinalIgnoreCase))
@@ -631,8 +810,18 @@ public static class DocxSerializer
             var cl = firstRowShading.TrimStart('#');
             if (cl.Length == 6) block.TableHeaderFillHex = "#" + cl.ToUpperInvariant();
         }
+        else
+        {
+            block.TableHasHeaderRow = false;
+        }
 
-        foreach (var row in table.Elements<TableRow>())
+        if (rowsList.Count >= 3)
+        {
+            var r2Shading = rowsList[2].Elements<TableCell>().FirstOrDefault()?.TableCellProperties?.Shading?.Fill?.Value;
+            block.TableStripedRows = !string.IsNullOrWhiteSpace(r2Shading) && !string.Equals(r2Shading, "auto", StringComparison.OrdinalIgnoreCase);
+        }
+
+        foreach (var row in rowsList)
         {
             var cells = new List<string>();
             foreach (var cell in row.Elements<TableCell>())
@@ -659,6 +848,7 @@ public static class DocxSerializer
         double lineSpacing,
         List<(string OoxmlId, WriterComment Item)>? blockComments,
         List<(long OoxmlId, WriterFootnote Item)>? blockFootnotes,
+        List<(long OoxmlId, WriterEndnote Item)>? blockEndnotes,
         ref int nextRevId)
     {
         var pPr = new ParagraphProperties();
@@ -671,6 +861,7 @@ public static class DocxSerializer
             WriterBlockKind.Heading2 => "Heading2",
             WriterBlockKind.Heading3 => "Heading3",
             WriterBlockKind.Quote => "Quote",
+            WriterBlockKind.Callout => "Callout",
             WriterBlockKind.BulletItem => "ListBullet",
             WriterBlockKind.NumberedItem => "ListNumber",
             _ => null
@@ -697,6 +888,20 @@ public static class DocxSerializer
             pPr.AppendChild(new ParagraphBorders(
                 new LeftBorder { Val = BorderValues.Single, Color = "6366F1", Size = 18U, Space = 10U }));
         }
+        else if (block.Kind == WriterBlockKind.Callout)
+        {
+            var (fillHex, borderHex) = block.CalloutTone switch
+            {
+                "Tip" => ("ECFDF5", "10B981"),
+                "Warning" => ("FEF3C7", "F59E0B"),
+                "Sidebar" => ("F1F5F9", "64748B"),
+                _ => ("EFF6FF", "3B82F6")
+            };
+            pPr.AppendChild(new Indentation { Left = (240 + clampedIndent * 360).ToString(CultureInfo.InvariantCulture), Right = "180" });
+            pPr.AppendChild(new Shading { Val = ShadingPatternValues.Clear, Fill = fillHex });
+            pPr.AppendChild(new ParagraphBorders(
+                new LeftBorder { Val = BorderValues.Single, Color = borderHex, Size = 24U, Space = 10U }));
+        }
         else if (block.Kind == WriterBlockKind.Divider)
         {
             pPr.AppendChild(new ParagraphBorders(
@@ -704,10 +909,16 @@ public static class DocxSerializer
             pPr.AppendChild(new SpacingBetweenLines { Before = "120", After = "120" });
             return new Paragraph(pPr);
         }
-        else if (clampedIndent > 0)
+        else if (clampedIndent > 0 || block.FirstLineIndentPt > 0.5)
         {
-            pPr.AppendChild(new Indentation { Left = (clampedIndent * 540).ToString(CultureInfo.InvariantCulture) });
+            var ind = new Indentation();
+            if (clampedIndent > 0) ind.Left = (clampedIndent * 540).ToString(CultureInfo.InvariantCulture);
+            if (block.FirstLineIndentPt > 0.5) ind.FirstLine = ((int)Math.Round(block.FirstLineIndentPt * 20)).ToString(CultureInfo.InvariantCulture);
+            pPr.AppendChild(ind);
         }
+
+        if (block.DropCap)
+            pPr.AppendChild(new FrameProperties { DropCap = DropCapLocationValues.Drop, Lines = 2 });
 
         if (block.Alignment != WriterAlignment.Left)
         {
@@ -824,6 +1035,16 @@ public static class DocxSerializer
             }
         }
 
+        if (blockEndnotes is { Count: > 0 })
+        {
+            foreach (var (eid, _) in blockEndnotes)
+            {
+                para.AppendChild(new Run(
+                    new RunProperties(new VerticalTextAlignment { Val = VerticalPositionValues.Superscript }),
+                    new EndnoteReference { Id = eid }));
+            }
+        }
+
         if (blockComments is { Count: > 0 })
         {
             foreach (var (cid, _) in blockComments)
@@ -877,6 +1098,7 @@ public static class DocxSerializer
         for (var r = 0; r < block.TableRows.Count; r++)
         {
             var isHeader = block.TableHasHeaderRow && r == 0;
+            var isStriped = block.TableStripedRows && !isHeader && (r % 2 == 0);
             var tr = new TableRow();
             foreach (var cellText in block.TableRows[r])
             {
@@ -888,6 +1110,8 @@ public static class DocxSerializer
                         new RightMargin { Width = "120", Type = TableWidthUnitValues.Dxa }));
                 if (isHeader)
                     tcPr.AppendChild(new Shading { Val = ShadingPatternValues.Clear, Fill = headerFill });
+                else if (isStriped)
+                    tcPr.AppendChild(new Shading { Val = ShadingPatternValues.Clear, Fill = "F8FAFC" });
 
                 var rPr = new RunProperties(
                     new RunFonts { Ascii = block.FontFamily, HighAnsi = block.FontFamily },
@@ -895,9 +1119,17 @@ public static class DocxSerializer
                     new Color { Val = NormalizeHex6(block.TextColorHex) });
                 if (isHeader) rPr.AppendChild(new Bold());
 
+                var cellRun = new Run(rPr);
+                var cellLines = (cellText ?? string.Empty).Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+                for (var li = 0; li < cellLines.Length; li++)
+                {
+                    if (li > 0) cellRun.AppendChild(new Break());
+                    cellRun.AppendChild(new Text(cellLines[li]) { Space = SpaceProcessingModeValues.Preserve });
+                }
+
                 var p = new Paragraph(
                     new ParagraphProperties(new SpacingBetweenLines { Before = "0", After = "0" }),
-                    new Run(rPr, new Text(cellText ?? string.Empty) { Space = SpaceProcessingModeValues.Preserve }));
+                    cellRun);
 
                 tr.AppendChild(new TableCell(tcPr, p));
             }
@@ -917,6 +1149,7 @@ public static class DocxSerializer
             MakeStyle("Heading2", "heading 2"),
             MakeStyle("Heading3", "heading 3"),
             MakeStyle("Quote", "Quote"),
+            MakeStyle("Callout", "Callout"),
             MakeStyle("ListBullet", "List Bullet"),
             MakeStyle("ListNumber", "List Number"));
         part.Styles.Save();

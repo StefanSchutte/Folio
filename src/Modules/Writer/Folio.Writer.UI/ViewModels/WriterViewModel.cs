@@ -91,11 +91,15 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
     [ObservableProperty] private string _citationAuthor = string.Empty;
     [ObservableProperty] private string _citationTitle = string.Empty;
     [ObservableProperty] private string _citationYear = "2026";
+    [ObservableProperty] private string _citationUrl = string.Empty;
     [ObservableProperty] private string _readabilitySummary = string.Empty;
     [ObservableProperty] private string _repeatedWordsText = "No repeated words detected.";
     [ObservableProperty] private bool _isFormatPainterActive;
 
     private (int Start, int Length) _pendingSelection;
+    private int _activeTableRow;
+    private int _activeTableCol;
+    private bool _documentEditedSinceAuthorSync;
 
     [ObservableProperty] private string _headerText = string.Empty;
     [ObservableProperty] private string _footerText = string.Empty;
@@ -106,8 +110,9 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
     [ObservableProperty] private string _replaceQuery = string.Empty;
     [ObservableProperty] private bool _findMatchCase;
     [ObservableProperty] private bool _findWholeWord;
+    [ObservableProperty] private bool _findUseRegex;
     [ObservableProperty] private string _findStatus = string.Empty;
-    private int _findBlockIndex = -1;
+    private int _findMatchCursor = -1;
 
     [ObservableProperty] private WriterBlockViewModel? _activeBlock;
     [ObservableProperty] private string _selectedStyle = "Paragraph";
@@ -165,15 +170,17 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
         SyncComments();
         SyncFootnotes();
         SyncEndnotes();
+        SyncIndexEntries();
         RebuildOutline();
         if (Blocks.Count > 0)
             SelectBlock(Blocks[0]);
-        UpdateTelemetry();
         if (session.StartInAuthorStudio)
         {
             EnsureAuthorStudio();
+            _session.IsInAuthorStudioMode = true;
             _isAuthorStudioMode = true;
         }
+        UpdateTelemetry();
     }
 
     public ObservableCollection<WriterBlockViewModel> Blocks { get; } = [];
@@ -205,7 +212,26 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
     public bool CanRedo => _session.CommandHistory.CanRedo;
 
     public event EventHandler<WriterBlockViewModel>? FocusBlockRequested;
+    public event EventHandler<(WriterBlockViewModel Block, int Start, int Length)>? SelectRangeRequested;
     public event EventHandler? FocusFindRequested;
+    public event EventHandler? FocusReplaceRequested;
+
+    public void UpdateActiveTableCell(int row, int col)
+    {
+        _activeTableRow = Math.Max(0, row);
+        _activeTableCol = Math.Max(0, col);
+    }
+
+    public void ApplyCustomMarginPoints(double marginPoints)
+    {
+        var clamped = Math.Clamp(marginPoints, 24.0, 144.0);
+        _session.ExecuteSnapshotCommand("Resize Page Margins", () =>
+        {
+            _session.Model.PageSetup = _session.Model.PageSetup with { CustomMarginPoints = clamped };
+        });
+        OnPropertyChanged(nameof(PaperCanvasPadding));
+        OnPropertyChanged(nameof(PaperMarginPixels));
+    }
 
     partial void OnIsTrackChangesEnabledChanged(bool value) => _session.Model.TrackChangesEnabled = value;
 
@@ -647,15 +673,58 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
     }
 
     [RelayCommand]
-    public void CloseFind() { IsFindOpen = false; FindStatus = string.Empty; }
+    public void OpenReplace()
+    {
+        IsFindOpen = true;
+        FocusReplaceRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    [RelayCommand]
+    public void CloseFind() { IsFindOpen = false; FindStatus = string.Empty; _findMatchCursor = -1; }
 
     private Regex? BuildFindRegex()
     {
         if (string.IsNullOrEmpty(FindQuery)) return null;
-        var pattern = Regex.Escape(FindQuery);
-        if (FindWholeWord) pattern = $@"\b{pattern}\b";
-        var opts = FindMatchCase ? RegexOptions.None : RegexOptions.IgnoreCase;
-        return new Regex(pattern, opts);
+        try
+        {
+            var pattern = FindUseRegex ? FindQuery : Regex.Escape(FindQuery);
+            if (FindWholeWord) pattern = $@"\b(?:{pattern})\b";
+            var opts = FindMatchCase ? RegexOptions.None : RegexOptions.IgnoreCase;
+            return new Regex(pattern, opts, TimeSpan.FromMilliseconds(250));
+        }
+        catch (ArgumentException)
+        {
+            FindStatus = "Invalid regex";
+            return null;
+        }
+    }
+
+    private List<(int BlockIndex, int Start, int Length, int? Row, int? Col)> CollectFindMatches(Regex rx)
+    {
+        var matches = new List<(int, int, int, int?, int?)>();
+        for (var bi = 0; bi < Blocks.Count; bi++)
+        {
+            var b = Blocks[bi];
+            if (b.IsTextBlock && !string.IsNullOrEmpty(b.Text))
+            {
+                foreach (Match m in rx.Matches(b.Text))
+                    if (m.Length > 0) matches.Add((bi, m.Index, m.Length, null, null));
+            }
+            else if (b.IsTable)
+            {
+                for (var r = 0; r < b.Model.TableRows.Count; r++)
+                {
+                    for (var c = 0; c < b.Model.TableRows[r].Count; c++)
+                    {
+                        var cell = b.Model.TableRows[r][c];
+                        if (string.IsNullOrEmpty(cell)) continue;
+                        foreach (Match m in rx.Matches(cell))
+                            if (m.Length > 0) matches.Add((bi, m.Index, m.Length, r, c));
+                    }
+                }
+            }
+        }
+        return matches;
     }
 
     [RelayCommand]
@@ -667,58 +736,66 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
     private void FindStep(int delta)
     {
         var rx = BuildFindRegex();
-        if (rx is null || Blocks.Count == 0) { FindStatus = string.Empty; return; }
-        var startIdx = _findBlockIndex < 0 ? (delta > 0 ? -1 : 0) : _findBlockIndex;
-        for (var step = 1; step <= Blocks.Count; step++)
+        if (rx is null || Blocks.Count == 0) { if (string.IsNullOrEmpty(FindQuery)) FindStatus = string.Empty; return; }
+        var matches = CollectFindMatches(rx);
+        if (matches.Count == 0)
         {
-            var i = (startIdx + delta * step) % Blocks.Count;
-            if (i < 0) i += Blocks.Count;
-            var block = Blocks[i];
-            var matched = (block.IsTextBlock && rx.IsMatch(block.Text)) ||
-                          (block.IsTable && block.Model.TableRows.Any(r => r.Any(c => rx.IsMatch(c))));
-            if (matched)
-            {
-                _findBlockIndex = i;
-                SelectBlock(block);
-                FocusBlockRequested?.Invoke(this, block);
-                FindStatus = block.IsTable
-                    ? string.Create(CultureInfo.InvariantCulture, $"Table #{i + 1}")
-                    : string.Create(CultureInfo.InvariantCulture, $"Block {i + 1}");
-                return;
-            }
+            _findMatchCursor = -1;
+            FindStatus = "0 of 0";
+            return;
         }
-        FindStatus = "0";
+        _findMatchCursor = _findMatchCursor < 0
+            ? (delta > 0 ? 0 : matches.Count - 1)
+            : (_findMatchCursor + delta + matches.Count) % matches.Count;
+
+        var hit = matches[_findMatchCursor];
+        var block = Blocks[hit.BlockIndex];
+        SelectBlock(block);
+        if (hit.Row is null)
+            SelectRangeRequested?.Invoke(this, (block, hit.Start, hit.Length));
+        else
+            FocusBlockRequested?.Invoke(this, block);
+        FindStatus = string.Create(CultureInfo.InvariantCulture, $"{_findMatchCursor + 1} of {matches.Count}");
     }
 
     [RelayCommand]
     public void ReplaceCurrent()
     {
+        if (IsReadOnlyProtected) { TelemetryText = "Document is Review-Locked — disable Protect to edit."; return; }
         var rx = BuildFindRegex();
-        if (rx is null || ActiveBlock is null) return;
+        if (rx is null) return;
+        var matches = CollectFindMatches(rx);
+        if (matches.Count == 0) { FindStatus = "0 of 0"; return; }
+        if (_findMatchCursor < 0 || _findMatchCursor >= matches.Count) _findMatchCursor = 0;
+
+        var hit = matches[_findMatchCursor];
+        var target = Blocks[hit.BlockIndex];
         var replacement = ReplaceQuery ?? string.Empty;
-        var target = ActiveBlock;
-        var replaced = false;
         _session.ExecuteSnapshotCommand("Replace", () =>
         {
-            if (target.IsTextBlock && rx.IsMatch(target.Text))
+            if (hit.Row is { } r && hit.Col is { } c && target.IsTable)
             {
-                var updated = rx.Replace(target.Text, replacement, count: 1);
-                target.Model.UpdateTextPreservingRuns(updated);
+                var cell = target.Model.TableRows[r][c];
+                target.Model.TableRows[r][c] = string.Concat(cell.AsSpan(0, hit.Start), replacement, cell.AsSpan(hit.Start + hit.Length));
+                target.RebuildTableCells();
+            }
+            else if (target.IsTextBlock)
+            {
+                var updated = string.Concat(target.Text.AsSpan(0, hit.Start), replacement, target.Text.AsSpan(hit.Start + hit.Length));
+                target.Model.UpdateTextPreservingRuns(updated, IsTrackChangesEnabled);
                 target.SetTextSilently(target.Model.Text);
                 target.RefreshVisuals();
-                replaced = true;
             }
         });
-        if (replaced)
-        {
-            UpdateTelemetry();
-            FindNext();
-        }
+        UpdateTelemetry();
+        _findMatchCursor = Math.Max(-1, _findMatchCursor - 1);
+        FindNext();
     }
 
     [RelayCommand]
     public void ReplaceAll()
     {
+        if (IsReadOnlyProtected) { TelemetryText = "Document is Review-Locked — disable Protect to edit."; return; }
         var rx = BuildFindRegex();
         if (rx is null) return;
         var count = 0;
@@ -731,7 +808,7 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
                 {
                     count += rx.Count(b.Text);
                     var updated = rx.Replace(b.Text, replacement);
-                    b.Model.UpdateTextPreservingRuns(updated);
+                    b.Model.UpdateTextPreservingRuns(updated, IsTrackChangesEnabled);
                     b.SetTextSilently(b.Model.Text);
                     b.RefreshVisuals();
                 }
@@ -767,13 +844,34 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
             SelectedPaperSize = _session.Model.PageSetup.PaperSize.ToString();
             IsLandscape = _session.Model.PageSetup.Landscape;
             SelectedMargins = _session.Model.PageSetup.Margins.ToString();
+            IsTwoColumnLayout = _session.Model.PageSetup.ColumnCount >= 2;
+            WatermarkText = _session.Model.WatermarkText;
+            SelectedTheme = _session.Model.ThemeName;
+            SelectedPaperTint = _session.Model.PaperTint switch
+            {
+                WriterPaperTint.WarmCream => "Warm Cream",
+                WriterPaperTint.Sepia => "Sepia",
+                WriterPaperTint.DarkPaper => "Dark Paper",
+                _ => "White"
+            };
+            ShowLineNumbers = _session.Model.ShowLineNumbers;
+            ShowPageBorder = _session.Model.ShowPageBorder;
+            DifferentFirstPageHeader = _session.Model.DifferentFirstPageHeader;
+            HeaderText = _session.Model.HeaderText;
+            FooterText = _session.Model.FooterText;
+            ShowPageNumbers = _session.Model.ShowPageNumbers;
+            IsTrackChangesEnabled = _session.Model.TrackChangesEnabled;
+            IsReadOnlyProtected = _session.Model.IsReadOnlyProtected;
             _syncingRibbon = false;
             OnPropertyChanged(nameof(PaperCanvasWidth));
             OnPropertyChanged(nameof(PaperCanvasPadding));
+            OnPropertyChanged(nameof(PaperMarginPixels));
+            OnPropertyChanged(nameof(HasWatermark));
             RebuildBlocks();
             SyncComments();
             SyncFootnotes();
             SyncEndnotes();
+            SyncIndexEntries();
             RebuildOutline();
             if (Blocks.Count > 0) SelectBlock(Blocks[0]);
             OnPropertyChanged(nameof(HasPendingRevisions));
@@ -921,7 +1019,12 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
             target.RefreshVisuals();
             return;
         }
-        _session.ExecuteSnapshotCommand("Toggle Bold", () => target.Model.Bold = !target.Model.Bold);
+        _session.ExecuteSnapshotCommand("Toggle Bold", () =>
+        {
+            target.Model.Bold = !target.Model.Bold;
+            if (target.Model.HasRichRuns)
+                target.Model.Runs = target.Model.Runs.Select(r => r with { Bold = target.Model.Bold }).ToList();
+        });
         IsBold = target.Model.Bold;
         target.RefreshVisuals();
     }
@@ -938,7 +1041,12 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
             target.RefreshVisuals();
             return;
         }
-        _session.ExecuteSnapshotCommand("Toggle Italic", () => target.Model.Italic = !target.Model.Italic);
+        _session.ExecuteSnapshotCommand("Toggle Italic", () =>
+        {
+            target.Model.Italic = !target.Model.Italic;
+            if (target.Model.HasRichRuns)
+                target.Model.Runs = target.Model.Runs.Select(r => r with { Italic = target.Model.Italic }).ToList();
+        });
         IsItalic = target.Model.Italic;
         target.RefreshVisuals();
     }
@@ -955,7 +1063,12 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
             target.RefreshVisuals();
             return;
         }
-        _session.ExecuteSnapshotCommand("Toggle Underline", () => target.Model.Underline = !target.Model.Underline);
+        _session.ExecuteSnapshotCommand("Toggle Underline", () =>
+        {
+            target.Model.Underline = !target.Model.Underline;
+            if (target.Model.HasRichRuns)
+                target.Model.Runs = target.Model.Runs.Select(r => r with { Underline = target.Model.Underline }).ToList();
+        });
         IsUnderline = target.Model.Underline;
         target.RefreshVisuals();
     }
@@ -972,7 +1085,12 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
             target.RefreshVisuals();
             return;
         }
-        _session.ExecuteSnapshotCommand("Toggle Strikethrough", () => target.Model.Strikethrough = !target.Model.Strikethrough);
+        _session.ExecuteSnapshotCommand("Toggle Strikethrough", () =>
+        {
+            target.Model.Strikethrough = !target.Model.Strikethrough;
+            if (target.Model.HasRichRuns)
+                target.Model.Runs = target.Model.Runs.Select(r => r with { Strikethrough = target.Model.Strikethrough }).ToList();
+        });
         IsStrikethrough = target.Model.Strikethrough;
         target.RefreshVisuals();
     }
@@ -1007,7 +1125,12 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
             target.RefreshVisuals();
             return;
         }
-        _session.ExecuteSnapshotCommand("Set Text Color", () => target.Model.TextColorHex = hex);
+        _session.ExecuteSnapshotCommand("Set Text Color", () =>
+        {
+            target.Model.TextColorHex = hex;
+            if (target.Model.HasRichRuns)
+                target.Model.Runs = target.Model.Runs.Select(r => r with { TextColorHex = hex }).ToList();
+        });
         ActiveColorHex = hex;
         target.RefreshVisuals();
     }
@@ -1228,7 +1351,11 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
     [RelayCommand]
     public async Task SaveAsAsync()
     {
-        var dest = await _fileDialogService.ShowSaveFileAsync(_session.Title, ".docx");
+        var isBook = IsAuthorStudioMode || _session.Book is not null ||
+                     string.Equals(Path.GetExtension(_session.Title), ".fbook", StringComparison.OrdinalIgnoreCase);
+        var defaultExt = isBook ? ".fbook" : ".docx";
+        var suggested = Path.HasExtension(_session.Title) ? _session.Title : $"{_session.Title}{defaultExt}";
+        var dest = await _fileDialogService.ShowSaveFileAsync(suggested, defaultExt);
         if (string.IsNullOrWhiteSpace(dest)) return;
         await _session.SaveAsAsync(dest);
     }
@@ -1278,6 +1405,8 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
 
     private void OnDocumentMutated()
     {
+        if (!IsAuthorStudioMode)
+            _documentEditedSinceAuthorSync = true;
         _session.MarkDirty();
         RebuildOutline();
         OnPropertyChanged(nameof(HasPendingRevisions));
@@ -1317,7 +1446,8 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
         var num = _session.Model.Citations.Count + 1;
         var author = string.IsNullOrWhiteSpace(CitationAuthor) ? "Anonymous" : CitationAuthor.Trim();
         var year = string.IsNullOrWhiteSpace(CitationYear) ? "2026" : CitationYear.Trim();
-        var cit = new WriterCitation(Guid.NewGuid().ToString("N")[..8], num, author, CitationTitle.Trim(), year);
+        var url = string.IsNullOrWhiteSpace(CitationUrl) ? null : CitationUrl.Trim();
+        var cit = new WriterCitation(Guid.NewGuid().ToString("N")[..8], num, author, CitationTitle.Trim(), year, url);
         _session.ExecuteSnapshotCommand("Insert Citation", () =>
         {
             _session.Model.Citations.Add(cit);
@@ -1327,6 +1457,7 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
             }
         });
         CitationTitle = string.Empty;
+        CitationUrl = string.Empty;
         RebuildBlocks();
     }
 
@@ -1355,6 +1486,15 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
 
     private void UpdateTelemetry()
     {
+        if (IsAuthorStudioMode && AuthorStudio is not null)
+        {
+            var words = AuthorStudio.Book.TotalManuscriptWords;
+            var mins = Math.Max(1, (int)Math.Ceiling(words / 225.0));
+            var pages = Math.Max(1, (int)Math.Ceiling(words / 275.0));
+            var pgLbl = pages == 1 ? "1 page" : string.Create(CultureInfo.InvariantCulture, $"{pages} pages");
+            TelemetryText = string.Create(CultureInfo.InvariantCulture, $"{words:N0} words · ~{mins} min · {pgLbl}");
+            return;
+        }
         var stats = _session.Model.ComputeStats();
         var pageLabel = stats.EstimatedPages == 1 ? "1 page" : string.Create(CultureInfo.InvariantCulture, $"{stats.EstimatedPages} pages");
         TelemetryText = string.Create(CultureInfo.InvariantCulture, $"{stats.Words} words · ~{stats.ReadingMinutes} min · {pageLabel}");

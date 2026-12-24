@@ -63,7 +63,7 @@ public partial class App : Application
             viewModel.NewSpreadsheetFactory = sample => SheetDocumentModule.CreateNew(sample);
             viewModel.NewDocumentFactory = sample => DocDocumentModule.CreateNew(sample);
             viewModel.NewWriterFactory = sample => WriterDocumentModule.CreateNew(sample);
-            viewModel.NewBookFactory = _ => WriterDocumentModule.CreateSampleBook();
+            viewModel.NewBookFactory = sample => sample ? WriterDocumentModule.CreateSampleBook() : WriterDocumentModule.CreateNewBook();
             viewModel.NewPhotoFactory = sample => PhotoDocumentModule.CreateNew(sample);
             viewModel.NewSlidesFactory = sample => SlideDocumentModule.CreateNew(sample);
             viewModel.NewArchiveFactory = _ => ArchiveDocumentModule.CreateSample();

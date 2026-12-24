@@ -134,7 +134,47 @@ public sealed class WriterToPdfConverter : IDocumentConverter
                     gfx.DrawLine(new XPen(((XSolidBrush)brush).Color, Math.Max(0.6, font.Size * 0.06)), drawX, y + size.Height * 0.50, drawX + size.Width, y + size.Height * 0.50);
             }
 
-            void DrawWrapped(string text, XFont font, XBrush brush, double x, double maxW, double lineH, WriterAlignment align, bool underline, bool strike)
+            var lineCounter = 0;
+            var lineNumFont = new XFont("FolioSans", 7.5, XFontStyleEx.Regular);
+            var lineNumBrush = new XSolidBrush(XColor.FromArgb(148, 163, 184));
+
+            void DrawLineNumberIfEnabled(double lineY)
+            {
+                if (!model.ShowLineNumbers) return;
+                lineCounter++;
+                var gx = Math.Max(12, CurrentOriginX() - 26);
+                gfx.DrawString(lineCounter.ToString(CultureInfo.InvariantCulture), lineNumFont, lineNumBrush, new XRect(gx, lineY, 20, 12), XStringFormats.TopRight);
+            }
+
+            List<string> WrapPlainLines(string text, XFont font, double maxW)
+            {
+                var result = new List<string>();
+                var paragraphs = (text ?? string.Empty).Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+                foreach (var para in paragraphs)
+                {
+                    if (string.IsNullOrEmpty(para)) { result.Add(string.Empty); continue; }
+                    var words = para.Split(' ');
+                    var current = string.Empty;
+                    foreach (var word in words)
+                    {
+                        var candidate = string.IsNullOrEmpty(current) ? word : $"{current} {word}";
+                        if (gfx.MeasureString(candidate, font).Width > maxW && !string.IsNullOrEmpty(current))
+                        {
+                            result.Add(current);
+                            current = word;
+                        }
+                        else
+                        {
+                            current = candidate;
+                        }
+                    }
+                    if (!string.IsNullOrEmpty(current))
+                        result.Add(current);
+                }
+                return result;
+            }
+
+            void DrawWrapped(string text, XFont font, XBrush brush, double x, double maxW, double lineH, WriterAlignment align, bool underline, bool strike, double firstLineIndent = 0, bool countLineNumbers = true)
             {
                 var paragraphs = (text ?? string.Empty).Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
                 foreach (var para in paragraphs)
@@ -148,15 +188,20 @@ public sealed class WriterToPdfConverter : IDocumentConverter
 
                     var words = para.Split(' ');
                     var current = string.Empty;
+                    var isFirstLine = true;
                     foreach (var word in words)
                     {
+                        var effW = isFirstLine ? Math.Max(40, maxW - firstLineIndent) : maxW;
                         var candidate = string.IsNullOrEmpty(current) ? word : $"{current} {word}";
-                        if (gfx.MeasureString(candidate, font).Width > maxW && !string.IsNullOrEmpty(current))
+                        if (gfx.MeasureString(candidate, font).Width > effW && !string.IsNullOrEmpty(current))
                         {
                             EnsureSpace(lineH);
-                            DrawAlignedLine(current, font, brush, x, maxW, align, underline, strike, isLastLineOfParagraph: false);
+                            if (countLineNumbers) DrawLineNumberIfEnabled(y);
+                            var lx = isFirstLine ? x + firstLineIndent : x;
+                            DrawAlignedLine(current, font, brush, lx, effW, align, underline, strike, isLastLineOfParagraph: false);
                             y += lineH;
                             current = word;
+                            isFirstLine = false;
                         }
                         else
                         {
@@ -167,7 +212,10 @@ public sealed class WriterToPdfConverter : IDocumentConverter
                     if (!string.IsNullOrEmpty(current))
                     {
                         EnsureSpace(lineH);
-                        DrawAlignedLine(current, font, brush, x, maxW, align, underline, strike, isLastLineOfParagraph: true);
+                        if (countLineNumbers) DrawLineNumberIfEnabled(y);
+                        var lx = isFirstLine ? x + firstLineIndent : x;
+                        var effW = isFirstLine ? Math.Max(40, maxW - firstLineIndent) : maxW;
+                        DrawAlignedLine(current, font, brush, lx, effW, align, underline, strike, isLastLineOfParagraph: true);
                         y += lineH;
                     }
                 }
@@ -178,9 +226,8 @@ public sealed class WriterToPdfConverter : IDocumentConverter
                 var fam = MapFamily(block.FontFamily);
                 var baseSize = Math.Clamp(block.FontSize, 7, 64);
 
-                // Tokenize into wrapped lines first so Center/Right alignment works accurately!
-                var lines = new List<List<(string Token, XFont Font, XColor Color, XColor? Highlight, bool Underline, bool Strike, double YOffset, double Width, double Height)>>();
-                var curLine = new List<(string Token, XFont Font, XColor Color, XColor? Highlight, bool Underline, bool Strike, double YOffset, double Width, double Height)>();
+                var lines = new List<List<(string Token, XFont Font, XColor Color, XColor? Highlight, bool Underline, bool Strike, double YOffset, double Width, double Height, string? Url)>>();
+                var curLine = new List<(string Token, XFont Font, XColor Color, XColor? Highlight, bool Underline, bool Strike, double YOffset, double Width, double Height, string? Url)>();
                 double curW = 0;
 
                 foreach (var ir in block.Runs)
@@ -226,7 +273,7 @@ public sealed class WriterToPdfConverter : IDocumentConverter
                                 curLine = [];
                                 curW = 0;
                             }
-                            curLine.Add((token, rFont, rColor, hlColor, u, st, yOff, sz.Width, sz.Height));
+                            curLine.Add((token, rFont, rColor, hlColor, u, st, yOff, sz.Width, sz.Height, ir.HyperlinkUrl));
                             curW += sz.Width;
                         }
                     }
@@ -234,10 +281,16 @@ public sealed class WriterToPdfConverter : IDocumentConverter
                 if (curLine.Count > 0 || lines.Count == 0)
                     lines.Add(curLine);
 
-                foreach (var ln in lines)
+                for (var li = 0; li < lines.Count; li++)
                 {
+                    var ln = lines[li];
                     EnsureSpace(lineH);
+                    DrawLineNumberIfEnabled(y);
                     var lineWidth = ln.Sum(t => t.Width);
+                    var isLastLine = li == lines.Count - 1;
+                    var extraSpace = block.Alignment == WriterAlignment.Justify && !isLastLine && ln.Count > 1 && lineWidth < maxW
+                        ? Math.Min(12.0, (maxW - lineWidth) / (ln.Count - 1))
+                        : 0.0;
                     var curX = block.Alignment switch
                     {
                         WriterAlignment.Center => x + Math.Max(0, (maxW - lineWidth) / 2.0),
@@ -254,7 +307,16 @@ public sealed class WriterToPdfConverter : IDocumentConverter
                             gfx.DrawLine(new XPen(t.Color, Math.Max(0.6, t.Font.Size * 0.06)), curX, ty + t.Height * 0.88, curX + t.Width, ty + t.Height * 0.88);
                         if (t.Strike)
                             gfx.DrawLine(new XPen(t.Color, Math.Max(0.6, t.Font.Size * 0.06)), curX, ty + t.Height * 0.50, curX + t.Width, ty + t.Height * 0.50);
-                        curX += t.Width;
+                        if (!string.IsNullOrWhiteSpace(t.Url))
+                        {
+                            try
+                            {
+                                var rect = gfx.Transformer.WorldToDefaultPage(new XRect(curX, ty, t.Width, t.Height));
+                                page.AddWebLink(new PdfRectangle(rect), t.Url);
+                            }
+                            catch { /* invalid URI ignored */ }
+                        }
+                        curX += t.Width + extraSpace;
                     }
                     y += lineH;
                 }
@@ -287,11 +349,12 @@ public sealed class WriterToPdfConverter : IDocumentConverter
                         drawW = drawH * aspect;
                         var capExtra = string.IsNullOrWhiteSpace(block.ImageCaption) ? 0 : 18;
                         EnsureSpace(drawH + 14 + capExtra);
+                        var oxImg = CurrentOriginX();
                         var imgX = block.Alignment switch
                         {
-                            WriterAlignment.Left => marginX,
-                            WriterAlignment.Right => marginX + (contentW - drawW),
-                            _ => marginX + (contentW - drawW) / 2.0
+                            WriterAlignment.Left => oxImg,
+                            WriterAlignment.Right => oxImg + (contentW - drawW),
+                            _ => oxImg + (contentW - drawW) / 2.0
                         };
                         gfx.DrawImage(xImg, imgX, y + 4, drawW, drawH);
                         y += drawH + 8;
@@ -299,7 +362,8 @@ public sealed class WriterToPdfConverter : IDocumentConverter
                         {
                             var capFont = new XFont("FolioSans", 9.5, XFontStyleEx.Italic);
                             var capBrush = new XSolidBrush(XColor.FromArgb(100, 116, 139));
-                            DrawWrapped(block.ImageCaption, capFont, capBrush, marginX, contentW, 13, block.Alignment, false, false);
+                            var capText = string.IsNullOrWhiteSpace(block.CaptionLabel) ? block.ImageCaption : $"{block.CaptionLabel}: {block.ImageCaption}";
+                            DrawWrapped(capText, capFont, capBrush, oxImg, contentW, 13, block.Alignment, false, false, countLineNumbers: false);
                         }
                         y += 6;
                     }
@@ -310,8 +374,9 @@ public sealed class WriterToPdfConverter : IDocumentConverter
                 if (block.Kind == WriterBlockKind.Divider)
                 {
                     EnsureSpace(18);
+                    var oxDiv = CurrentOriginX();
                     y += 8;
-                    gfx.DrawLine(new XPen(XColor.FromArgb(203, 213, 225), 0.9), marginX, y, pageW - marginX, y);
+                    gfx.DrawLine(new XPen(XColor.FromArgb(203, 213, 225), 0.9), oxDiv, y, oxDiv + contentW, y);
                     y += 12;
                     continue;
                 }
@@ -321,33 +386,60 @@ public sealed class WriterToPdfConverter : IDocumentConverter
                     if (block.TableRows.Count == 0) continue;
                     var cols = Math.Max(1, block.TableRows.Max(r => r.Count));
                     var tableColW = contentW / cols;
-                    const double rowH = 22;
                     var pen = new XPen(XColor.FromArgb(203, 213, 225), 0.6);
                     var headerBrush = new XSolidBrush(ParseColor(block.TableHeaderFillHex));
+                    var stripeBrush = new XSolidBrush(XColor.FromArgb(248, 250, 252));
                     var textBrush = new XSolidBrush(ParseColor(block.TextColorHex));
                     var fontFamily = MapFamily(block.FontFamily);
-                    var headerFont = new XFont(fontFamily, Math.Clamp(block.FontSize - 0.5, 8, 16), XFontStyleEx.Bold);
-                    var cellFont = new XFont(fontFamily, Math.Clamp(block.FontSize - 0.5, 8, 16), XFontStyleEx.Regular);
+                    var cellFontSize = Math.Clamp(block.FontSize - 0.5, 8, 16);
+                    var headerFont = new XFont(fontFamily, cellFontSize, XFontStyleEx.Bold);
+                    var cellFont = new XFont(fontFamily, cellFontSize, XFontStyleEx.Regular);
+                    var cellLineH = cellFontSize * 1.32;
+
+                    void DrawTableRow(int rowIdx, bool isHdr)
+                    {
+                        var row = block.TableRows[rowIdx];
+                        var wrappedCells = new List<string>[cols];
+                        var maxLines = 1;
+                        for (var c = 0; c < cols; c++)
+                        {
+                            var txt = c < row.Count ? row[c] : string.Empty;
+                            wrappedCells[c] = WrapPlainLines(txt, isHdr ? headerFont : cellFont, Math.Max(16, tableColW - 12));
+                            if (wrappedCells[c].Count > maxLines) maxLines = wrappedCells[c].Count;
+                        }
+                        var rowH = Math.Max(22.0, maxLines * cellLineH + 10.0);
+                        var oxTbl = CurrentOriginX();
+                        if (isHdr)
+                            gfx.DrawRectangle(headerBrush, oxTbl, y, contentW, rowH);
+                        else if (block.TableStripedRows && rowIdx % 2 == 0)
+                            gfx.DrawRectangle(stripeBrush, oxTbl, y, contentW, rowH);
+
+                        for (var c = 0; c < cols; c++)
+                        {
+                            var cellRect = new XRect(oxTbl + c * tableColW, y, tableColW, rowH);
+                            if (block.TableBorderPreset == WriterTableBorderPreset.All)
+                                gfx.DrawRectangle(pen, cellRect);
+                            else if (block.TableBorderPreset == WriterTableBorderPreset.HeaderOnly && isHdr)
+                                gfx.DrawLine(pen, cellRect.Left, cellRect.Bottom, cellRect.Right, cellRect.Bottom);
+                            var cy = y + 5;
+                            foreach (var ln in wrappedCells[c])
+                            {
+                                gfx.DrawString(ln, isHdr ? headerFont : cellFont, textBrush, new XPoint(cellRect.X + 6, cy), XStringFormats.TopLeft);
+                                cy += cellLineH;
+                            }
+                        }
+                        y += rowH;
+                    }
 
                     y += 4;
                     for (var r = 0; r < block.TableRows.Count; r++)
                     {
-                        EnsureSpace(rowH);
                         var isHdr = block.TableHasHeaderRow && r == 0;
-                        if (isHdr)
-                            gfx.DrawRectangle(headerBrush, marginX, y, contentW, rowH);
-                        for (var c = 0; c < cols; c++)
-                        {
-                            var cellRect = new XRect(marginX + c * tableColW, y, tableColW, rowH);
-                            gfx.DrawRectangle(pen, cellRect);
-                            var cell = c < block.TableRows[r].Count ? block.TableRows[r][c] : string.Empty;
-                            var st = gfx.Save();
-                            gfx.IntersectClip(new XRect(cellRect.X + 4, cellRect.Y, Math.Max(4, tableColW - 8), rowH));
-                            gfx.DrawString(cell, isHdr ? headerFont : cellFont, textBrush,
-                                new XRect(marginX + c * tableColW + 6, y, Math.Max(4, tableColW - 12), rowH), XStringFormats.CenterLeft);
-                            gfx.Restore(st);
-                        }
-                        y += rowH;
+                        var prevPage = page;
+                        EnsureSpace(28);
+                        if (!ReferenceEquals(page, prevPage) && block.TableHasHeaderRow && r > 0)
+                            DrawTableRow(0, isHdr: true);
+                        DrawTableRow(r, isHdr);
                     }
                     y += 12;
                     continue;
@@ -373,48 +465,49 @@ public sealed class WriterToPdfConverter : IDocumentConverter
                     _ => 0
                 };
 
+                var ox = CurrentOriginX();
                 switch (block.Kind)
                 {
                     case WriterBlockKind.BulletItem:
                         EnsureSpace(lineH);
+                        ox = CurrentOriginX();
                         var bulletGlyph = block.IndentLevel switch { 1 => "◦", 2 => "▪", _ => "•" };
-                        gfx.DrawString(bulletGlyph, font, brush, new XPoint(marginX + indentPx + 10, y), XStringFormats.TopLeft);
+                        gfx.DrawString(bulletGlyph, font, brush, new XPoint(ox + indentPx + 10, y), XStringFormats.TopLeft);
                         if (block.HasRichRuns)
-                            DrawRichRuns(block, marginX + indentPx + 24, contentW - indentPx - 24, lineH);
+                            DrawRichRuns(block, ox + indentPx + 24, contentW - indentPx - 24, lineH);
                         else
-                            DrawWrapped(block.Text, font, brush, marginX + indentPx + 24, contentW - indentPx - 24, lineH, block.Alignment, block.Underline, block.Strikethrough);
+                            DrawWrapped(block.Text, font, brush, ox + indentPx + 24, contentW - indentPx - 24, lineH, block.Alignment, block.Underline, block.Strikethrough);
                         y += block.SpacingAfterPt ?? 3;
                         break;
 
                     case WriterBlockKind.NumberedItem:
                         numberedIndex++;
                         EnsureSpace(lineH);
+                        ox = CurrentOriginX();
                         var marker = string.Create(CultureInfo.InvariantCulture, $"{numberedIndex}.");
-                        gfx.DrawString(marker, font, brush, new XPoint(marginX + indentPx + 6, y), XStringFormats.TopLeft);
+                        gfx.DrawString(marker, font, brush, new XPoint(ox + indentPx + 6, y), XStringFormats.TopLeft);
                         if (block.HasRichRuns)
-                            DrawRichRuns(block, marginX + indentPx + 26, contentW - indentPx - 26, lineH);
+                            DrawRichRuns(block, ox + indentPx + 26, contentW - indentPx - 26, lineH);
                         else
-                            DrawWrapped(block.Text, font, brush, marginX + indentPx + 26, contentW - indentPx - 26, lineH, block.Alignment, block.Underline, block.Strikethrough);
+                            DrawWrapped(block.Text, font, brush, ox + indentPx + 26, contentW - indentPx - 26, lineH, block.Alignment, block.Underline, block.Strikethrough);
                         y += block.SpacingAfterPt ?? 3;
                         break;
 
                     case WriterBlockKind.Quote:
                         EnsureSpace(lineH);
+                        ox = CurrentOriginX();
                         var quotePage = page;
                         var startY = y;
                         if (block.HasRichRuns)
-                            DrawRichRuns(block, marginX + indentPx + 18, contentW - indentPx - 18, lineH);
+                            DrawRichRuns(block, ox + indentPx + 18, contentW - indentPx - 18, lineH);
                         else
-                            DrawWrapped(block.Text, font, brush, marginX + indentPx + 18, contentW - indentPx - 18, lineH, block.Alignment, block.Underline, block.Strikethrough);
+                            DrawWrapped(block.Text, font, brush, ox + indentPx + 18, contentW - indentPx - 18, lineH, block.Alignment, block.Underline, block.Strikethrough);
                         var barTop = ReferenceEquals(page, quotePage) ? startY : marginTop;
-                        gfx.DrawRectangle(new XSolidBrush(XColor.FromArgb(99, 102, 241)), marginX + indentPx + 4, barTop, 2.8, Math.Max(lineH, y - barTop));
+                        gfx.DrawRectangle(new XSolidBrush(XColor.FromArgb(99, 102, 241)), ox + indentPx + 4, barTop, 2.8, Math.Max(lineH, y - barTop));
                         y += block.SpacingAfterPt ?? 8;
                         break;
 
                     case WriterBlockKind.Callout:
-                        EnsureSpace(lineH * 2);
-                        var coStartY = y;
-                        var coPage = page;
                         var coFill = block.CalloutTone switch
                         {
                             "Tip" => XColor.FromArgb(236, 253, 245),
@@ -429,34 +522,71 @@ public sealed class WriterToPdfConverter : IDocumentConverter
                             "Sidebar" => XColor.FromArgb(100, 116, 139),
                             _ => XColor.FromArgb(59, 130, 246)
                         };
-                        y += 6;
-                        DrawWrapped(block.Text, font, brush, marginX + indentPx + 14, contentW - indentPx - 24, lineH, block.Alignment, block.Underline, block.Strikethrough);
-                        y += 6;
-                        if (ReferenceEquals(page, coPage))
-                        {
-                            var boxH = Math.Max(lineH + 12, y - coStartY);
-                            gfx.DrawRectangle(new XSolidBrush(XColor.FromArgb(100, coFill.R, coFill.G, coFill.B)), marginX + indentPx, coStartY, contentW - indentPx, boxH);
-                            gfx.DrawRectangle(new XSolidBrush(coAccent), marginX + indentPx, coStartY, 3.2, boxH);
-                        }
+                        var coInnerW = Math.Max(60, contentW - indentPx - 24);
+                        var coLines = WrapPlainLines(block.Text, font, coInnerW);
+                        var coBoxH = Math.Max(lineH + 14, coLines.Count * lineH + 14);
+                        EnsureSpace(coBoxH);
+                        ox = CurrentOriginX();
+                        // Draw background & accent bar BEHIND text (never overdrawing text!)
+                        gfx.DrawRectangle(new XSolidBrush(coFill), ox + indentPx, y, contentW - indentPx, coBoxH);
+                        gfx.DrawRectangle(new XSolidBrush(coAccent), ox + indentPx, y, 3.2, coBoxH);
+                        var coSavedY = y;
+                        y += 7;
+                        if (block.HasRichRuns)
+                            DrawRichRuns(block, ox + indentPx + 14, coInnerW, lineH);
+                        else
+                            DrawWrapped(block.Text, font, brush, ox + indentPx + 14, coInnerW, lineH, block.Alignment, block.Underline, block.Strikethrough);
+                        y = Math.Max(y + 7, coSavedY + coBoxH);
                         y += block.SpacingAfterPt ?? 8;
                         break;
 
                     default:
-                        var ox = CurrentOriginX();
                         if (block.DropCap && !string.IsNullOrWhiteSpace(block.Text) && block.Text.Length > 1)
                         {
                             EnsureSpace(lineH * 2.5);
+                            ox = CurrentOriginX();
                             var trimmed = block.Text.TrimStart();
-                            var dcFont = new XFont(MapFamily(block.FontFamily), Math.Clamp(block.FontSize * 2.8, 22, 48), XFontStyleEx.Bold);
+                            var dcFont = new XFont(MapFamily(block.FontFamily), Math.Clamp(block.FontSize * 2.6, 22, 46), XFontStyleEx.Bold);
                             var dcLetter = trimmed[..1].ToUpperInvariant();
                             var dcW = gfx.MeasureString(dcLetter, dcFont).Width + 6;
-                            gfx.DrawString(dcLetter, dcFont, brush, new XPoint(ox + indentPx, y - 3), XStringFormats.TopLeft);
-                            DrawWrapped(trimmed[1..], font, brush, ox + indentPx + dcW, contentW - indentPx - dcW, lineH, block.Alignment, block.Underline, block.Strikethrough);
+                            gfx.DrawString(dcLetter, dcFont, brush, new XPoint(ox + indentPx, y - 2), XStringFormats.TopLeft);
+
+                            // Indent only the first 2 lines around the Drop Cap, then flow full width!
+                            var words = trimmed[1..].Split(' ');
+                            var cur = string.Empty;
+                            var lineIdx = 0;
+                            foreach (var w in words)
+                            {
+                                var lineW = lineIdx < 2 ? Math.Max(40, contentW - indentPx - dcW) : contentW - indentPx;
+                                var cand = string.IsNullOrEmpty(cur) ? w : $"{cur} {w}";
+                                if (gfx.MeasureString(cand, font).Width > lineW && !string.IsNullOrEmpty(cur))
+                                {
+                                    EnsureSpace(lineH);
+                                    DrawLineNumberIfEnabled(y);
+                                    var lx = lineIdx < 2 ? ox + indentPx + dcW : ox + indentPx;
+                                    DrawAlignedLine(cur, font, brush, lx, lineW, block.Alignment, block.Underline, block.Strikethrough, false);
+                                    y += lineH;
+                                    cur = w;
+                                    lineIdx++;
+                                }
+                                else cur = cand;
+                            }
+                            if (!string.IsNullOrEmpty(cur))
+                            {
+                                EnsureSpace(lineH);
+                                DrawLineNumberIfEnabled(y);
+                                var lineW = lineIdx < 2 ? Math.Max(40, contentW - indentPx - dcW) : contentW - indentPx;
+                                var lx = lineIdx < 2 ? ox + indentPx + dcW : ox + indentPx;
+                                DrawAlignedLine(cur, font, brush, lx, lineW, block.Alignment, block.Underline, block.Strikethrough, true);
+                                y += lineH;
+                                lineIdx++;
+                            }
+                            if (lineIdx < 2) y += lineH * (2 - lineIdx);
                         }
                         else if (block.HasRichRuns)
                             DrawRichRuns(block, ox + indentPx, contentW - indentPx, lineH);
                         else
-                            DrawWrapped(block.Text, font, brush, ox + indentPx, contentW - indentPx, lineH, block.Alignment, block.Underline, block.Strikethrough);
+                            DrawWrapped(block.Text, font, brush, ox + indentPx, contentW - indentPx, lineH, block.Alignment, block.Underline, block.Strikethrough, block.FirstLineIndentPt);
                         y += block.SpacingAfterPt ?? block.Kind switch
                         {
                             WriterBlockKind.Title => 4,
@@ -469,18 +599,25 @@ public sealed class WriterToPdfConverter : IDocumentConverter
                 }
             }
 
+            // Force single-column flow for Footnotes & Endnotes
+            if ((model.Footnotes.Count > 0 || model.Endnotes.Count > 0) && activeCol > 0)
+                StartNewPage();
+            columnCount = 1;
+            activeCol = 0;
+            contentW = fullContentW;
+
             // Footnotes block at end of document
             if (model.Footnotes.Count > 0)
             {
                 EnsureSpace(28);
                 y += 12;
-                gfx.DrawLine(new XPen(XColor.FromArgb(203, 213, 225), 0.7), marginX, y, marginX + contentW * 0.35, y);
+                gfx.DrawLine(new XPen(XColor.FromArgb(203, 213, 225), 0.7), marginX, y, marginX + fullContentW * 0.35, y);
                 y += 8;
                 var fnFont = new XFont("FolioSans", 9.0, XFontStyleEx.Regular);
                 var fnBrush = new XSolidBrush(XColor.FromArgb(71, 85, 105));
                 foreach (var fn in model.Footnotes.OrderBy(f => f.Number))
                 {
-                    DrawWrapped(string.Create(CultureInfo.InvariantCulture, $"[{fn.Number}] {fn.Text}"), fnFont, fnBrush, marginX, contentW, 13, WriterAlignment.Left, false, false);
+                    DrawWrapped(string.Create(CultureInfo.InvariantCulture, $"[{fn.Number}] {fn.Text}"), fnFont, fnBrush, marginX, fullContentW, 13, WriterAlignment.Left, false, false, countLineNumbers: false);
                 }
             }
 
@@ -496,7 +633,7 @@ public sealed class WriterToPdfConverter : IDocumentConverter
                 var enBrush = new XSolidBrush(XColor.FromArgb(51, 65, 85));
                 foreach (var en in model.Endnotes.OrderBy(e => e.Number))
                 {
-                    DrawWrapped(string.Create(CultureInfo.InvariantCulture, $"({ToRomanLower(en.Number)}) {en.Text}"), enFont, enBrush, marginX, fullContentW, 14, WriterAlignment.Left, false, false);
+                    DrawWrapped(string.Create(CultureInfo.InvariantCulture, $"({ToRomanLower(en.Number)}) {en.Text}"), enFont, enBrush, marginX, fullContentW, 14, WriterAlignment.Left, false, false, countLineNumbers: false);
                 }
             }
 
@@ -506,33 +643,52 @@ public sealed class WriterToPdfConverter : IDocumentConverter
                 gfx.Dispose();
             }
 
-            // Running header, footer, page numbering, and diagonal watermark
+            // Background pass (PaperTint + Diagonal Watermark BEHIND content via Prepend)
+            var hasWatermark = !string.IsNullOrWhiteSpace(model.WatermarkText);
+            var hasTint = model.PaperTint != WriterPaperTint.White;
+            if (hasTint || hasWatermark)
+            {
+                var wmFont = new XFont("FolioSans", 52, XFontStyleEx.Bold);
+                var wmBrush = new XSolidBrush(XColor.FromArgb(26, 100, 116, 139));
+                var tintColor = model.PaperTint switch
+                {
+                    WriterPaperTint.WarmCream => XColor.FromArgb(253, 251, 244),
+                    WriterPaperTint.Sepia => XColor.FromArgb(245, 236, 217),
+                    WriterPaperTint.DarkPaper => XColor.FromArgb(24, 28, 36),
+                    _ => XColor.FromArgb(255, 255, 255)
+                };
+                for (var i = 0; i < doc.PageCount; i++)
+                {
+                    using var bg = XGraphics.FromPdfPage(doc.Pages[i], XGraphicsPdfPageOptions.Prepend);
+                    if (hasTint)
+                        bg.DrawRectangle(new XSolidBrush(tintColor), 0, 0, pageW, pageH);
+                    if (hasWatermark)
+                    {
+                        var st = bg.Save();
+                        bg.TranslateTransform(pageW / 2.0, pageH / 2.0);
+                        bg.RotateTransform(-38);
+                        bg.DrawString(model.WatermarkText.Trim(), wmFont, wmBrush, new XRect(-pageW / 2.0, -40, pageW, 80), XStringFormats.Center);
+                        bg.Restore(st);
+                    }
+                }
+            }
+
+            // Running header, footer, page numbering & page border
             var hasHeader = !string.IsNullOrWhiteSpace(model.HeaderText);
             var hasFooterText = !string.IsNullOrWhiteSpace(model.FooterText);
-            var hasWatermark = !string.IsNullOrWhiteSpace(model.WatermarkText);
-            var showNums = model.ShowPageNumbers && (doc.PageCount > 1 || hasFooterText || hasHeader);
-            if (hasHeader || hasFooterText || showNums || hasWatermark || model.ShowPageBorder)
+            var showNums = model.ShowPageNumbers;
+            if (hasHeader || hasFooterText || showNums || model.ShowPageBorder)
             {
                 var metaFont = new XFont("FolioSans", 8.5, XFontStyleEx.Regular);
                 var metaBrush = new XSolidBrush(XColor.FromArgb(148, 163, 184));
                 var rulePen = new XPen(XColor.FromArgb(226, 232, 240), 0.5);
                 var borderPen = new XPen(XColor.FromArgb(148, 163, 184), 0.9);
-                var wmFont = new XFont("FolioSans", 52, XFontStyleEx.Bold);
-                var wmBrush = new XSolidBrush(XColor.FromArgb(28, 100, 116, 139));
                 for (var i = 0; i < doc.PageCount; i++)
                 {
                     using var fg = XGraphics.FromPdfPage(doc.Pages[i], XGraphicsPdfPageOptions.Append);
                     var suppressChrome = model.DifferentFirstPageHeader && i == 0;
                     if (model.ShowPageBorder)
                         fg.DrawRectangle(borderPen, 24, 24, pageW - 48, pageH - 48);
-                    if (hasWatermark)
-                    {
-                        var st = fg.Save();
-                        fg.TranslateTransform(pageW / 2.0, pageH / 2.0);
-                        fg.RotateTransform(-38);
-                        fg.DrawString(model.WatermarkText.Trim(), wmFont, wmBrush, new XRect(-pageW / 2.0, -40, pageW, 80), XStringFormats.Center);
-                        fg.Restore(st);
-                    }
                     if (hasHeader && !suppressChrome)
                     {
                         fg.DrawString(model.HeaderText, metaFont, metaBrush, new XRect(marginX, 22, fullContentW, 16), XStringFormats.CenterRight);

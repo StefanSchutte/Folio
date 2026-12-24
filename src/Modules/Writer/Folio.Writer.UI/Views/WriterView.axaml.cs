@@ -36,20 +36,29 @@ public partial class WriterView : UserControl
         if (vm is null || ReferenceEquals(_wiredVm, vm)) return;
         _wiredVm = vm;
         _wiredVm.FocusBlockRequested += OnFocusBlockRequested;
+        _wiredVm.SelectRangeRequested += OnSelectRangeRequested;
         _wiredVm.FocusFindRequested += OnFocusFindRequested;
+        _wiredVm.FocusReplaceRequested += OnFocusReplaceRequested;
     }
 
     private void UnwireVm()
     {
         if (_wiredVm is null) return;
         _wiredVm.FocusBlockRequested -= OnFocusBlockRequested;
+        _wiredVm.SelectRangeRequested -= OnSelectRangeRequested;
         _wiredVm.FocusFindRequested -= OnFocusFindRequested;
+        _wiredVm.FocusReplaceRequested -= OnFocusReplaceRequested;
         _wiredVm = null;
     }
 
     private void OnFocusFindRequested(object? sender, EventArgs e)
     {
         Dispatcher.UIThread.Post(() => { WriterFindBox.Focus(); WriterFindBox.SelectAll(); });
+    }
+
+    private void OnFocusReplaceRequested(object? sender, EventArgs e)
+    {
+        Dispatcher.UIThread.Post(() => { WriterReplaceBox.Focus(); WriterReplaceBox.SelectAll(); });
     }
 
     private void OnWriterFindKeyDown(object? sender, KeyEventArgs e)
@@ -67,33 +76,89 @@ public partial class WriterView : UserControl
         }
     }
 
+    private void OnWriterReplaceKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            ViewModel?.ReplaceCurrent();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Escape)
+        {
+            ViewModel?.CloseFind();
+            e.Handled = true;
+        }
+    }
+
     private void OnViewKeyDown(object? sender, KeyEventArgs e)
     {
         if (ViewModel is null)
             return;
 
-        if (!e.KeyModifiers.HasFlag(KeyModifiers.Alt) &&
-            (e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Meta)))
+        // Isolate Author Studio: never run Document-mode shortcuts when in Author Studio!
+        if (ViewModel.IsAuthorStudioMode)
         {
-            if (e.Key is Key.F or Key.H)
+            if (!e.KeyModifiers.HasFlag(KeyModifiers.Alt) &&
+                (e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Meta)) &&
+                e.Key is Key.F or Key.H)
             {
-                ViewModel.OpenFind();
+                ViewModel.AuthorStudio?.OpenManuscriptFind();
                 e.Handled = true;
-                return;
             }
-            if (e.Key == Key.Enter)
-            {
-                ViewModel.InsertPageBreak();
-                e.Handled = true;
-                return;
-            }
+            return;
+        }
 
-            // Don't hijack B/I/U shortcuts while typing in Find/Replace boxes.
-            if (e.Source is Visual src && (src == WriterFindBox || src.FindAncestorOfType<TextBox>() == WriterFindBox))
+        // Function-key Word shortcuts
+        if (e.KeyModifiers == KeyModifiers.None)
+        {
+            if (e.Key == Key.F7)
+            {
+                ViewModel.RunSpellCheck();
+                e.Handled = true;
+                return;
+            }
+            if (e.Key == Key.F9)
+            {
+                ViewModel.RefreshCrossRefs();
+                e.Handled = true;
+                return;
+            }
+        }
+
+        var ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Meta);
+        var alt = e.KeyModifiers.HasFlag(KeyModifiers.Alt);
+        var shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
+
+        if (ctrl && alt)
+        {
+            if (e.Key is Key.D1 or Key.NumPad1) { ViewModel.SelectedStyle = "Heading 1"; e.Handled = true; return; }
+            if (e.Key is Key.D2 or Key.NumPad2) { ViewModel.SelectedStyle = "Heading 2"; e.Handled = true; return; }
+            if (e.Key is Key.D3 or Key.NumPad3) { ViewModel.SelectedStyle = "Heading 3"; e.Handled = true; return; }
+            return;
+        }
+
+        if (ctrl && !alt)
+        {
+            if (e.Key == Key.F) { ViewModel.OpenFind(); e.Handled = true; return; }
+            if (e.Key == Key.H) { ViewModel.OpenReplace(); e.Handled = true; return; }
+            if (e.Key is Key.OemPlus or Key.Add) { ViewModel.ZoomIn(); e.Handled = true; return; }
+            if (e.Key is Key.OemMinus or Key.Subtract) { ViewModel.ZoomOut(); e.Handled = true; return; }
+            if (e.Key is Key.D0 or Key.NumPad0) { ViewModel.ZoomReset(); e.Handled = true; return; }
+            if (shift && e.Key == Key.D8) { ViewModel.ToggleFormattingMarks(); e.Handled = true; return; }
+
+            // Only apply block-formatting shortcuts when focus is inside a document canvas block (not Find/Replace/Header/Footer/Flyout inputs)
+            var srcTb = e.Source as TextBox ?? (e.Source as Visual)?.FindAncestorOfType<TextBox>();
+            if (srcTb is not null && !srcTb.Classes.Contains("writer-block"))
+                return;
+            if (srcTb is { DataContext: not WriterBlockViewModel })
                 return;
 
             switch (e.Key)
             {
+                case Key.Enter:
+                    ViewModel.InsertPageBreak();
+                    e.Handled = true;
+                    break;
                 case Key.B:
                     ViewModel.ToggleBold();
                     e.Handled = true;
@@ -104,6 +169,26 @@ public partial class WriterView : UserControl
                     break;
                 case Key.U:
                     ViewModel.ToggleUnderline();
+                    e.Handled = true;
+                    break;
+                case Key.L:
+                    ViewModel.SetAlignment("Left");
+                    e.Handled = true;
+                    break;
+                case Key.E:
+                    ViewModel.SetAlignment("Center");
+                    e.Handled = true;
+                    break;
+                case Key.R:
+                    ViewModel.SetAlignment("Right");
+                    e.Handled = true;
+                    break;
+                case Key.J:
+                    ViewModel.SetAlignment("Justify");
+                    e.Handled = true;
+                    break;
+                case Key.Space:
+                    ViewModel.ClearFormatting();
                     e.Handled = true;
                     break;
             }
@@ -187,6 +272,29 @@ public partial class WriterView : UserControl
             ViewModel?.AddToCustomDictionary(word);
     }
 
+    private void OnSpellIgnoreClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string word })
+            ViewModel?.IgnoreSpellWord(word);
+    }
+
+    private void OnSpellJumpClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: SpellIssue issue })
+            ViewModel?.JumpToSpellIssue(issue);
+    }
+
+    private void OnDeleteIndexClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string id })
+            ViewModel?.DeleteIndexEntry(id);
+    }
+
+    private void OnRulerMarginCommitted(object? sender, double marginPoints)
+    {
+        ViewModel?.ApplyCustomMarginPoints(marginPoints);
+    }
+
     private void OnAcceptSpellSuggestionClicked(object? sender, RoutedEventArgs e)
     {
         if (sender is not Button { Content: string suggestion } btn) return;
@@ -233,6 +341,8 @@ public partial class WriterView : UserControl
     private void OnTableCellGotFocus(object? sender, GotFocusEventArgs e)
     {
         if (sender is not Visual visual) return;
+        if (sender is TextBox { DataContext: WriterTableCellViewModel cell })
+            ViewModel?.UpdateActiveTableCell(cell.Row, cell.Column);
         foreach (var ancestor in visual.GetVisualAncestors())
         {
             if (ancestor is Control { DataContext: WriterBlockViewModel block })
@@ -311,6 +421,27 @@ public partial class WriterView : UserControl
                 {
                     tb.Focus();
                     tb.CaretIndex = tb.Text?.Length ?? 0;
+                    break;
+                }
+            }
+        }, DispatcherPriority.Loaded);
+    }
+
+    private void OnSelectRangeRequested(object? sender, (WriterBlockViewModel Block, int Start, int Length) args)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            foreach (var tb in BlocksHost.GetVisualDescendants().OfType<TextBox>())
+            {
+                if (ReferenceEquals(tb.DataContext, args.Block))
+                {
+                    tb.Focus();
+                    var len = tb.Text?.Length ?? 0;
+                    var start = Math.Clamp(args.Start, 0, len);
+                    var end = Math.Clamp(args.Start + args.Length, start, len);
+                    tb.SelectionStart = start;
+                    tb.SelectionEnd = end;
+                    tb.CaretIndex = end;
                     break;
                 }
             }

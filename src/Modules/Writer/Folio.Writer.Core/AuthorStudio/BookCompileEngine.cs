@@ -53,7 +53,13 @@ public static class BookCompileEngine
                 current = new CompiledChapter(node.Title, []);
                 chapters.Add(current);
             }
-            else if (node.Kind is BookNodeKind.Scene or BookNodeKind.FrontMatter or BookNodeKind.BackMatter)
+            else if (node.Kind is BookNodeKind.FrontMatter or BookNodeKind.BackMatter)
+            {
+                var standalone = new CompiledChapter(node.Title, string.IsNullOrWhiteSpace(node.Content) ? [] : [node.Content]);
+                chapters.Add(standalone);
+                current = null;
+            }
+            else if (node.Kind == BookNodeKind.Scene)
             {
                 if (current is null)
                 {
@@ -111,6 +117,7 @@ public static class BookCompileEngine
             {
                 "Modern Thriller" => "system-ui, -apple-system, sans-serif",
                 "Non-Fiction Trade" => "Georgia, 'Palatino Linotype', serif",
+                "Academic Monograph" => "'Times New Roman', Georgia, serif",
                 _ => "'Palatino Linotype', Georgia, 'Times New Roman', serif"
             };
             var dropCapCss = book.Compile.UseDropCaps
@@ -125,15 +132,53 @@ public static class BookCompileEngine
                 p { text-indent: 1.5em; margin: 0 0 0.45em 0; text-align: justify; }
                 p.first { text-indent: 0; }
                 p.ornament { text-align: center; text-indent: 0; margin: 1.4em 0; letter-spacing: 0.3em; color: #78716c; }
-                p.dedication { text-align: center; font-style: italic; text-indent: 0; margin-top: 4em; }
+                p.dedication, p.epigraph { text-align: center; font-style: italic; text-indent: 0; margin-top: 3em; color: #44403c; }
+                p.copyright { text-align: center; font-size: 0.85em; text-indent: 0; color: #57534e; margin-top: 1.2em; }
+                div.cover { text-align: center; margin: 0; padding: 0; }
+                div.cover img { max-width: 100%; max-height: 95vh; }
                 {{dropCapCss}}
                 """);
 
-            // 4. Title & Copyright page
+            // 4. Optional Cover Image + Title / Copyright / Front & Back Matter
+            var manifestItems = new StringBuilder();
+            var spineItems = new StringBuilder();
+            var navItems = new StringBuilder();
+            var ncxPoints = new StringBuilder();
+            var playOrder = 1;
+
+            manifestItems.AppendLine("    <item id=\"style\" href=\"style.css\" media-type=\"text/css\"/>");
+            manifestItems.AppendLine("    <item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/>");
+            manifestItems.AppendLine("    <item id=\"ncx\" href=\"toc.ncx\" media-type=\"application/x-dtbncx+xml\"/>");
+
+            if (!string.IsNullOrWhiteSpace(book.Compile.CoverImagePath) && File.Exists(book.Compile.CoverImagePath))
+            {
+                var ext = Path.GetExtension(book.Compile.CoverImagePath).ToLowerInvariant();
+                var (coverName, mime) = ext is ".jpg" or ".jpeg" ? ("cover.jpg", "image/jpeg") : ("cover.png", "image/png");
+                var coverEntry = zip.CreateEntry($"OEBPS/{coverName}", CompressionLevel.Optimal);
+                using (var cs = coverEntry.Open())
+                using (var fs = File.OpenRead(book.Compile.CoverImagePath))
+                    fs.CopyTo(cs);
+                manifestItems.AppendLine(CultureInfo.InvariantCulture, $"    <item id=\"cover-img\" href=\"{coverName}\" media-type=\"{mime}\" properties=\"cover-image\"/>");
+                AddEntry("OEBPS/cover.xhtml", $"""
+                    <?xml version="1.0" encoding="UTF-8"?>
+                    <!DOCTYPE html>
+                    <html xmlns="http://www.w3.org/1999/xhtml" xml:lang="{lang}">
+                    <head><title>Cover</title><link rel="stylesheet" href="style.css" type="text/css"/></head>
+                    <body><div class="cover"><img src="{coverName}" alt="{WebUtility.HtmlEncode(book.Title)}"/></div></body></html>
+                    """);
+                manifestItems.AppendLine("    <item id=\"cover\" href=\"cover.xhtml\" media-type=\"application/xhtml+xml\"/>");
+                spineItems.AppendLine("    <itemref idref=\"cover\"/>");
+            }
+
             var encTitle = WebUtility.HtmlEncode(book.Title);
             var encSub = WebUtility.HtmlEncode(book.Compile.Subtitle);
             var encAuthor = WebUtility.HtmlEncode(book.Compile.AuthorName);
             var encDed = WebUtility.HtmlEncode(book.Compile.Dedication);
+            var encEpi = WebUtility.HtmlEncode(book.Compile.Epigraph);
+            var encIsbn = WebUtility.HtmlEncode(book.Compile.Isbn);
+            var encPub = WebUtility.HtmlEncode(book.Compile.Publisher);
+            var encYear = WebUtility.HtmlEncode(book.Compile.CopyrightYear);
+
             AddEntry("OEBPS/title.xhtml", $"""
                 <?xml version="1.0" encoding="UTF-8"?>
                 <!DOCTYPE html>
@@ -143,21 +188,16 @@ public static class BookCompileEngine
                   <h1 class="book-title">{encTitle}</h1>
                   {(string.IsNullOrWhiteSpace(encSub) ? "" : $"<p class=\"subtitle\">{encSub}</p>")}
                   <p class="author">{encAuthor}</p>
+                  <p class="copyright">Copyright © {encYear} by {encAuthor}. All rights reserved.{(string.IsNullOrWhiteSpace(encPub) ? "" : $" Published by {encPub}.")}{(string.IsNullOrWhiteSpace(encIsbn) ? "" : $" ISBN {encIsbn}.")}</p>
                   {(string.IsNullOrWhiteSpace(encDed) ? "" : $"<p class=\"dedication\">{encDed}</p>")}
+                  {(string.IsNullOrWhiteSpace(encEpi) ? "" : $"<p class=\"epigraph\">{encEpi}</p>")}
                 </body></html>
                 """);
 
-            // 5. Chapters
-            var manifestItems = new StringBuilder();
-            var spineItems = new StringBuilder();
-            var navItems = new StringBuilder();
-            var ncxPoints = new StringBuilder();
-
-            manifestItems.AppendLine("    <item id=\"style\" href=\"style.css\" media-type=\"text/css\"/>");
-            manifestItems.AppendLine("    <item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/>");
-            manifestItems.AppendLine("    <item id=\"ncx\" href=\"toc.ncx\" media-type=\"application/x-dtbncx+xml\"/>");
             manifestItems.AppendLine("    <item id=\"title\" href=\"title.xhtml\" media-type=\"application/xhtml+xml\"/>");
             spineItems.AppendLine("    <itemref idref=\"title\"/>");
+            if (book.Compile.IncludeToc)
+                spineItems.AppendLine("    <itemref idref=\"nav\"/>");
 
             for (var i = 0; i < chapters.Count; i++)
             {
@@ -193,7 +233,40 @@ public static class BookCompileEngine
                 manifestItems.AppendLine(CultureInfo.InvariantCulture, $"    <item id=\"{id}\" href=\"{href}\" media-type=\"application/xhtml+xml\"/>");
                 spineItems.AppendLine(CultureInfo.InvariantCulture, $"    <itemref idref=\"{id}\"/>");
                 navItems.AppendLine(CultureInfo.InvariantCulture, $"      <li><a href=\"{href}\">{chTitleEnc}</a></li>");
-                ncxPoints.AppendLine(CultureInfo.InvariantCulture, $"    <navPoint id=\"nav{i + 1}\" playOrder=\"{i + 1}\"><navLabel><text>{chTitleEnc}</text></navLabel><content src=\"{href}\"/></navPoint>");
+                ncxPoints.AppendLine(CultureInfo.InvariantCulture, $"    <navPoint id=\"nav{playOrder}\" playOrder=\"{playOrder}\"><navLabel><text>{chTitleEnc}</text></navLabel><content src=\"{href}\"/></navPoint>");
+                playOrder++;
+            }
+
+            // Optional Back Matter: Acknowledgements & About the Author
+            if (!string.IsNullOrWhiteSpace(book.Compile.Acknowledgements))
+            {
+                AddEntry("OEBPS/acknowledgements.xhtml", $"""
+                    <?xml version="1.0" encoding="UTF-8"?>
+                    <!DOCTYPE html>
+                    <html xmlns="http://www.w3.org/1999/xhtml" xml:lang="{lang}">
+                    <head><title>Acknowledgements</title><link rel="stylesheet" href="style.css" type="text/css"/></head>
+                    <body><h1 class="chapter">Acknowledgements</h1><p class="first">{WebUtility.HtmlEncode(book.Compile.Acknowledgements.Trim())}</p></body></html>
+                    """);
+                manifestItems.AppendLine("    <item id=\"ack\" href=\"acknowledgements.xhtml\" media-type=\"application/xhtml+xml\"/>");
+                spineItems.AppendLine("    <itemref idref=\"ack\"/>");
+                navItems.AppendLine("      <li><a href=\"acknowledgements.xhtml\">Acknowledgements</a></li>");
+                ncxPoints.AppendLine(CultureInfo.InvariantCulture, $"    <navPoint id=\"nav{playOrder}\" playOrder=\"{playOrder}\"><navLabel><text>Acknowledgements</text></navLabel><content src=\"acknowledgements.xhtml\"/></navPoint>");
+                playOrder++;
+            }
+
+            if (!string.IsNullOrWhiteSpace(book.Compile.AboutAuthor))
+            {
+                AddEntry("OEBPS/about.xhtml", $"""
+                    <?xml version="1.0" encoding="UTF-8"?>
+                    <!DOCTYPE html>
+                    <html xmlns="http://www.w3.org/1999/xhtml" xml:lang="{lang}">
+                    <head><title>About the Author</title><link rel="stylesheet" href="style.css" type="text/css"/></head>
+                    <body><h1 class="chapter">About the Author</h1><p class="first">{WebUtility.HtmlEncode(book.Compile.AboutAuthor.Trim())}</p></body></html>
+                    """);
+                manifestItems.AppendLine("    <item id=\"about\" href=\"about.xhtml\" media-type=\"application/xhtml+xml\"/>");
+                spineItems.AppendLine("    <itemref idref=\"about\"/>");
+                navItems.AppendLine("      <li><a href=\"about.xhtml\">About the Author</a></li>");
+                ncxPoints.AppendLine(CultureInfo.InvariantCulture, $"    <navPoint id=\"nav{playOrder}\" playOrder=\"{playOrder}\"><navLabel><text>About the Author</text></navLabel><content src=\"about.xhtml\"/></navPoint>");
             }
 
             // 6. nav.xhtml & toc.ncx
@@ -265,12 +338,17 @@ public static class BookCompileEngine
         doc.Info.Author = book.Compile.AuthorName;
         doc.Info.Creator = "Folio Writer · Author Studio";
 
-        var bodyFamily = book.Compile.ThemeName == "Modern Thriller" ? "FolioSans" : "FolioSerif";
+        var bodyFamily = book.Compile.ThemeName switch
+        {
+            "Modern Thriller" => "FolioSans",
+            "Academic Monograph" => "FolioSerif",
+            _ => "FolioSerif"
+        };
         var titleFont = new XFont(bodyFamily, 24, XFontStyleEx.Bold);
         var subFont = new XFont(bodyFamily, 12, XFontStyleEx.Italic);
         var chapFont = new XFont(bodyFamily, 16, XFontStyleEx.Bold);
         var bodyFont = new XFont(bodyFamily, 10.5, XFontStyleEx.Regular);
-        var dropCapFont = new XFont(bodyFamily, 30, XFontStyleEx.Bold);
+        var dropCapFont = new XFont(bodyFamily, 29, XFontStyleEx.Bold);
         var metaFont = new XFont(bodyFamily, 8.5, XFontStyleEx.Regular);
         var darkBrush = new XSolidBrush(XColor.FromArgb(24, 24, 27));
         var mutedBrush = new XSolidBrush(XColor.FromArgb(100, 116, 139));
@@ -281,6 +359,21 @@ public static class BookCompileEngine
         const double bottomMargin = 52.0;
         var textW = pageW - insideGutter - outsideMargin;
         const double lineH = 15.0;
+
+        // 0. Optional Cover Image Page
+        if (!string.IsNullOrWhiteSpace(book.Compile.CoverImagePath) && File.Exists(book.Compile.CoverImagePath))
+        {
+            try
+            {
+                var covPage = doc.AddPage();
+                covPage.Width = XUnit.FromPoint(pageW);
+                covPage.Height = XUnit.FromPoint(pageH);
+                using var cg = XGraphics.FromPdfPage(covPage);
+                using var xImg = XImage.FromFile(book.Compile.CoverImagePath);
+                cg.DrawImage(xImg, 0, 0, pageW, pageH);
+            }
+            catch { /* invalid cover image skipped */ }
+        }
 
         // 1. Title Page (recto)
         var titlePage = doc.AddPage();
@@ -295,30 +388,52 @@ public static class BookCompileEngine
             g.DrawString(book.Compile.Publisher, metaFont, mutedBrush, new XRect(outsideMargin, pageH - 72, pageW - 2 * outsideMargin, 18), XStringFormats.Center);
         }
 
-        // 2. Copyright & Dedication page (verso)
+        // 2. Copyright, Dedication & Epigraph page (verso)
         var copyPage = doc.AddPage();
         copyPage.Width = XUnit.FromPoint(pageW);
         copyPage.Height = XUnit.FromPoint(pageH);
         using (var g = XGraphics.FromPdfPage(copyPage))
         {
             if (!string.IsNullOrWhiteSpace(book.Compile.Dedication))
-                g.DrawString(book.Compile.Dedication, subFont, darkBrush, new XRect(outsideMargin, pageH * 0.32, pageW - 2 * outsideMargin, 48), XStringFormats.Center);
+                g.DrawString(book.Compile.Dedication, subFont, darkBrush, new XRect(outsideMargin, pageH * 0.26, pageW - 2 * outsideMargin, 48), XStringFormats.Center);
+            if (!string.IsNullOrWhiteSpace(book.Compile.Epigraph))
+                g.DrawString(book.Compile.Epigraph, subFont, mutedBrush, new XRect(outsideMargin + 18, pageH * 0.42, pageW - 2 * (outsideMargin + 18), 64), XStringFormats.Center);
             var copyrightLine = $"Copyright © {book.Compile.CopyrightYear} by {book.Compile.AuthorName}. All rights reserved.";
             g.DrawString(copyrightLine, metaFont, mutedBrush, new XRect(outsideMargin, pageH - 96, pageW - 2 * outsideMargin, 18), XStringFormats.Center);
             if (!string.IsNullOrWhiteSpace(book.Compile.Isbn))
                 g.DrawString($"ISBN {book.Compile.Isbn}", metaFont, mutedBrush, new XRect(outsideMargin, pageH - 78, pageW - 2 * outsideMargin, 18), XStringFormats.Center);
         }
 
+        // 3. Optional Table of Contents page
+        PdfPage? tocPage = null;
+        if (book.Compile.IncludeToc)
+        {
+            tocPage = doc.AddPage();
+            tocPage.Width = XUnit.FromPoint(pageW);
+            tocPage.Height = XUnit.FromPoint(pageH);
+        }
+
+        var frontMatterPageCount = doc.PageCount;
+        var chapterStartBookPages = new List<(string Title, int BookPage)>();
+
+        // Append Acknowledgements / About the Author as trailing print sections if present
+        var printSections = new List<CompiledChapter>(chapters);
+        if (!string.IsNullOrWhiteSpace(book.Compile.Acknowledgements))
+            printSections.Add(new CompiledChapter("Acknowledgements", [book.Compile.Acknowledgements.Trim()]));
+        if (!string.IsNullOrWhiteSpace(book.Compile.AboutAuthor))
+            printSections.Add(new CompiledChapter("About the Author", [book.Compile.AboutAuthor.Trim()]));
+
         // Track chapter header metadata for running headers
         var pageChapterTitle = new Dictionary<int, (string Chapter, bool IsOpener)>();
 
-        foreach (var ch in chapters)
+        foreach (var ch in printSections)
         {
             var page = doc.AddPage();
             page.Width = XUnit.FromPoint(pageW);
             page.Height = XUnit.FromPoint(pageH);
             var pageIdx = doc.PageCount - 1;
             pageChapterTitle[pageIdx] = (ch.Title, true);
+            chapterStartBookPages.Add((ch.Title, (pageIdx - frontMatterPageCount) + 1));
             var g = XGraphics.FromPdfPage(page);
 
             double OriginX(int pIndex) => (pIndex % 2 == 0) ? insideGutter : outsideMargin;
@@ -378,7 +493,8 @@ public static class BookCompileEngine
                         var lineNum = 0;
                         foreach (var w in words)
                         {
-                            var indent = lineNum == 0 ? firstIndent : 0.0;
+                            // Indent first 2 lines around a 2-line Drop Cap so line 1 never overlaps!
+                            var indent = useDrop ? (lineNum < 2 ? firstIndent : 0.0) : (lineNum == 0 ? firstIndent : 0.0);
                             var avail = Math.Max(60, textW - indent);
                             var cand = string.IsNullOrEmpty(line) ? w : $"{line} {w}";
                             if (g.MeasureString(cand, bodyFont).Width > avail && !string.IsNullOrEmpty(line))
@@ -396,11 +512,14 @@ public static class BookCompileEngine
                         }
                         if (!string.IsNullOrEmpty(line))
                         {
-                            var indent = lineNum == 0 ? firstIndent : 0.0;
+                            var indent = useDrop ? (lineNum < 2 ? firstIndent : 0.0) : (lineNum == 0 ? firstIndent : 0.0);
                             if (y + lineH > pageH - bottomMargin) NewPage();
                             g.DrawString(line, bodyFont, darkBrush, new XPoint(OriginX(pageIdx) + indent, y), XStringFormats.TopLeft);
                             y += lineH + 2.5;
+                            lineNum++;
                         }
+                        if (useDrop && lineNum < 2)
+                            y += lineH * (2 - lineNum);
                     }
                 }
             }
@@ -410,9 +529,25 @@ public static class BookCompileEngine
             }
         }
 
+        // Populate Table of Contents page now that chapter book page numbers are known
+        if (tocPage is not null)
+        {
+            using var tg = XGraphics.FromPdfPage(tocPage);
+            var tocY = topMargin + 20;
+            tg.DrawString("Contents", chapFont, darkBrush, new XRect(insideGutter, tocY, textW, 28), XStringFormats.Center);
+            tocY += 42;
+            foreach (var (chTitle, pg) in chapterStartBookPages)
+            {
+                if (tocY + 18 > pageH - bottomMargin) break;
+                tg.DrawString(chTitle, bodyFont, darkBrush, new XRect(insideGutter, tocY, textW - 36, 16), XStringFormats.CenterLeft);
+                tg.DrawString(pg.ToString(CultureInfo.InvariantCulture), bodyFont, mutedBrush, new XRect(insideGutter, tocY, textW, 16), XStringFormats.CenterRight);
+                tocY += 20;
+            }
+        }
+
         // Add running verso/recto headers & centered folio page numbers
         var bookPageNum = 1;
-        for (var i = 2; i < doc.PageCount; i++)
+        for (var i = frontMatterPageCount; i < doc.PageCount; i++)
         {
             using var fg = XGraphics.FromPdfPage(doc.Pages[i], XGraphicsPdfPageOptions.Append);
             var ox = (i % 2 == 0) ? insideGutter : outsideMargin;
@@ -428,6 +563,67 @@ public static class BookCompileEngine
 
         doc.Save(tmp);
         File.Move(tmp, full, overwrite: true);
+    }
+
+    /// <summary>
+    /// Compiles the manuscript into a clean Markdown (.md) book document.
+    /// </summary>
+    public static void CompileToMarkdown(BookProject book, string destinationPath)
+    {
+        var full = Path.GetFullPath(destinationPath);
+        Directory.CreateDirectory(Path.GetDirectoryName(full) ?? ".");
+        var sb = new StringBuilder();
+        sb.AppendLine(CultureInfo.InvariantCulture, $"# {book.Title}");
+        if (!string.IsNullOrWhiteSpace(book.Compile.Subtitle))
+            sb.AppendLine(CultureInfo.InvariantCulture, $"*{book.Compile.Subtitle}*");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"\nBy **{book.Compile.AuthorName}**\n");
+        if (!string.IsNullOrWhiteSpace(book.Compile.Dedication))
+            sb.AppendLine(CultureInfo.InvariantCulture, $"> *{book.Compile.Dedication}*\n");
+        foreach (var ch in GroupIntoChapters(book))
+        {
+            sb.AppendLine(CultureInfo.InvariantCulture, $"## {ch.Title}\n");
+            for (var s = 0; s < ch.SceneContents.Count; s++)
+            {
+                if (s > 0) sb.AppendLine("\n---\n");
+                sb.AppendLine(ch.SceneContents[s].Trim());
+                sb.AppendLine();
+            }
+        }
+        if (!string.IsNullOrWhiteSpace(book.Compile.Acknowledgements))
+            sb.AppendLine(CultureInfo.InvariantCulture, $"## Acknowledgements\n\n{book.Compile.Acknowledgements.Trim()}\n");
+        if (!string.IsNullOrWhiteSpace(book.Compile.AboutAuthor))
+            sb.AppendLine(CultureInfo.InvariantCulture, $"## About the Author\n\n{book.Compile.AboutAuthor.Trim()}\n");
+        File.WriteAllText(full, sb.ToString(), new UTF8Encoding(false));
+    }
+
+    /// <summary>
+    /// Compiles the manuscript into a clean Plain Text (.txt) manuscript file.
+    /// </summary>
+    public static void CompileToPlainText(BookProject book, string destinationPath)
+    {
+        var full = Path.GetFullPath(destinationPath);
+        Directory.CreateDirectory(Path.GetDirectoryName(full) ?? ".");
+        var sb = new StringBuilder();
+        sb.AppendLine(book.Title.ToUpperInvariant());
+        if (!string.IsNullOrWhiteSpace(book.Compile.Subtitle))
+            sb.AppendLine(book.Compile.Subtitle);
+        sb.AppendLine(CultureInfo.InvariantCulture, $"by {book.Compile.AuthorName}");
+        sb.AppendLine(new string('=', 60));
+        sb.AppendLine();
+        foreach (var ch in GroupIntoChapters(book))
+        {
+            sb.AppendLine(ch.Title.ToUpperInvariant());
+            sb.AppendLine(new string('-', Math.Min(48, ch.Title.Length)));
+            sb.AppendLine();
+            for (var s = 0; s < ch.SceneContents.Count; s++)
+            {
+                if (s > 0) sb.AppendLine(CultureInfo.InvariantCulture, $"\n    {book.Compile.SceneBreakOrnament}\n");
+                sb.AppendLine(ch.SceneContents[s].Trim());
+                sb.AppendLine();
+            }
+            sb.AppendLine();
+        }
+        File.WriteAllText(full, sb.ToString(), new UTF8Encoding(false));
     }
 
     /// <summary>

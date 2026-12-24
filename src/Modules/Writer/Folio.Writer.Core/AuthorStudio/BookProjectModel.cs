@@ -65,6 +65,25 @@ public sealed class BookSceneNode
         _ => "FIRST DRAFT"
     };
 
+    public string StatusColorHex => Status switch
+    {
+        SceneStatus.Outline => "#F59E0B",
+        SceneStatus.Revised => "#2DD4BF",
+        SceneStatus.Final => "#10B981",
+        _ => "#6366F1"
+    };
+
+    public bool IsChapter => Kind == BookNodeKind.Chapter;
+    public bool IsFrontOrBackMatter => Kind is BookNodeKind.FrontMatter or BookNodeKind.BackMatter;
+
+    public string KindBadge => Kind switch
+    {
+        BookNodeKind.Chapter => "CH",
+        BookNodeKind.FrontMatter => "FRONT",
+        BookNodeKind.BackMatter => "BACK",
+        _ => "SCENE"
+    };
+
     public static int CountWords(string? text)
     {
         if (string.IsNullOrWhiteSpace(text)) return 0;
@@ -169,6 +188,9 @@ public sealed class BookCompileSettings
     public string Language { get; set; } = "en";
     public string CopyrightYear { get; set; } = DateTime.Now.Year.ToString(CultureInfo.InvariantCulture);
     public string Dedication { get; set; } = string.Empty;
+    public string Epigraph { get; set; } = string.Empty;
+    public string Acknowledgements { get; set; } = string.Empty;
+    public string AboutAuthor { get; set; } = string.Empty;
     public string ThemeName { get; set; } = "Classic Literary";
     public string TrimSize { get; set; } = "6x9";
     public bool UseDropCaps { get; set; } = true;
@@ -179,6 +201,7 @@ public sealed class BookCompileSettings
 
 public sealed record EntityMention(string SceneId, string SceneTitle, int Count);
 public sealed record TimelineWarning(string SceneId, string SceneTitle, string StoryDate, string Message);
+public sealed record ManuscriptSearchHit(string SceneId, string SceneTitle, int Index, int Length, string Snippet);
 
 /// <summary>
 /// Full professional book / long-form manuscript project (.fbook) powering Folio Writer's
@@ -206,6 +229,50 @@ public sealed class BookProject
 
     public int TotalManuscriptWords => ActiveScenes.Sum(s => s.WordCount);
 
+    public int GetNodeDisplayWords(BookSceneNode node)
+    {
+        if (node.Kind != BookNodeKind.Chapter)
+            return node.WordCount;
+        var sum = node.WordCount;
+        foreach (var child in Nodes.Where(n => !n.IsTrashed && n.Kind == BookNodeKind.Scene && string.Equals(n.ParentId, node.Id, StringComparison.Ordinal)))
+            sum += child.WordCount;
+        return sum;
+    }
+
+    public BookSceneNode? FindContainingChapter(BookSceneNode? node)
+    {
+        if (node is null) return null;
+        if (node.Kind == BookNodeKind.Chapter) return node;
+        if (!string.IsNullOrEmpty(node.ParentId))
+            return Nodes.FirstOrDefault(n => !n.IsTrashed && n.Kind == BookNodeKind.Chapter && string.Equals(n.Id, node.ParentId, StringComparison.Ordinal));
+        return null;
+    }
+
+    public List<BookSceneNode> GetChapterScenes(BookSceneNode chapter)
+    {
+        var byParent = Nodes.Where(n => !n.IsTrashed && n.Kind == BookNodeKind.Scene && string.Equals(n.ParentId, chapter.Id, StringComparison.Ordinal)).ToList();
+        if (byParent.Count > 0) return byParent;
+        // Fallback: scenes following this chapter until the next chapter
+        var result = new List<BookSceneNode>();
+        var idx = Nodes.IndexOf(chapter);
+        if (idx < 0) return result;
+        for (var i = idx + 1; i < Nodes.Count; i++)
+        {
+            var n = Nodes[i];
+            if (n.IsTrashed) continue;
+            if (n.Kind == BookNodeKind.Chapter) break;
+            if (n.Kind == BookNodeKind.Scene) result.Add(n);
+        }
+        return result;
+    }
+
+    public bool DeleteSnapshot(string sceneId, string snapshotId)
+    {
+        var scene = Nodes.FirstOrDefault(n => string.Equals(n.Id, sceneId, StringComparison.Ordinal));
+        if (scene is null) return false;
+        return scene.Snapshots.RemoveAll(s => string.Equals(s.Id, snapshotId, StringComparison.Ordinal)) > 0;
+    }
+
     public BookSnapshot? TakeSnapshot(string sceneId, string? title = null)
     {
         var scene = Nodes.FirstOrDefault(n => string.Equals(n.Id, sceneId, StringComparison.Ordinal));
@@ -230,6 +297,76 @@ public sealed class BookProject
         return true;
     }
 
+    public bool DeleteEntity(string entityId)
+    {
+        var removed = Entities.RemoveAll(e => string.Equals(e.Id, entityId, StringComparison.Ordinal)) > 0;
+        if (removed)
+            Relations.RemoveAll(r => string.Equals(r.SourceEntityId, entityId, StringComparison.Ordinal) || string.Equals(r.TargetEntityId, entityId, StringComparison.Ordinal));
+        return removed;
+    }
+
+    public bool DeleteRelation(string relationId) =>
+        Relations.RemoveAll(r => string.Equals(r.Id, relationId, StringComparison.Ordinal)) > 0;
+
+    public bool DeletePlotBeat(string beatId) =>
+        PlotBeats.RemoveAll(b => string.Equals(b.Id, beatId, StringComparison.Ordinal)) > 0;
+
+    public bool RemoveResearchLink(string linkId) =>
+        Nodes.RemoveAll(n => n.Kind == BookNodeKind.ResearchLink && string.Equals(n.Id, linkId, StringComparison.Ordinal)) > 0;
+
+    public int EmptyTrash() => Nodes.RemoveAll(n => n.IsTrashed);
+
+    public IReadOnlyList<ManuscriptSearchHit> SearchManuscript(string query, bool matchCase = false)
+    {
+        var hits = new List<ManuscriptSearchHit>();
+        if (string.IsNullOrWhiteSpace(query)) return hits;
+        var cmp = matchCase ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+        foreach (var scene in ActiveScenes)
+        {
+            var text = scene.Content ?? string.Empty;
+            var pos = 0;
+            while ((pos = text.IndexOf(query, pos, cmp)) >= 0)
+            {
+                var start = Math.Max(0, pos - 32);
+                var end = Math.Min(text.Length, pos + query.Length + 44);
+                var snippet = text[start..end].Replace("\r", "", StringComparison.Ordinal).Replace("\n", " ", StringComparison.Ordinal);
+                if (start > 0) snippet = "…" + snippet;
+                if (end < text.Length) snippet += "…";
+                hits.Add(new ManuscriptSearchHit(scene.Id, scene.Title, pos, query.Length, snippet));
+                pos += Math.Max(1, query.Length);
+                if (hits.Count >= 120) return hits;
+            }
+        }
+        return hits;
+    }
+
+    public int ReplaceAllInManuscript(string query, string replacement, bool matchCase = false)
+    {
+        if (string.IsNullOrEmpty(query)) return 0;
+        var cmp = matchCase ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+        var replaced = 0;
+        foreach (var scene in ActiveScenes)
+        {
+            if (string.IsNullOrEmpty(scene.Content)) continue;
+            var text = scene.Content;
+            var idx = text.IndexOf(query, 0, cmp);
+            if (idx < 0) continue;
+            var sb = new System.Text.StringBuilder(text.Length);
+            var last = 0;
+            while (idx >= 0)
+            {
+                sb.Append(text, last, idx - last);
+                sb.Append(replacement);
+                replaced++;
+                last = idx + query.Length;
+                idx = text.IndexOf(query, last, cmp);
+            }
+            sb.Append(text, last, text.Length - last);
+            scene.Content = sb.ToString();
+        }
+        return replaced;
+    }
+
     public bool MoveNode(string nodeId, bool moveUp)
     {
         var idx = Nodes.FindIndex(n => string.Equals(n.Id, nodeId, StringComparison.Ordinal));
@@ -237,6 +374,14 @@ public sealed class BookProject
         var target = moveUp ? idx - 1 : idx + 1;
         if (target < 0 || target >= Nodes.Count) return false;
         (Nodes[idx], Nodes[target]) = (Nodes[target], Nodes[idx]);
+        // Re-derive scene ParentId from the nearest preceding non-trashed Chapter so hierarchy stays valid
+        string? curChapId = null;
+        foreach (var n in Nodes)
+        {
+            if (n.IsTrashed) continue;
+            if (n.Kind == BookNodeKind.Chapter) curChapId = n.Id;
+            else if (n.Kind == BookNodeKind.Scene && curChapId is not null) n.ParentId = curChapId;
+        }
         return true;
     }
 
@@ -245,6 +390,11 @@ public sealed class BookProject
         var node = Nodes.FirstOrDefault(n => string.Equals(n.Id, nodeId, StringComparison.Ordinal));
         if (node is null) return false;
         node.IsTrashed = true;
+        if (node.Kind == BookNodeKind.Chapter)
+        {
+            foreach (var child in Nodes.Where(n => string.Equals(n.ParentId, node.Id, StringComparison.Ordinal)))
+                child.IsTrashed = true;
+        }
         return true;
     }
 
@@ -253,6 +403,16 @@ public sealed class BookProject
         var node = Nodes.FirstOrDefault(n => string.Equals(n.Id, nodeId, StringComparison.Ordinal));
         if (node is null) return false;
         node.IsTrashed = false;
+        if (node.Kind == BookNodeKind.Chapter)
+        {
+            foreach (var child in Nodes.Where(n => string.Equals(n.ParentId, node.Id, StringComparison.Ordinal)))
+                child.IsTrashed = false;
+        }
+        else if (!string.IsNullOrEmpty(node.ParentId))
+        {
+            var parent = Nodes.FirstOrDefault(n => string.Equals(n.Id, node.ParentId, StringComparison.Ordinal));
+            if (parent is not null) parent.IsTrashed = false;
+        }
         return true;
     }
 
@@ -320,25 +480,33 @@ public sealed class BookProject
             [
                 ("Main Plot", 1, "Opening Image", "Snapshot of the protagonist's flawed world before change.", "#6366F1"),
                 ("Main Plot", 1, "Theme Stated", "Someone hints at the central truth the hero must learn.", "#6366F1"),
+                ("Main Plot", 1, "Set-Up", "Introduce stakes, allies, flaws, and what needs fixing.", "#3B82F6"),
                 ("Main Plot", 2, "Catalyst", "Inciting incident shatters the status quo.", "#EF4444"),
+                ("Main Plot", 2, "Debate", "Protagonist resists or weighs the cost of the leap.", "#F59E0B"),
                 ("Main Plot", 3, "Break into Two", "Protagonist crosses the threshold into the new world.", "#10B981"),
-                ("B-Story", 4, "B-Story / Ally", "Secondary relationship or thematic mirror enters.", "#F59E0B"),
+                ("B-Story", 4, "B-Story", "Secondary relationship or thematic mirror enters.", "#F59E0B"),
                 ("Main Plot", 5, "Fun & Games", "Promise of the premise — core genre set pieces.", "#6366F1"),
                 ("Main Plot", 6, "Midpoint", "False victory or false defeat raises the stakes permanently.", "#EF4444"),
                 ("Antagonist", 7, "Bad Guys Close In", "External pressure and internal flaws tighten.", "#EC4899"),
                 ("Main Plot", 8, "All Is Lost", "Lowest moment; the old strategy completely fails.", "#EF4444"),
+                ("Main Plot", 8, "Dark Night of the Soul", "Protagonist faces despair and uncovers inner truth.", "#8B5CF6"),
                 ("Main Plot", 9, "Break into Three", "Synthesis of A-story and B-story reveals the true path.", "#10B981"),
-                ("Main Plot", 10, "Finale & Final Image", "Climax proving transformation; mirror of Opening Image.", "#2DD4BF")
+                ("Main Plot", 10, "Finale", "Protagonist executes the new plan and defeats the antagonist.", "#2DD4BF"),
+                ("Main Plot", 10, "Final Image", "Mirror of Opening Image proving lasting transformation.", "#2DD4BF")
             ],
             "Hero's Journey (12 Stages)" =>
             [
                 ("Hero Arc", 1, "Ordinary World", "Establish hero's baseline life and hidden lack.", "#6366F1"),
                 ("Hero Arc", 2, "Call to Adventure", "Disruption demands action.", "#EF4444"),
+                ("Hero Arc", 2, "Refusal of the Call", "Fear or obligation makes the hero hesitate.", "#F59E0B"),
                 ("Hero Arc", 3, "Meeting the Mentor", "Tools, wisdom, or courage acquired.", "#F59E0B"),
                 ("Hero Arc", 4, "Crossing the Threshold", "Commitment to the unfamiliar realm.", "#10B981"),
                 ("Trials", 5, "Tests, Allies, Enemies", "Learn the rules of the special world.", "#3B82F6"),
+                ("Trials", 6, "Approach to Inmost Cave", "Prepare to enter the most dangerous place.", "#8B5CF6"),
                 ("Hero Arc", 7, "The Ordeal", "Confront greatest fear and face symbolic death.", "#EF4444"),
+                ("Hero Arc", 8, "Reward (Seizing the Sword)", "Hero claims the prize but danger lingers.", "#10B981"),
                 ("Hero Arc", 9, "The Road Back", "Pursuit and consequences of seizing the prize.", "#EC4899"),
+                ("Hero Arc", 10, "Resurrection", "Final climactic test purifying the hero.", "#EF4444"),
                 ("Hero Arc", 10, "Return with the Elixir", "Hero returns transformed with a gift for the world.", "#2DD4BF")
             ],
             "Non-Fiction Book Blueprint" =>
@@ -430,6 +598,37 @@ public sealed class BookProject
 
         book.ApplyBeatTemplate("Three-Act Structure");
         return book;
+    }
+
+    public void SyncFromWriterDocument(WriterDocumentModel source)
+    {
+        var parsed = CreateFromWriterDocument(source);
+        Title = parsed.Title;
+        var existingMetaByTitle = Nodes
+            .Where(n => !n.IsTrashed && n.Kind != BookNodeKind.ResearchLink)
+            .GroupBy(n => n.Title.Trim(), StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+
+        var researchAndTrash = Nodes.Where(n => n.IsTrashed || n.Kind == BookNodeKind.ResearchLink).ToList();
+        var merged = new List<BookSceneNode>();
+        foreach (var node in parsed.Nodes)
+        {
+            if (existingMetaByTitle.TryGetValue(node.Title.Trim(), out var prev))
+            {
+                node.Synopsis = prev.Synopsis;
+                node.Status = prev.Status;
+                node.LabelColorHex = prev.LabelColorHex;
+                node.PovCharacter = prev.PovCharacter;
+                node.Location = prev.Location;
+                node.StoryDate = prev.StoryDate;
+                node.TargetWords = prev.TargetWords;
+                node.Notes = prev.Notes;
+                node.Snapshots = prev.Snapshots;
+            }
+            merged.Add(node);
+        }
+        merged.AddRange(researchAndTrash);
+        Nodes = merged;
     }
 
     public void SyncToWriterDocument(WriterDocumentModel target)

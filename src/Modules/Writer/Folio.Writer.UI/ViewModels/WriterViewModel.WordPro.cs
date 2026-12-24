@@ -38,8 +38,13 @@ public sealed partial class WriterViewModel
 
     [ObservableProperty] private string _newEndnoteText = string.Empty;
     [ObservableProperty] private string _newIndexTerm = string.Empty;
+    [ObservableProperty] private string _newIndexSubTerm = string.Empty;
+    [ObservableProperty] private string _activeBookmarkInput = string.Empty;
+    [ObservableProperty] private string _crossRefTargetInput = "Section 1";
     [ObservableProperty] private bool _isSpellPanelOpen;
     [ObservableProperty] private string _spellSummaryText = "Click Spell Check to scan document.";
+
+    private readonly HashSet<string> _sessionIgnoredSpellWords = new(StringComparer.OrdinalIgnoreCase);
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsDocumentMode))]
@@ -56,12 +61,23 @@ public sealed partial class WriterViewModel
         if (wantAuthor)
         {
             EnsureAuthorStudio();
+            if (_documentEditedSinceAuthorSync && AuthorStudio is not null)
+            {
+                AuthorStudio.Book.SyncFromWriterDocument(_session.Model);
+                AuthorStudio.RefreshAll();
+                _documentEditedSinceAuthorSync = false;
+            }
+            _session.IsInAuthorStudioMode = true;
             IsAuthorStudioMode = true;
+            UpdateTelemetry();
         }
         else
         {
+            AuthorStudio?.FlushPendingEditsToBook();
             AuthorStudio?.Book.SyncToWriterDocument(_session.Model);
+            _session.IsInAuthorStudioMode = false;
             IsAuthorStudioMode = false;
+            _documentEditedSinceAuthorSync = false;
             RebuildBlocks();
             RebuildOutline();
             UpdateTelemetry();
@@ -73,13 +89,16 @@ public sealed partial class WriterViewModel
         if (AuthorStudio is null)
         {
             AuthorStudio = new AuthorStudioViewModel(_session, _fileDialogService, _openFileInShell, OnDocumentMutated);
+            _session.BeforePersistSync = () => AuthorStudio?.FlushPendingEditsToBook();
             OnPropertyChanged(nameof(AuthorStudio));
         }
     }
 
     public ObservableCollection<WriterEndnote> Endnotes { get; } = [];
+    public ObservableCollection<WriterIndexEntry> IndexEntries { get; } = [];
     public ObservableCollection<SpellIssue> SpellIssues { get; } = [];
     public bool HasEndnotes => Endnotes.Count > 0;
+    public bool HasIndexEntries => IndexEntries.Count > 0;
     public bool HasWatermark => !string.IsNullOrWhiteSpace(WatermarkText);
     public double PaperMarginPixels => Math.Round(_session.Model.PageSetup.MarginPoints * (96.0 / 72.0));
 
@@ -150,11 +169,24 @@ public sealed partial class WriterViewModel
         RebuildBlocks();
     }
 
+    partial void OnSmartTypographyEnabledChanged(bool value)
+    {
+        _session.Model.SmartTypographyEnabled = value;
+        OnDocumentMutated();
+    }
+
     private void SyncEndnotes()
     {
         Endnotes.Clear();
         foreach (var en in _session.Model.Endnotes.OrderBy(e => e.Number)) Endnotes.Add(en);
         OnPropertyChanged(nameof(HasEndnotes));
+    }
+
+    private void SyncIndexEntries()
+    {
+        IndexEntries.Clear();
+        foreach (var ix in _session.Model.IndexEntries) IndexEntries.Add(ix);
+        OnPropertyChanged(nameof(HasIndexEntries));
     }
 
     private void RefreshBlockDisplayDecorations()
@@ -196,7 +228,7 @@ public sealed partial class WriterViewModel
             foreach (var b in _session.Model.Blocks)
             {
                 if (b.Kind is WriterBlockKind.Table or WriterBlockKind.Image or WriterBlockKind.Divider or WriterBlockKind.PageBreak) continue;
-                b.Text = WriterWordTools.ApplySmartTypography(b.Text);
+                b.TransformTextPreservingRuns(t => WriterWordTools.ApplySmartTypography(t));
             }
         });
         RebuildBlocks();
@@ -211,10 +243,57 @@ public sealed partial class WriterViewModel
         var block = ActiveBlock;
         _session.ExecuteSnapshotCommand($"Convert Case ({kind})", () =>
         {
-            block.Model.Text = WriterWordTools.ConvertCase(block.Model.Text, kind);
-            block.Model.Runs.Clear();
+            if (_pendingSelection.Length > 0 && _pendingSelection.Start + _pendingSelection.Length <= block.Model.Text.Length)
+            {
+                var sub = block.Model.Text.Substring(_pendingSelection.Start, _pendingSelection.Length);
+                block.Model.ReplaceSpanPreservingRuns(_pendingSelection.Start, _pendingSelection.Length, WriterWordTools.ConvertCase(sub, kind));
+            }
+            else
+            {
+                block.Model.TransformTextPreservingRuns(t => WriterWordTools.ConvertCase(t, kind));
+            }
         });
         RebuildBlocks();
+    }
+
+    [RelayCommand]
+    public void SortParagraphs(string? direction)
+    {
+        var desc = string.Equals(direction, "Desc", StringComparison.OrdinalIgnoreCase);
+        var count = 0;
+        _session.ExecuteSnapshotCommand(desc ? "Sort Paragraphs Z→A" : "Sort Paragraphs A→Z", () =>
+        {
+            count = WriterWordTools.SortParagraphs(_session.Model, 0, _session.Model.Blocks.Count, desc);
+        });
+        RebuildBlocks();
+        RebuildOutline();
+        TelemetryText = string.Create(CultureInfo.InvariantCulture, $"Sorted {count} paragraph(s)");
+    }
+
+    [RelayCommand]
+    public void SetActiveBookmark()
+    {
+        if (ActiveBlock is null || string.IsNullOrWhiteSpace(ActiveBookmarkInput)) return;
+        var name = ActiveBookmarkInput.Trim();
+        var block = ActiveBlock;
+        _session.ExecuteSnapshotCommand($"Set Bookmark '{name}'", () => block.Model.BookmarkName = name);
+        CrossRefTargetInput = name;
+        TelemetryText = $"Bookmarked block as '{name}' — reference via {{{{ref:{name}}}}}";
+    }
+
+    [RelayCommand]
+    public void InsertCrossRefToken()
+    {
+        if (ActiveBlock is null || !ActiveBlock.IsTextBlock || string.IsNullOrWhiteSpace(CrossRefTargetInput)) return;
+        var token = $"{{{{ref:{CrossRefTargetInput.Trim()}}}}}";
+        var block = ActiveBlock;
+        var insertAt = Math.Clamp(_pendingSelection.Start, 0, block.Model.Text.Length);
+        _session.ExecuteSnapshotCommand($"Insert Cross-Reference {token}", () =>
+        {
+            block.Model.ReplaceSpanPreservingRuns(insertAt, 0, token);
+        });
+        RebuildBlocks();
+        TelemetryText = $"Inserted {token} — press F9 to resolve";
     }
 
     [RelayCommand]
@@ -243,20 +322,23 @@ public sealed partial class WriterViewModel
     {
         if (string.IsNullOrEmpty(glyph) || ActiveBlock is null || !ActiveBlock.IsTextBlock) return;
         var block = ActiveBlock;
+        var insertAt = Math.Clamp(_pendingSelection.Start, 0, block.Model.Text.Length);
         _session.ExecuteSnapshotCommand($"Insert Symbol {glyph}", () =>
         {
-            block.Model.UpdateTextPreservingRuns(block.Model.Text + glyph, IsTrackChangesEnabled);
+            block.Model.ReplaceSpanPreservingRuns(insertAt, 0, glyph);
         });
         RebuildBlocks();
     }
 
     [RelayCommand]
-    public void SortActiveTable()
+    public void SortActiveTable(string? dir = null)
     {
         if (ActiveBlock is not { Model.Kind: WriterBlockKind.Table } tbl) return;
-        _session.ExecuteSnapshotCommand("Sort Table Rows A→Z", () =>
+        var desc = string.Equals(dir, "Desc", StringComparison.OrdinalIgnoreCase);
+        var col = Math.Clamp(_activeTableCol, 0, Math.Max(0, tbl.ColumnCount - 1));
+        _session.ExecuteSnapshotCommand(desc ? $"Sort Table Col {col + 1} Z→A" : $"Sort Table Col {col + 1} A→Z", () =>
         {
-            WriterWordTools.SortTableRows(tbl.Model, columnIndex: 0, descending: false);
+            WriterWordTools.SortTableRows(tbl.Model, columnIndex: col, descending: desc);
         });
         RebuildBlocks();
     }
@@ -265,10 +347,12 @@ public sealed partial class WriterViewModel
     public void MergeActiveTableCells()
     {
         if (ActiveBlock is not { Model.Kind: WriterBlockKind.Table } tbl || tbl.Model.TableRows.Count == 0) return;
-        var targetRow = Math.Min(1, tbl.Model.TableRows.Count - 1);
-        _session.ExecuteSnapshotCommand("Merge Table Cells", () =>
+        var targetRow = Math.Clamp(_activeTableRow, 0, tbl.Model.TableRows.Count - 1);
+        var maxCol = Math.Max(0, tbl.Model.TableRows[targetRow].Count - 2);
+        var targetCol = Math.Clamp(_activeTableCol, 0, maxCol);
+        _session.ExecuteSnapshotCommand("Merge Adjacent Table Cells", () =>
         {
-            WriterWordTools.MergeAdjacentTableCells(tbl.Model, targetRow, 0);
+            WriterWordTools.MergeAdjacentTableCells(tbl.Model, targetRow, targetCol);
         });
         RebuildBlocks();
     }
@@ -284,7 +368,10 @@ public sealed partial class WriterViewModel
         {
             _session.Model.Endnotes.Add(en);
             if (ActiveBlock is not null && ActiveBlock.IsTextBlock)
-                ActiveBlock.Model.UpdateTextPreservingRuns($"{ActiveBlock.Model.Text} ({num})", IsTrackChangesEnabled);
+            {
+                var pos = Math.Clamp(_pendingSelection.Start, 0, ActiveBlock.Model.Text.Length);
+                ActiveBlock.Model.ReplaceSpanPreservingRuns(pos, 0, $" ({num})");
+            }
         });
         NewEndnoteText = string.Empty;
         SyncEndnotes();
@@ -295,7 +382,12 @@ public sealed partial class WriterViewModel
     {
         var idx = _session.Model.Endnotes.FindIndex(e => string.Equals(e.Id, id, StringComparison.Ordinal));
         if (idx < 0) return;
-        _session.ExecuteSnapshotCommand("Delete Endnote", () => _session.Model.Endnotes.RemoveAt(idx));
+        _session.ExecuteSnapshotCommand("Delete Endnote", () =>
+        {
+            _session.Model.Endnotes.RemoveAt(idx);
+            for (var i = 0; i < _session.Model.Endnotes.Count; i++)
+                _session.Model.Endnotes[i] = _session.Model.Endnotes[i] with { Number = i + 1 };
+        });
         SyncEndnotes();
     }
 
@@ -304,13 +396,24 @@ public sealed partial class WriterViewModel
     {
         if (string.IsNullOrWhiteSpace(NewIndexTerm) || ActiveBlock is null) return;
         var term = NewIndexTerm.Trim();
+        var sub = string.IsNullOrWhiteSpace(NewIndexSubTerm) ? null : NewIndexSubTerm.Trim();
         var blockId = ActiveBlock.Model.Id;
         _session.ExecuteSnapshotCommand($"Mark Index Entry: {term}", () =>
         {
-            _session.Model.IndexEntries.Add(new WriterIndexEntry(Guid.NewGuid().ToString("N")[..8], term, blockId));
+            _session.Model.IndexEntries.Add(new WriterIndexEntry(Guid.NewGuid().ToString("N")[..8], term, blockId, sub));
         });
         NewIndexTerm = string.Empty;
+        NewIndexSubTerm = string.Empty;
+        SyncIndexEntries();
         TelemetryText = $"Marked '{term}' for Back-of-Book Index ({_session.Model.IndexEntries.Count} total)";
+    }
+
+    public void DeleteIndexEntry(string id)
+    {
+        var idx = _session.Model.IndexEntries.FindIndex(x => string.Equals(x.Id, id, StringComparison.Ordinal));
+        if (idx < 0) return;
+        _session.ExecuteSnapshotCommand("Delete Index Entry", () => _session.Model.IndexEntries.RemoveAt(idx));
+        SyncIndexEntries();
     }
 
     [RelayCommand]
@@ -392,7 +495,7 @@ public sealed partial class WriterViewModel
     [RelayCommand]
     public void RunSpellCheck()
     {
-        var found = WriterSpellChecker.CheckDocument(_session.Model, maxIssues: 50);
+        var found = WriterSpellChecker.CheckDocument(_session.Model, maxIssues: 60, _sessionIgnoredSpellWords);
         SpellIssues.Clear();
         foreach (var iss in found) SpellIssues.Add(iss);
         SpellSummaryText = found.Count == 0
@@ -403,14 +506,49 @@ public sealed partial class WriterViewModel
 
     [RelayCommand] public void CloseSpellPanel() => IsSpellPanelOpen = false;
 
+    public void JumpToSpellIssue(SpellIssue issue)
+    {
+        var target = Blocks.FirstOrDefault(b => string.Equals(b.Model.Id, issue.BlockId, StringComparison.Ordinal));
+        if (target is null) return;
+        SelectBlock(target);
+        if (issue.TableRow is null)
+            SelectRangeRequested?.Invoke(this, (target, issue.Index, issue.Word.Length));
+        else
+            FocusBlockRequested?.Invoke(this, target);
+    }
+
+    public void IgnoreSpellWord(string word)
+    {
+        if (string.IsNullOrWhiteSpace(word)) return;
+        _sessionIgnoredSpellWords.Add(word.Trim());
+        RunSpellCheck();
+    }
+
     public void ReplaceMisspelledWord(SpellIssue issue, string replacement)
     {
         var b = _session.Model.Blocks.FirstOrDefault(x => string.Equals(x.Id, issue.BlockId, StringComparison.Ordinal));
-        if (b is null || issue.Index < 0 || issue.Index + issue.Word.Length > b.Text.Length) return;
+        if (b is null) return;
+        if (issue.TableRow is { } r && issue.TableCol is { } c && b.Kind == WriterBlockKind.Table)
+        {
+            if (r < b.TableRows.Count && c < b.TableRows[r].Count)
+            {
+                var cell = b.TableRows[r][c];
+                if (issue.Index >= 0 && issue.Index + issue.Word.Length <= cell.Length)
+                {
+                    _session.ExecuteSnapshotCommand($"Fix Spelling '{issue.Word}' → '{replacement}'", () =>
+                    {
+                        b.TableRows[r][c] = cell[..issue.Index] + replacement + cell[(issue.Index + issue.Word.Length)..];
+                    });
+                    RebuildBlocks();
+                    RunSpellCheck();
+                }
+            }
+            return;
+        }
+        if (issue.Index < 0 || issue.Index + issue.Word.Length > b.Text.Length) return;
         _session.ExecuteSnapshotCommand($"Fix Spelling '{issue.Word}' → '{replacement}'", () =>
         {
-            b.Text = b.Text[..issue.Index] + replacement + b.Text[(issue.Index + issue.Word.Length)..];
-            b.Runs.Clear();
+            b.ReplaceSpanPreservingRuns(issue.Index, issue.Word.Length, replacement);
         });
         RebuildBlocks();
         RunSpellCheck();

@@ -5,7 +5,13 @@ using Folio.Writer.Core.Models;
 
 namespace Folio.Writer.Core.Services;
 
-public sealed record SpellIssue(string BlockId, string Word, int Index, IReadOnlyList<string> Suggestions);
+public sealed record SpellIssue(
+    string BlockId,
+    string Word,
+    int Index,
+    IReadOnlyList<string> Suggestions,
+    int? TableRow = null,
+    int? TableCol = null);
 
 /// <summary>
 /// MS Word Power Tools engine for Folio Writer:
@@ -253,7 +259,7 @@ public static partial class WriterWordTools
         foreach (var b in doc.Blocks)
         {
             if (string.IsNullOrEmpty(b.Text) || !b.Text.Contains("{{ref:", StringComparison.OrdinalIgnoreCase)) continue;
-            var next = CrossRefRegex().Replace(b.Text, m =>
+            string ReplaceRefs(string input) => CrossRefRegex().Replace(input, m =>
             {
                 var key = m.Groups[1].Value.Trim();
                 if (map.TryGetValue(key, out var target))
@@ -263,7 +269,7 @@ public static partial class WriterWordTools
                 }
                 return m.Value;
             });
-            b.Text = next;
+            b.TransformTextPreservingRuns(ReplaceRefs);
         }
         return updated;
     }
@@ -305,6 +311,19 @@ public static partial class WriterWordTools
                 .OrderBy(p => p)
                 .Select(p => p.ToString(CultureInfo.InvariantCulture));
             blocks.Add(WriterBlock.Create(WriterBlockKind.Paragraph, $"{g.Key} .......... p. {string.Join(", ", pages)}"));
+
+            foreach (var sub in g.Where(e => !string.IsNullOrWhiteSpace(e.SubTerm))
+                .GroupBy(e => e.SubTerm!.Trim(), StringComparer.OrdinalIgnoreCase)
+                .OrderBy(sg => sg.Key, StringComparer.OrdinalIgnoreCase))
+            {
+                var subPages = sub.Select(e => pageByBlockId.GetValueOrDefault(e.BlockId, 1))
+                    .Distinct()
+                    .OrderBy(p => p)
+                    .Select(p => p.ToString(CultureInfo.InvariantCulture));
+                var subBlock = WriterBlock.Create(WriterBlockKind.Paragraph, $"{sub.Key} ...... p. {string.Join(", ", subPages)}");
+                subBlock.IndentLevel = 1;
+                blocks.Add(subBlock);
+            }
         }
 
         return blocks;
@@ -528,18 +547,41 @@ public static partial class WriterSpellChecker
 
     private static readonly HashSet<string> CoreVocab = BuildCoreVocabulary();
 
-    public static IReadOnlyList<SpellIssue> CheckDocument(WriterDocumentModel doc, int maxIssues = 60)
+    public static IReadOnlyList<SpellIssue> CheckDocument(WriterDocumentModel doc, int maxIssues = 60, ISet<string>? sessionIgnored = null)
     {
         var issues = new List<SpellIssue>();
         foreach (var b in doc.Blocks)
         {
-            if (b.Kind is WriterBlockKind.Divider or WriterBlockKind.PageBreak or WriterBlockKind.Image or WriterBlockKind.Table)
+            if (b.Kind is WriterBlockKind.Divider or WriterBlockKind.PageBreak or WriterBlockKind.Image)
                 continue;
+
+            if (b.Kind == WriterBlockKind.Table)
+            {
+                for (var r = 0; r < b.TableRows.Count; r++)
+                {
+                    for (var c = 0; c < b.TableRows[r].Count; c++)
+                    {
+                        var cell = b.TableRows[r][c];
+                        if (string.IsNullOrWhiteSpace(cell)) continue;
+                        foreach (Match m in WordTokenRegex().Matches(cell))
+                        {
+                            var raw = m.Value;
+                            if (sessionIgnored is not null && sessionIgnored.Contains(raw)) continue;
+                            if (IsCorrect(raw, doc.CustomDictionary)) continue;
+                            issues.Add(new SpellIssue(b.Id, raw, m.Index, Suggest(raw, doc.CustomDictionary, 4), r, c));
+                            if (issues.Count >= maxIssues) return issues;
+                        }
+                    }
+                }
+                continue;
+            }
+
             if (string.IsNullOrWhiteSpace(b.Text)) continue;
 
             foreach (Match m in WordTokenRegex().Matches(b.Text))
             {
                 var raw = m.Value;
+                if (sessionIgnored is not null && sessionIgnored.Contains(raw)) continue;
                 if (IsCorrect(raw, doc.CustomDictionary)) continue;
                 issues.Add(new SpellIssue(b.Id, raw, m.Index, Suggest(raw, doc.CustomDictionary, 4)));
                 if (issues.Count >= maxIssues) return issues;

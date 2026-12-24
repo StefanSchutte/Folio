@@ -31,7 +31,7 @@
     </Style>
   </UserControl.Styles>
   <Grid RowDefinitions="38,1,*">
-    <!-- Row 0: Author Studio Mode Strip (Workspaces + Sprint Timer + Goal Pill) -->
+    <!-- Row 0: Author Studio Mode Strip (Workspaces + Find + Sprint Timer + Editable Goal Pill) -->
     <Border Grid.Row="0" Background="{DynamicResource FolioSurfaceBg}" Padding="12,0">
       <Grid ColumnDefinitions="Auto,*,Auto">
         <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
@@ -47,11 +47,12 @@
             </StackPanel>
           </Border>
           <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" Margin="5,0" />
+          <Button Classes="toolbar" Classes.active="{Binding IsManuscriptFindOpen}" Command="{Binding OpenManuscriptFindCommand}" Content="Find" FontSize="10.5" MinHeight="24" Padding="7,2" ToolTip.Tip="Search &amp; Replace Across All Chapters &amp; Scenes (Ctrl+F)" />
           <Button Classes="toolbar" Classes.active="{Binding IsZenFocusMode}" Command="{Binding ToggleZenFocusCommand}" Content="Zen Focus" FontSize="10.5" MinHeight="24" Padding="7,2" ToolTip.Tip="Hide sidebars for distraction-free drafting" />
           <Button Classes="toolbar" Command="{Binding LoadSampleNovelCommand}" Content="Sample Book" FontSize="10.5" MinHeight="24" Padding="7,2" ToolTip.Tip="Load 'The Glass Meridian' demo manuscript" />
         </StackPanel>
 
-        <!-- Right: Sprint Timer + Daily Goal + Streak -->
+        <!-- Right: Sprint Timer + Clickable Goals & Streak Flyout -->
         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
           <Button Classes="toolbar" Padding="7,2" MinHeight="24" ToolTip.Tip="Writing Sprint Timer (Pomodoro / NaNoWriMo)">
             <StackPanel Orientation="Horizontal" Spacing="5">
@@ -73,14 +74,40 @@
               </Flyout>
             </Button.Flyout>
           </Button>
-          <Border Background="{DynamicResource FolioChromeBg}" BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="8,3">
+          <Button Classes="toolbar" Padding="8,3" MinHeight="24"
+                  Background="{DynamicResource FolioChromeBg}" BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1" CornerRadius="6"
+                  ToolTip.Tip="Click to edit Manuscript Word Target, Daily Goal &amp; Deadline">
             <StackPanel Orientation="Horizontal" Spacing="6">
               <Ellipse Width="6" Height="6" Fill="#10B981" VerticalAlignment="Center" />
               <TextBlock Text="{Binding StreakText}" FontSize="10.5" FontWeight="SemiBold" Foreground="#10B981" />
               <TextBlock Text="·" FontSize="10.5" Foreground="{DynamicResource FolioTextMuted}" />
               <TextBlock Text="{Binding GoalProgressText}" FontSize="10.5" Foreground="{DynamicResource FolioTextMuted}" />
             </StackPanel>
-          </Border>
+            <Button.Flyout>
+              <Flyout Placement="BottomEdgeAlignedRight" FlyoutPresenterClasses="folio-popover">
+                <StackPanel Width="264" Spacing="8">
+                  <TextBlock Text="WRITING GOALS &amp; DEADLINE" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+                  <ProgressBar Minimum="0" Maximum="100" Value="{Binding ManuscriptGoalPercent}" Height="6" Foreground="#10B981" />
+                  <TextBlock Text="{Binding GoalPaceHintText}" FontSize="11" TextWrapping="Wrap" Foreground="#2DD4BF" />
+                  <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                    <StackPanel Grid.Column="0" Spacing="2">
+                      <TextBlock Text="Manuscript Target" FontSize="10" Foreground="{DynamicResource FolioTextMuted}" />
+                      <TextBox Classes="compact" Text="{Binding GoalManuscriptTargetText}" Watermark="80000" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Spacing="2">
+                      <TextBlock Text="Daily Goal (words)" FontSize="10" Foreground="{DynamicResource FolioTextMuted}" />
+                      <TextBox Classes="compact" Text="{Binding GoalDailyTargetText}" Watermark="1500" />
+                    </StackPanel>
+                  </Grid>
+                  <StackPanel Spacing="2">
+                    <TextBlock Text="Target Deadline (YYYY-MM-DD)" FontSize="10" Foreground="{DynamicResource FolioTextMuted}" />
+                    <TextBox Classes="compact" Text="{Binding GoalDeadlineIso}" Watermark="2026-12-31" />
+                  </StackPanel>
+                  <Button Classes="primary" Content="Update Goals" Command="{Binding ApplyGoalsCommand}" HorizontalAlignment="Right" Padding="10,4" FontSize="11" />
+                </StackPanel>
+              </Flyout>
+            </Button.Flyout>
+          </Button>
         </StackPanel>
       </Grid>
     </Border>
@@ -93,28 +120,33 @@
       <!-- 1. DRAFT WORKSPACE (Scrivener Binder + Manuscript/Scrivenings + Inspector) -->
       <Grid IsVisible="{Binding IsDraftTab}" ColumnDefinitions="Auto,*,Auto">
         <!-- Left Binder -->
-        <Border Grid.Column="0" Width="236" IsVisible="{Binding !IsZenFocusMode}"
+        <Border Grid.Column="0" Width="244" IsVisible="{Binding !IsZenFocusMode}"
                 Background="{DynamicResource FolioSurfaceBg}" BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="0,0,1,0">
           <Grid RowDefinitions="34,1,*,Auto">
             <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto,Auto,Auto" Margin="10,0">
               <TextBlock Grid.Column="0" Text="BINDER" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
               <Button Grid.Column="1" Classes="toolbar" Command="{Binding AddChapterCommand}" Content="+Ch" FontSize="10" MinHeight="22" Padding="5,1" ToolTip.Tip="Add Chapter" />
-              <Button Grid.Column="2" Classes="toolbar" Command="{Binding AddSceneCommand}" Content="+Sc" FontSize="10" MinHeight="22" Padding="5,1" ToolTip.Tip="Add Scene" />
-              <Button Grid.Column="3" Classes="toolbar" Command="{Binding MoveSelectedNodeUpCommand}" Content="↑" FontSize="10" Width="20" MinHeight="22" Padding="0" />
-              <Button Grid.Column="4" Classes="toolbar" Command="{Binding MoveSelectedNodeDownCommand}" Content="↓" FontSize="10" Width="20" MinHeight="22" Padding="0" />
+              <Button Grid.Column="2" Classes="toolbar" Command="{Binding AddSceneCommand}" Content="+Sc" FontSize="10" MinHeight="22" Padding="5,1" ToolTip.Tip="Add Scene inside active Chapter" />
+              <Button Grid.Column="3" Classes="toolbar" Command="{Binding MoveSelectedNodeUpCommand}" Content="↑" FontSize="10" Width="20" MinHeight="22" Padding="0" ToolTip.Tip="Move Up" />
+              <Button Grid.Column="4" Classes="toolbar" Command="{Binding MoveSelectedNodeDownCommand}" Content="↓" FontSize="10" Width="20" MinHeight="22" Padding="0" ToolTip.Tip="Move Down" />
             </Grid>
             <Border Grid.Row="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
 
             <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
               <StackPanel Margin="6,8" Spacing="8">
-                <TextBlock Text="MANUSCRIPT" FontSize="9" FontWeight="Bold" LetterSpacing="0.8" Margin="6,0" Foreground="{DynamicResource FolioTextMuted}" />
-                <ListBox ItemsSource="{Binding BinderNodes}" SelectedItem="{Binding SelectedNode}" Background="Transparent" BorderThickness="0">
+                <Grid ColumnDefinitions="*,Auto,Auto" Margin="6,0">
+                  <TextBlock Grid.Column="0" Text="MANUSCRIPT" FontSize="9" FontWeight="Bold" LetterSpacing="0.8" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
+                  <Button Grid.Column="1" Classes="toolbar" Command="{Binding AddFrontMatterCommand}" Content="+Front" FontSize="9" MinHeight="18" Padding="4,0" ToolTip.Tip="Add Front Matter (Prologue/Foreword)" />
+                  <Button Grid.Column="2" Classes="toolbar" Command="{Binding AddBackMatterCommand}" Content="+Back" FontSize="9" MinHeight="18" Padding="4,0" Margin="2,0,0,0" ToolTip.Tip="Add Back Matter (Epilogue/Appendix)" />
+                </Grid>
+                <ListBox ItemsSource="{Binding BinderRows}" SelectedItem="{Binding SelectedBinderRow}" Background="Transparent" BorderThickness="0">
                   <ListBox.ItemTemplate>
-                    <DataTemplate x:DataType="author:BookSceneNode">
-                      <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6" Margin="2,1">
-                        <Border Grid.Column="0" Width="4" Height="16" CornerRadius="2" Background="#6366F1" VerticalAlignment="Center" />
-                        <TextBlock Grid.Column="1" Text="{Binding Title}" FontSize="11.5" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextPrimary}" />
-                        <TextBlock Grid.Column="2" Text="{Binding WordCount}" FontSize="10" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
+                    <DataTemplate x:DataType="vm:BinderNodeRow">
+                      <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="5" Margin="{Binding RowPadding}">
+                        <Border Grid.Column="0" Width="4" Height="16" CornerRadius="2" Background="{Binding BarBrush}" VerticalAlignment="Center" />
+                        <Ellipse Grid.Column="1" Width="6" Height="6" Fill="{Binding StatusBrush}" VerticalAlignment="Center" IsVisible="{Binding !Node.IsChapter}" />
+                        <TextBlock Grid.Column="2" Text="{Binding Node.Title}" FontSize="11.5" FontWeight="{Binding TitleWeight}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextPrimary}" />
+                        <TextBlock Grid.Column="3" Text="{Binding DisplayWords}" FontSize="10" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
                       </Grid>
                     </DataTemplate>
                   </ListBox.ItemTemplate>
@@ -129,9 +161,12 @@
                 <ItemsControl ItemsSource="{Binding ResearchLinks}">
                   <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="author:BookSceneNode">
-                      <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="8,4" Click="OnOpenResearchLinkClicked" Tag="{Binding}">
-                        <TextBlock Text="{Binding Title}" FontSize="11" Foreground="{DynamicResource FolioAccentBrush}" TextTrimming="CharacterEllipsis" />
-                      </Button>
+                      <Grid ColumnDefinitions="*,Auto" Margin="2,1">
+                        <Button Grid.Column="0" Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="6,3" Click="OnOpenResearchLinkClicked" Tag="{Binding}">
+                          <TextBlock Text="{Binding Title}" FontSize="11" Foreground="{DynamicResource FolioAccentBrush}" TextTrimming="CharacterEllipsis" />
+                        </Button>
+                        <Button Grid.Column="1" Classes="toolbar" Content="×" FontSize="10" Width="20" MinHeight="20" Padding="0" Click="OnRemoveResearchLinkClicked" Tag="{Binding Id}" ToolTip.Tip="Remove Research Link" />
+                      </Grid>
                     </DataTemplate>
                   </ItemsControl.ItemTemplate>
                 </ItemsControl>
@@ -139,7 +174,10 @@
                 <!-- Trash -->
                 <StackPanel IsVisible="{Binding HasTrashedNodes}" Spacing="3">
                   <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" Margin="4,2" />
-                  <TextBlock Text="TRASH (CLICK TO RESTORE)" FontSize="9" FontWeight="Bold" LetterSpacing="0.8" Margin="6,0" Foreground="{DynamicResource FolioTextMuted}" />
+                  <Grid ColumnDefinitions="*,Auto" Margin="6,0">
+                    <TextBlock Grid.Column="0" Text="TRASH (CLICK TO RESTORE)" FontSize="9" FontWeight="Bold" LetterSpacing="0.8" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
+                    <Button Grid.Column="1" Classes="toolbar danger" Command="{Binding EmptyTrashCommand}" Content="Empty" FontSize="9" MinHeight="18" Padding="4,0" />
+                  </Grid>
                   <ItemsControl ItemsSource="{Binding TrashedNodes}">
                     <ItemsControl.ItemTemplate>
                       <DataTemplate x:DataType="author:BookSceneNode">
@@ -155,7 +193,7 @@
 
             <Border Grid.Row="3" BorderBrush="{DynamicResource FolioBorderSubtleBrush}" BorderThickness="0,1,0,0" Padding="8,6">
               <Grid ColumnDefinitions="*,Auto">
-                <CheckBox Grid.Column="0" IsChecked="{Binding IsScriveningsMode}" Content="Scrivenings" FontSize="10.5" ToolTip.Tip="View all scenes in a chapter continuously" />
+                <CheckBox Grid.Column="0" IsChecked="{Binding IsScriveningsMode}" Content="Scrivenings" FontSize="10.5" ToolTip.Tip="View &amp; edit all scenes in the active chapter continuously" />
                 <Button Grid.Column="1" Classes="toolbar danger" Command="{Binding TrashSelectedNodeCommand}" Content="Trash" FontSize="10" MinHeight="22" Padding="6,1" />
               </Grid>
             </Border>
@@ -163,7 +201,7 @@
         </Border>
 
         <!-- Center Drafting Sanctuary -->
-        <Grid Grid.Column="1" RowDefinitions="34,1,*" Background="{DynamicResource FolioCanvasBg}">
+        <Grid Grid.Column="1" RowDefinitions="34,1,Auto,*" Background="{DynamicResource FolioCanvasBg}">
           <Border Grid.Row="0" Background="{DynamicResource FolioChromeBg}" Padding="16,0">
             <Grid ColumnDefinitions="*,Auto">
               <TextBox Grid.Column="0" Classes="author-prose" Text="{Binding EditorTitle}" FontSize="13.5" FontWeight="SemiBold"
@@ -177,33 +215,107 @@
             </Grid>
           </Border>
           <Border Grid.Row="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
-          <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
-            <Border MaxWidth="760" Margin="32,24,32,64" Padding="42,36" CornerRadius="8"
-                    Background="{Binding FocusCanvasBgHex}" BorderBrush="{DynamicResource FolioBorderBrush}"
-                    BorderThickness="1" BoxShadow="0 10 30 0 #44000000">
-              <TextBox Classes="author-prose" Text="{Binding EditorContent}"
-                       AcceptsReturn="True" AcceptsTab="True" TextWrapping="Wrap"
-                       FontFamily="Georgia, Times New Roman, serif" FontSize="15.5" LineHeight="27"
-                       Foreground="{Binding FocusCanvasFgHex}"
-                       MinHeight="640"
-                       Watermark="Draft your scene here — switch to Corkboard, Plot Grid, Story Bible, Prose Edit, or Compile anytime..." />
+
+          <!-- Scrivenings Mode Active Banner -->
+          <Border Grid.Row="2" IsVisible="{Binding HasScriveningsBanner}" Background="#1F6366F1" BorderBrush="#446366F1" BorderThickness="0,0,0,1" Padding="16,5">
+            <TextBlock Text="{Binding ScriveningsBannerText}" FontSize="10.5" FontWeight="Medium" Foreground="#A5B4FC" />
+          </Border>
+
+          <Panel Grid.Row="3">
+            <ScrollViewer VerticalScrollBarVisibility="Auto">
+              <Border MaxWidth="760" Margin="32,24,32,64" Padding="42,36" CornerRadius="8"
+                      Background="{Binding FocusCanvasBgHex}" BorderBrush="{DynamicResource FolioBorderBrush}"
+                      BorderThickness="1" BoxShadow="0 10 30 0 #44000000">
+                <TextBox Classes="author-prose" Text="{Binding EditorContent}"
+                         AcceptsReturn="True" AcceptsTab="True" TextWrapping="Wrap"
+                         FontFamily="Georgia, Times New Roman, serif" FontSize="15.5" LineHeight="27"
+                         Foreground="{Binding FocusCanvasFgHex}"
+                         MinHeight="640"
+                         Watermark="Draft your scene here — switch to Corkboard, Plot Grid, Story Bible, Prose Edit, or Compile anytime..." />
+              </Border>
+            </ScrollViewer>
+
+            <!-- Global Manuscript Find & Replace Overlay (Ctrl+F / Ctrl+H) -->
+            <Border IsVisible="{Binding IsManuscriptFindOpen}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="16"
+                    Width="360" MaxHeight="360"
+                    Background="{DynamicResource FolioChromeBg}" BorderBrush="{DynamicResource FolioBorderBrush}"
+                    BorderThickness="1" CornerRadius="8" Padding="10,8" BoxShadow="0 8 24 0 #66000000">
+              <Grid RowDefinitions="Auto,Auto,Auto,*" RowSpacing="6">
+                <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
+                  <TextBlock Grid.Column="0" Text="MANUSCRIPT SEARCH &amp; REPLACE" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
+                  <Button Grid.Column="1" Classes="toolbar" Width="22" Padding="0" Command="{Binding CloseManuscriptFindCommand}">
+                    <uiControls:FolioIcon Data="{StaticResource IconClose}" Size="11" />
+                  </Button>
+                </Grid>
+                <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="5">
+                  <TextBox Grid.Column="0" Classes="compact" Text="{Binding ManuscriptFindQuery}" Watermark="Find across all scenes..." KeyDown="OnManuscriptFindKeyDown" />
+                  <Button Grid.Column="1" Classes="primary" Content="Search" Command="{Binding RunManuscriptSearchCommand}" FontSize="10.5" Padding="8,3" />
+                </Grid>
+                <StackPanel Grid.Row="2" Spacing="4">
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="5">
+                    <TextBox Grid.Column="0" Classes="compact" Text="{Binding ManuscriptReplaceQuery}" Watermark="Replace with..." />
+                    <Button Grid.Column="1" Classes="toolbar" Content="Replace All" Command="{Binding ReplaceAllInManuscriptCommand}" FontSize="10.5" Padding="7,3" />
+                  </Grid>
+                  <Grid ColumnDefinitions="Auto,*">
+                    <CheckBox Grid.Column="0" IsChecked="{Binding ManuscriptFindMatchCase}" Content="Match case" FontSize="10.5" />
+                    <TextBlock Grid.Column="1" Text="{Binding ManuscriptFindStatus}" FontSize="10.5" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="#2DD4BF" />
+                  </Grid>
+                </StackPanel>
+                <ScrollViewer Grid.Row="3" MaxHeight="200" VerticalScrollBarVisibility="Auto">
+                  <ItemsControl ItemsSource="{Binding ManuscriptSearchHits}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="author:ManuscriptSearchHit">
+                        <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="6,4" Margin="0,0,0,3" Click="OnSearchHitClicked" Tag="{Binding SceneId}">
+                          <StackPanel Spacing="1">
+                            <TextBlock Text="{Binding SceneTitle}" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource FolioAccentBrush}" />
+                            <TextBlock Text="{Binding Snippet}" FontSize="10" TextWrapping="Wrap" Foreground="{DynamicResource FolioTextSecondary}" />
+                          </StackPanel>
+                        </Button>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </ScrollViewer>
+              </Grid>
             </Border>
-          </ScrollViewer>
+          </Panel>
         </Grid>
 
         <!-- Right Scene Inspector & Snapshots -->
-        <Border Grid.Column="2" Width="264" IsVisible="{Binding !IsZenFocusMode}"
+        <Border Grid.Column="2" Width="270" IsVisible="{Binding !IsZenFocusMode}"
                 Background="{DynamicResource FolioSurfaceBg}" BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1,0,0,0">
           <ScrollViewer VerticalScrollBarVisibility="Auto">
-            <StackPanel Margin="12,12,12,24" Spacing="10">
+            <StackPanel Margin="12,12,12,24" Spacing="9">
               <TextBlock Text="SCENE INSPECTOR" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
-              <StackPanel Spacing="3">
-                <TextBlock Text="Status" FontSize="10.5" Foreground="{DynamicResource FolioTextMuted}" />
-                <ComboBox ItemsSource="{x:Static vm:AuthorStudioViewModel.StatusOptions}" SelectedItem="{Binding EditorStatus}" HorizontalAlignment="Stretch" MinHeight="26" FontSize="11" />
+              <Grid ColumnDefinitions="*,84" ColumnSpacing="6">
+                <StackPanel Grid.Column="0" Spacing="2">
+                  <TextBlock Text="Status" FontSize="10" Foreground="{DynamicResource FolioTextMuted}" />
+                  <ComboBox ItemsSource="{x:Static vm:AuthorStudioViewModel.StatusOptions}" SelectedItem="{Binding EditorStatus}" HorizontalAlignment="Stretch" MinHeight="26" FontSize="11" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Spacing="2">
+                  <TextBlock Text="Target Words" FontSize="10" Foreground="{DynamicResource FolioTextMuted}" />
+                  <TextBox Classes="compact" Text="{Binding EditorTargetWordsText}" Watermark="1500" />
+                </StackPanel>
+              </Grid>
+              <StackPanel Spacing="2">
+                <ProgressBar Minimum="0" Maximum="100" Value="{Binding SceneTargetProgress}" Height="5" Foreground="#6366F1" />
+                <TextBlock Text="{Binding SceneTargetSummary}" FontSize="9.5" Foreground="{DynamicResource FolioTextMuted}" />
               </StackPanel>
               <StackPanel Spacing="3">
-                <TextBlock Text="Synopsis (Index Card)" FontSize="10.5" Foreground="{DynamicResource FolioTextMuted}" />
-                <TextBox Text="{Binding EditorSynopsis}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="68" FontSize="11.5" Watermark="1–2 sentence scene summary..." />
+                <TextBlock Text="Label Color" FontSize="10" Foreground="{DynamicResource FolioTextMuted}" />
+                <ItemsControl ItemsSource="{x:Static vm:AuthorStudioViewModel.LabelColorOptions}">
+                  <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="5" /></ItemsPanelTemplate>
+                  </ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="x:String">
+                      <Button Width="18" Height="18" Padding="0" CornerRadius="9" Background="{Binding}" BorderBrush="#44FFFFFF" BorderThickness="1" Click="OnSceneColorSwatchClicked" Tag="{Binding}" />
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+              <StackPanel Spacing="3">
+                <TextBlock Text="Synopsis (Index Card)" FontSize="10" Foreground="{DynamicResource FolioTextMuted}" />
+                <TextBox Text="{Binding EditorSynopsis}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="64" FontSize="11.5" Watermark="1–2 sentence scene summary..." />
               </StackPanel>
               <Grid ColumnDefinitions="*,*" ColumnSpacing="6">
                 <StackPanel Grid.Column="0" Spacing="2">
@@ -221,7 +333,7 @@
               </StackPanel>
               <StackPanel Spacing="2">
                 <TextBlock Text="Scene Notes" FontSize="10" Foreground="{DynamicResource FolioTextMuted}" />
-                <TextBox Text="{Binding EditorNotes}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="60" FontSize="11" Watermark="Continuity clues, sensory details..." />
+                <TextBox Text="{Binding EditorNotes}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="54" FontSize="11" Watermark="Continuity clues, sensory details..." />
               </StackPanel>
 
               <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" Margin="0,4" />
@@ -233,12 +345,13 @@
                 <ItemsControl.ItemTemplate>
                   <DataTemplate x:DataType="author:BookSnapshot">
                     <Border Background="{DynamicResource FolioChromeBg}" BorderBrush="{DynamicResource FolioBorderSubtleBrush}" BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="0,0,0,5">
-                      <Grid ColumnDefinitions="*,Auto">
+                      <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="3">
                         <StackPanel Grid.Column="0" Spacing="1">
                           <TextBlock Text="{Binding Title}" FontSize="11" FontWeight="Medium" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource FolioTextPrimary}" />
                           <TextBlock Text="{Binding WordCount, StringFormat='{}{0} words'}" FontSize="9.5" Foreground="{DynamicResource FolioTextMuted}" />
                         </StackPanel>
-                        <Button Grid.Column="1" Classes="toolbar" Content="Restore" FontSize="10" MinHeight="22" Padding="6,1" Click="OnRestoreSnapshotClicked" Tag="{Binding Id}" />
+                        <Button Grid.Column="1" Classes="toolbar" Content="Restore" FontSize="9.5" MinHeight="20" Padding="5,1" Click="OnRestoreSnapshotClicked" Tag="{Binding Id}" />
+                        <Button Grid.Column="2" Classes="toolbar" Content="×" FontSize="9.5" Width="20" MinHeight="20" Padding="0" Click="OnDeleteSnapshotClicked" Tag="{Binding Id}" ToolTip.Tip="Delete Snapshot" />
                       </Grid>
                     </Border>
                   </DataTemplate>
@@ -249,17 +362,19 @@
         </Border>
       </Grid>
 
-      <!-- 2. CORKBOARD WORKSPACE (Scrivener Visual Index Cards) -->
+      <!-- 2. CORKBOARD WORKSPACE (Scrivener Visual Index Cards + Filter + Inline Controls) -->
       <ScrollViewer IsVisible="{Binding IsCorkboardTab}" Background="{DynamicResource FolioCanvasBg}" Padding="24">
         <StackPanel Spacing="14">
-          <Grid ColumnDefinitions="*,Auto">
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
             <StackPanel Grid.Column="0">
               <TextBlock Text="Visual Corkboard" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource FolioTextPrimary}" />
-              <TextBlock Text="Click any index card to open and draft that scene." FontSize="11.5" Foreground="{DynamicResource FolioTextMuted}" />
+              <TextBlock Text="Filter scenes by status or POV, cycle statuses, reorder cards, or click Open to draft." FontSize="11.5" Foreground="{DynamicResource FolioTextMuted}" />
             </StackPanel>
             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-              <Button Classes="primary" Content="+ Add Chapter" Command="{Binding AddChapterCommand}" FontSize="11" Padding="10,4" />
-              <Button Classes="toolbar" Content="+ Add Scene Card" Command="{Binding AddSceneCommand}" FontSize="11" Padding="10,4" />
+              <TextBox Classes="compact" Width="170" Text="{Binding CorkboardSearchText}" Watermark="Filter title / POV..." />
+              <ComboBox ItemsSource="{x:Static vm:AuthorStudioViewModel.CorkboardFilterStatusOptions}" SelectedItem="{Binding CorkboardFilterStatus}" Width="110" MinHeight="28" FontSize="11" />
+              <Button Classes="primary" Content="+ Chapter" Command="{Binding AddChapterCommand}" FontSize="11" Padding="10,4" />
+              <Button Classes="toolbar" Content="+ Scene Card" Command="{Binding AddSceneCommand}" FontSize="11" Padding="10,4" />
             </StackPanel>
           </Grid>
           <ItemsControl ItemsSource="{Binding CorkboardCards}">
@@ -268,28 +383,29 @@
             </ItemsControl.ItemsPanel>
             <ItemsControl.ItemTemplate>
               <DataTemplate x:DataType="author:BookSceneNode">
-                <Button Classes="toolbar" Margin="0,0,14,14" Padding="0" Click="OnCorkboardCardClicked" Tag="{Binding}">
-                  <Border Width="260" MinHeight="178" Background="{DynamicResource FolioChromeBg}"
-                          BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1" CornerRadius="9"
-                          ClipToBounds="True" BoxShadow="0 6 20 0 #33000000">
-                    <Grid RowDefinitions="5,Auto,*,Auto">
-                      <Border Grid.Row="0" Background="#6366F1" />
-                      <Grid Grid.Row="1" ColumnDefinitions="*,Auto" Margin="12,10,12,4">
-                        <TextBlock Grid.Column="0" Text="{Binding Title}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource FolioTextPrimary}" />
-                        <Border Grid.Column="1" Background="{DynamicResource FolioSurfaceBg}" CornerRadius="4" Padding="5,1">
-                          <TextBlock Text="{Binding StatusLabel}" FontSize="8.5" FontWeight="Bold" Foreground="#2DD4BF" />
-                        </Border>
-                      </Grid>
-                      <TextBlock Grid.Row="2" Text="{Binding Synopsis}" FontSize="11.5" TextWrapping="Wrap" Margin="12,4,12,10" Foreground="{DynamicResource FolioTextSecondary}" />
-                      <Border Grid.Row="3" Background="{DynamicResource FolioSurfaceBg}" Padding="12,6">
-                        <Grid ColumnDefinitions="*,Auto">
-                          <TextBlock Grid.Column="0" Text="{Binding PovCharacter}" FontSize="10" Foreground="{DynamicResource FolioTextMuted}" TextTrimming="CharacterEllipsis" />
-                          <TextBlock Grid.Column="1" Text="{Binding WordCount, StringFormat='{}{0} w'}" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource FolioAccentBrush}" />
-                        </Grid>
-                      </Border>
+                <Border Width="268" MinHeight="186" Margin="0,0,14,14" Background="{DynamicResource FolioChromeBg}"
+                        BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1" CornerRadius="9"
+                        ClipToBounds="True" BoxShadow="0 6 20 0 #33000000">
+                  <Grid RowDefinitions="5,Auto,*,Auto">
+                    <Border Grid.Row="0" Background="{Binding LabelColorHex}" />
+                    <Grid Grid.Row="1" ColumnDefinitions="*,Auto" Margin="12,10,12,4">
+                      <TextBlock Grid.Column="0" Text="{Binding Title}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextPrimary}" />
+                      <Button Grid.Column="1" Classes="toolbar" Padding="6,2" MinHeight="20" Click="OnCorkboardStatusCycleClicked" Tag="{Binding}" ToolTip.Tip="Click to cycle status (Outline → Draft → Revised → Final)">
+                        <TextBlock Text="{Binding StatusLabel}" FontSize="8.5" FontWeight="Bold" Foreground="{Binding StatusColorHex}" />
+                      </Button>
                     </Grid>
-                  </Border>
-                </Button>
+                    <TextBlock Grid.Row="2" Text="{Binding Synopsis}" FontSize="11.5" TextWrapping="Wrap" Margin="12,4,12,10" Foreground="{DynamicResource FolioTextSecondary}" />
+                    <Border Grid.Row="3" Background="{DynamicResource FolioSurfaceBg}" Padding="10,6">
+                      <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="3">
+                        <TextBlock Grid.Column="0" Text="{Binding PovCharacter}" FontSize="10" Foreground="{DynamicResource FolioTextMuted}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" Text="{Binding WordCount, StringFormat='{}{0} w'}" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource FolioAccentBrush}" VerticalAlignment="Center" Margin="0,0,4,0" />
+                        <Button Grid.Column="2" Classes="toolbar" Content="←" FontSize="9.5" Width="20" MinHeight="20" Padding="0" Click="OnCorkboardMoveLeftClicked" Tag="{Binding}" ToolTip.Tip="Move Earlier" />
+                        <Button Grid.Column="3" Classes="toolbar" Content="→" FontSize="9.5" Width="20" MinHeight="20" Padding="0" Click="OnCorkboardMoveRightClicked" Tag="{Binding}" ToolTip.Tip="Move Later" />
+                        <Button Grid.Column="4" Classes="primary" Content="Open" FontSize="9.5" MinHeight="20" Padding="7,1" Click="OnCorkboardCardClicked" Tag="{Binding}" />
+                      </Grid>
+                    </Border>
+                  </Grid>
+                </Border>
               </DataTemplate>
             </ItemsControl.ItemTemplate>
           </ItemsControl>
@@ -302,7 +418,7 @@
           <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
             <StackPanel Grid.Column="0">
               <TextBlock Text="Plot Grid &amp; Story Structure" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource FolioTextPrimary}" />
-              <TextBlock Text="Map story arcs, beat templates, and check chronological timeline consistency." FontSize="11.5" Foreground="{DynamicResource FolioTextMuted}" />
+              <TextBlock Text="Map story arcs across chapters, link beats to scenes, and resolve timeline conflicts." FontSize="11.5" Foreground="{DynamicResource FolioTextMuted}" />
             </StackPanel>
             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
               <ComboBox ItemsSource="{x:Static vm:AuthorStudioViewModel.BeatTemplateOptions}" SelectedItem="{Binding SelectedBeatTemplate}" Width="210" MinHeight="28" FontSize="11" />
@@ -310,28 +426,35 @@
             </StackPanel>
           </Grid>
 
-          <!-- Timeline Conflict Alerts -->
+          <!-- Clickable Timeline Conflict Alerts -->
           <Border IsVisible="{Binding HasTimelineWarnings}" Background="#24EF4444" BorderBrush="#EF4444" BorderThickness="1" CornerRadius="8" Padding="12,8">
             <StackPanel Spacing="4">
-              <TextBlock Text="TIMELINE CONFLICTS DETECTED" FontSize="9.5" FontWeight="Bold" Foreground="#FCA5A5" />
+              <TextBlock Text="TIMELINE CONFLICTS DETECTED (CLICK TO JUMP TO SCENE)" FontSize="9.5" FontWeight="Bold" Foreground="#FCA5A5" />
               <ItemsControl ItemsSource="{Binding TimelineWarnings}">
                 <ItemsControl.ItemTemplate>
                   <DataTemplate x:DataType="author:TimelineWarning">
-                    <TextBlock Text="{Binding Message}" FontSize="11.5" Foreground="#FECACA" TextWrapping="Wrap" />
+                    <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="4,2" Click="OnMentionClicked" Tag="{Binding SceneId}">
+                      <TextBlock Text="{Binding Message}" FontSize="11.5" Foreground="#FECACA" TextWrapping="Wrap" />
+                    </Button>
                   </DataTemplate>
                 </ItemsControl.ItemTemplate>
               </ItemsControl>
             </StackPanel>
           </Border>
 
-          <!-- Quick Add Beat Strip -->
+          <!-- Quick Add Beat Strip (with optional Scene link) -->
           <Border Background="{DynamicResource FolioChromeBg}" BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="12,8">
-            <Grid ColumnDefinitions="130,66,180,*,Auto" ColumnSpacing="8">
+            <Grid ColumnDefinitions="120,56,160,*,150,Auto" ColumnSpacing="6">
               <TextBox Grid.Column="0" Classes="compact" Text="{Binding NewBeatPlotline}" Watermark="Plotline..." />
-              <TextBox Grid.Column="1" Classes="compact" Text="{Binding NewBeatChapter}" Watermark="Ch #" />
+              <TextBox Grid.Column="1" Classes="compact" Text="{Binding NewBeatChapterText}" Watermark="Ch #" />
               <TextBox Grid.Column="2" Classes="compact" Text="{Binding NewBeatTitle}" Watermark="Beat title..." />
               <TextBox Grid.Column="3" Classes="compact" Text="{Binding NewBeatDesc}" Watermark="What happens in this beat..." />
-              <Button Grid.Column="4" Classes="primary" Content="+ Add Beat" Command="{Binding AddPlotBeatCommand}" FontSize="11" Padding="10,4" />
+              <ComboBox Grid.Column="4" ItemsSource="{Binding AllActiveScenes}" SelectedItem="{Binding NewBeatLinkedScene}" PlaceholderText="Link scene..." MinHeight="26" FontSize="10.5">
+                <ComboBox.ItemTemplate>
+                  <DataTemplate x:DataType="author:BookSceneNode"><TextBlock Text="{Binding Title}" /></DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
+              <Button Grid.Column="5" Classes="primary" Content="+ Beat" Command="{Binding AddPlotBeatCommand}" FontSize="11" Padding="10,4" />
             </Grid>
           </Border>
 
@@ -341,17 +464,25 @@
               <ItemsPanelTemplate><WrapPanel Orientation="Horizontal" /></ItemsPanelTemplate>
             </ItemsControl.ItemsPanel>
             <ItemsControl.ItemTemplate>
-              <DataTemplate x:DataType="author:PlotBeat">
-                <Border Width="256" Margin="0,0,12,12" Background="{DynamicResource FolioChromeBg}"
-                        BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="12,10">
-                  <StackPanel Spacing="5">
-                    <Grid ColumnDefinitions="*,Auto">
-                      <TextBlock Grid.Column="0" Text="{Binding Plotline}" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.7" Foreground="#2DD4BF" />
-                      <TextBlock Grid.Column="1" Text="{Binding ChapterIndex, StringFormat='CH {0}'}" FontSize="9.5" FontWeight="Bold" Foreground="{DynamicResource FolioTextMuted}" />
-                    </Grid>
-                    <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource FolioTextPrimary}" />
-                    <TextBlock Text="{Binding Description}" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource FolioTextSecondary}" />
-                  </StackPanel>
+              <DataTemplate x:DataType="vm:PlotBeatRow">
+                <Border Width="262" Margin="0,0,12,12" Background="{DynamicResource FolioChromeBg}"
+                        BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1" CornerRadius="8" ClipToBounds="True">
+                  <Grid RowDefinitions="4,*">
+                    <Border Grid.Row="0" Background="{Binding AccentBrush}" />
+                    <StackPanel Grid.Row="1" Margin="12,9,12,10" Spacing="5">
+                      <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
+                        <TextBlock Grid.Column="0" Text="{Binding Beat.Plotline}" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.7" Foreground="{Binding AccentBrush}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" Text="{Binding Beat.ChapterIndex, StringFormat='CH {0}'}" FontSize="9.5" FontWeight="Bold" Foreground="{DynamicResource FolioTextMuted}" VerticalAlignment="Center" />
+                        <Button Grid.Column="2" Classes="toolbar" Content="×" FontSize="10" Width="18" MinHeight="18" Padding="0" Click="OnDeletePlotBeatClicked" Tag="{Binding Beat.Id}" ToolTip.Tip="Delete Beat" />
+                      </Grid>
+                      <TextBlock Text="{Binding Beat.Title}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource FolioTextPrimary}" />
+                      <TextBlock Text="{Binding Beat.Description}" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource FolioTextSecondary}" />
+                      <Button Classes="toolbar" IsVisible="{Binding LinkedSceneTitle, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                              HorizontalAlignment="Left" Padding="6,2" MinHeight="20" Click="OnMentionClicked" Tag="{Binding Beat.LinkedSceneId}">
+                        <TextBlock Text="{Binding LinkedSceneTitle, StringFormat='↗ {0}'}" FontSize="10" Foreground="{DynamicResource FolioAccentBrush}" />
+                      </Button>
+                    </StackPanel>
+                  </Grid>
                 </Border>
               </DataTemplate>
             </ItemsControl.ItemTemplate>
@@ -359,16 +490,20 @@
         </StackPanel>
       </ScrollViewer>
 
-      <!-- 4. STORY BIBLE & RELATIONSHIP WEB (Campfire Style) -->
-      <Grid IsVisible="{Binding IsStoryBibleTab}" ColumnDefinitions="230,360,*">
+      <!-- 4. STORY BIBLE & INTERACTIVE RELATIONSHIP WEB (Campfire Style) -->
+      <Grid IsVisible="{Binding IsStoryBibleTab}" ColumnDefinitions="230,368,*">
         <Border Grid.Column="0" Background="{DynamicResource FolioSurfaceBg}" BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="0,0,1,0">
           <Grid RowDefinitions="Auto,1,*">
-            <StackPanel Grid.Row="0" Margin="10,8" Spacing="6">
+            <StackPanel Grid.Row="0" Margin="8,8" Spacing="4">
               <TextBlock Text="STORY BIBLE" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
               <UniformGrid Columns="3">
-                <Button Classes="toolbar" Content="+Char" Command="{Binding AddEntityCommand}" CommandParameter="Character" FontSize="10" Padding="4,2" Margin="0,0,2,0" />
-                <Button Classes="toolbar" Content="+Loc" Command="{Binding AddEntityCommand}" CommandParameter="Location" FontSize="10" Padding="4,2" Margin="2,0,2,0" />
-                <Button Classes="toolbar" Content="+Lore" Command="{Binding AddEntityCommand}" CommandParameter="Faction" FontSize="10" Padding="4,2" Margin="2,0,0,0" />
+                <Button Classes="toolbar" Content="+Char" Command="{Binding AddEntityCommand}" CommandParameter="Character" FontSize="9.5" Padding="3,2" Margin="0,0,2,0" />
+                <Button Classes="toolbar" Content="+Loc" Command="{Binding AddEntityCommand}" CommandParameter="Location" FontSize="9.5" Padding="3,2" Margin="1,0,1,0" />
+                <Button Classes="toolbar" Content="+Lore" Command="{Binding AddEntityCommand}" CommandParameter="Faction" FontSize="9.5" Padding="3,2" Margin="2,0,0,0" />
+              </UniformGrid>
+              <UniformGrid Columns="2">
+                <Button Classes="toolbar" Content="+Item" Command="{Binding AddEntityCommand}" CommandParameter="Item" FontSize="9.5" Padding="3,2" Margin="0,0,2,0" />
+                <Button Classes="toolbar" Content="+Source" Command="{Binding AddEntityCommand}" CommandParameter="ResearchSource" FontSize="9.5" Padding="3,2" Margin="2,0,0,0" />
               </UniformGrid>
             </StackPanel>
             <Border Grid.Row="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
@@ -385,20 +520,36 @@
           </Grid>
         </Border>
 
-        <!-- Entity Profile Card & Mentions -->
+        <!-- Entity Profile Card, Relationships & Mentions -->
         <ScrollViewer Grid.Column="1" Background="{DynamicResource FolioWindowBg}" Padding="16">
-          <StackPanel Spacing="10">
-            <TextBlock Text="ENTITY DOSSIER" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
-            <TextBox Classes="compact" Text="{Binding EntityName}" Watermark="Name" FontSize="13" FontWeight="SemiBold" />
+          <StackPanel Spacing="9">
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock Grid.Column="0" Text="ENTITY DOSSIER" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
+              <Button Grid.Column="1" Classes="toolbar danger" Content="Delete" Command="{Binding DeleteSelectedEntityCommand}" FontSize="10" MinHeight="22" Padding="7,1" />
+            </Grid>
+            <Grid ColumnDefinitions="*,114" ColumnSpacing="6">
+              <TextBox Grid.Column="0" Classes="compact" Text="{Binding EntityName}" Watermark="Name" FontSize="13" FontWeight="SemiBold" />
+              <ComboBox Grid.Column="1" ItemsSource="{x:Static vm:AuthorStudioViewModel.EntityKindOptions}" SelectedItem="{Binding EntityKind}" MinHeight="28" FontSize="11" />
+            </Grid>
+            <ItemsControl ItemsSource="{x:Static vm:AuthorStudioViewModel.LabelColorOptions}">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="5" /></ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="x:String">
+                  <Button Width="16" Height="16" Padding="0" CornerRadius="8" Background="{Binding}" BorderBrush="#44FFFFFF" BorderThickness="1" Click="OnEntityColorSwatchClicked" Tag="{Binding}" />
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
             <TextBox Classes="compact" Text="{Binding EntityRole}" Watermark="Role / Archetype" />
             <TextBox Classes="compact" Text="{Binding EntityAliases}" Watermark="Aliases (comma-separated for mention tracking)" />
-            <TextBox Text="{Binding EntitySummary}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="64" FontSize="11.5" Watermark="Backstory / Summary..." />
-            <TextBox Text="{Binding EntityTraits}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="48" FontSize="11.5" Watermark="Key traits, habits, voice..." />
-            <TextBox Text="{Binding EntityArc}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="48" FontSize="11.5" Watermark="Character arc / evolution..." />
+            <TextBox Text="{Binding EntitySummary}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="60" FontSize="11.5" Watermark="Backstory / Summary..." />
+            <TextBox Text="{Binding EntityTraits}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="44" FontSize="11.5" Watermark="Key traits, habits, voice..." />
+            <TextBox Text="{Binding EntityArc}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="44" FontSize="11.5" Watermark="Character arc / evolution..." />
 
-            <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" Margin="0,4" />
-            <TextBlock Text="CONNECT RELATIONSHIP" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
-            <Grid ColumnDefinitions="*,100,Auto" ColumnSpacing="6">
+            <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" Margin="0,3" />
+            <TextBlock Text="RELATIONSHIPS" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+            <Grid ColumnDefinitions="*,96,Auto" ColumnSpacing="6">
               <ComboBox Grid.Column="0" ItemsSource="{Binding Entities}" SelectedItem="{Binding RelationTargetEntity}" FontSize="11" MinHeight="26">
                 <ComboBox.ItemTemplate>
                   <DataTemplate x:DataType="author:StoryEntity"><TextBlock Text="{Binding Name}" /></DataTemplate>
@@ -407,8 +558,20 @@
               <TextBox Grid.Column="1" Classes="compact" Text="{Binding NewRelationLabel}" Watermark="Ally / Rival" />
               <Button Grid.Column="2" Classes="primary" Content="Link" Command="{Binding AddRelationshipCommand}" FontSize="10.5" Padding="8,3" />
             </Grid>
+            <ItemsControl ItemsSource="{Binding SelectedEntityRelations}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:StoryRelationRow">
+                  <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="6" Margin="0,2">
+                    <TextBlock Grid.Column="0" Text="{Binding DirectionText}" FontSize="11" Foreground="#2DD4BF" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" Text="{Binding TargetName}" FontSize="11" FontWeight="Medium" Foreground="{DynamicResource FolioTextPrimary}" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="2" Text="{Binding Label}" FontSize="10" Foreground="{DynamicResource FolioTextMuted}" VerticalAlignment="Center" />
+                    <Button Grid.Column="3" Classes="toolbar" Content="×" FontSize="10" Width="18" MinHeight="18" Padding="0" Click="OnDeleteRelationClicked" Tag="{Binding RelationId}" />
+                  </Grid>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
 
-            <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" Margin="0,4" />
+            <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" Margin="0,3" />
             <TextBlock Text="MANUSCRIPT MENTIONS" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
             <ItemsControl ItemsSource="{Binding EntityMentions}">
               <ItemsControl.ItemTemplate>
@@ -425,30 +588,67 @@
           </StackPanel>
         </ScrollViewer>
 
-        <!-- Right Interactive Relationship Web -->
+        <!-- Right Interactive Relationship Web (Click to select, Drag to reposition!) -->
         <Grid Grid.Column="2" RowDefinitions="34,1,*" Background="{DynamicResource FolioCanvasBg}">
           <Border Grid.Row="0" Background="{DynamicResource FolioChromeBg}" Padding="14,0">
-            <TextBlock Text="INTERACTIVE RELATIONSHIP WEB" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
+            <TextBlock Text="INTERACTIVE RELATIONSHIP WEB (CLICK TO INSPECT · DRAG TO ARRANGE)" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
           </Border>
           <Border Grid.Row="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
-          <writerControls:StoryWebControl Grid.Row="2" Entities="{Binding Entities}" Relations="{Binding Relations}" RenderVersion="{Binding WebRenderVersion}" />
+          <writerControls:StoryWebControl Grid.Row="2"
+                                          Entities="{Binding Entities}"
+                                          Relations="{Binding Relations}"
+                                          SelectedEntityId="{Binding SelectedEntityId}"
+                                          RenderVersion="{Binding WebRenderVersion}"
+                                          EntitySelected="OnStoryWebEntitySelected" />
         </Grid>
       </Grid>
 
-      <!-- 5. PROSE DIAGNOSTICS WORKSPACE (ProWritingAid + Hemingway + SmartEdit) -->
+      <!-- 5. PROSE DIAGNOSTICS WORKSPACE (KPI Cards + Interactive Pacing Chart + Category Filters + Click-to-Jump) -->
       <ScrollViewer IsVisible="{Binding IsProseEditTab}" Background="{DynamicResource FolioCanvasBg}" Padding="24">
-        <StackPanel Spacing="14" MaxWidth="1040">
-          <Grid ColumnDefinitions="*,Auto">
+        <StackPanel Spacing="14" MaxWidth="1060">
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
             <StackPanel Grid.Column="0">
               <TextBlock Text="Prose Diagnostics Studio" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource FolioTextPrimary}" />
               <TextBlock Text="{Binding DiagnosticsHeadline}" FontSize="12" Foreground="#2DD4BF" />
             </StackPanel>
-            <Button Grid.Column="1" Classes="primary" Content="Re-Run Diagnostics" Command="{Binding RunProseAnalysisCommand}" FontSize="11.5" Padding="12,6" VerticalAlignment="Center" />
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+              <ComboBox ItemsSource="{x:Static vm:AuthorStudioViewModel.ProseScopeOptions}" SelectedItem="{Binding SelectedProseScope}" Width="144" MinHeight="28" FontSize="11" />
+              <ComboBox ItemsSource="{x:Static vm:AuthorStudioViewModel.ProseCategoryOptions}" SelectedItem="{Binding SelectedProseCategory}" Width="108" MinHeight="28" FontSize="11" />
+              <Button Classes="primary" Content="Re-Run" Command="{Binding RunProseAnalysisCommand}" FontSize="11.5" Padding="12,5" />
+            </StackPanel>
           </Grid>
 
-          <!-- Sentence-Length Pacing Graph -->
-          <Border Height="148" CornerRadius="8" ClipToBounds="True" BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1">
-            <writerControls:PacingChartControl Points="{Binding PacingPoints}" />
+          <!-- KPI Summary Metric Cards -->
+          <UniformGrid Columns="8">
+            <Border Background="{DynamicResource FolioChromeBg}" BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1" CornerRadius="7" Padding="10,7" Margin="0,0,6,0">
+              <StackPanel><TextBlock Text="READABILITY" FontSize="8.5" FontWeight="Bold" Foreground="{DynamicResource FolioTextMuted}" /><TextBlock Text="{Binding KpiGrade}" FontSize="13.5" FontWeight="SemiBold" Foreground="#2DD4BF" /></StackPanel>
+            </Border>
+            <Border Background="{DynamicResource FolioChromeBg}" BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1" CornerRadius="7" Padding="10,7" Margin="0,0,6,0">
+              <StackPanel><TextBlock Text="GLUE INDEX" FontSize="8.5" FontWeight="Bold" Foreground="{DynamicResource FolioTextMuted}" /><TextBlock Text="{Binding KpiGlue}" FontSize="13.5" FontWeight="SemiBold" Foreground="#F59E0B" /></StackPanel>
+            </Border>
+            <Border Background="{DynamicResource FolioChromeBg}" BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1" CornerRadius="7" Padding="10,7" Margin="0,0,6,0">
+              <StackPanel><TextBlock Text="DIALOGUE" FontSize="8.5" FontWeight="Bold" Foreground="{DynamicResource FolioTextMuted}" /><TextBlock Text="{Binding KpiDialogue}" FontSize="13.5" FontWeight="SemiBold" Foreground="#60A5FA" /></StackPanel>
+            </Border>
+            <Border Background="{DynamicResource FolioChromeBg}" BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1" CornerRadius="7" Padding="10,7" Margin="0,0,6,0">
+              <StackPanel><TextBlock Text="PASSIVE" FontSize="8.5" FontWeight="Bold" Foreground="{DynamicResource FolioTextMuted}" /><TextBlock Text="{Binding KpiPassive}" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource FolioTextPrimary}" /></StackPanel>
+            </Border>
+            <Border Background="{DynamicResource FolioChromeBg}" BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1" CornerRadius="7" Padding="10,7" Margin="0,0,6,0">
+              <StackPanel><TextBlock Text="ADVERBS" FontSize="8.5" FontWeight="Bold" Foreground="{DynamicResource FolioTextMuted}" /><TextBlock Text="{Binding KpiAdverbs}" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource FolioTextPrimary}" /></StackPanel>
+            </Border>
+            <Border Background="{DynamicResource FolioChromeBg}" BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1" CornerRadius="7" Padding="10,7" Margin="0,0,6,0">
+              <StackPanel><TextBlock Text="FILTERS" FontSize="8.5" FontWeight="Bold" Foreground="{DynamicResource FolioTextMuted}" /><TextBlock Text="{Binding KpiFilter}" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource FolioTextPrimary}" /></StackPanel>
+            </Border>
+            <Border Background="{DynamicResource FolioChromeBg}" BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1" CornerRadius="7" Padding="10,7" Margin="0,0,6,0">
+              <StackPanel><TextBlock Text="ECHOES" FontSize="8.5" FontWeight="Bold" Foreground="{DynamicResource FolioTextMuted}" /><TextBlock Text="{Binding KpiEchoes}" FontSize="13.5" FontWeight="SemiBold" Foreground="#A78BFA" /></StackPanel>
+            </Border>
+            <Border Background="{DynamicResource FolioChromeBg}" BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1" CornerRadius="7" Padding="10,7">
+              <StackPanel><TextBlock Text="LONG SENT." FontSize="8.5" FontWeight="Bold" Foreground="{DynamicResource FolioTextMuted}" /><TextBlock Text="{Binding KpiHard}" FontSize="13.5" FontWeight="SemiBold" Foreground="#F87171" /></StackPanel>
+            </Border>
+          </UniformGrid>
+
+          <!-- Interactive Sentence-Length Pacing Graph -->
+          <Border Height="156" CornerRadius="8" ClipToBounds="True" BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1">
+            <writerControls:PacingChartControl Points="{Binding PacingPoints}" PointClicked="OnPacingPointClicked" />
           </Border>
 
           <!-- Top Overused Words -->
@@ -473,89 +673,132 @@
             </StackPanel>
           </Border>
 
-          <!-- Detailed Editorial Issues Feed -->
+          <!-- Clickable Editorial Issues Feed (click any issue to open scene in Draft) -->
           <ItemsControl ItemsSource="{Binding ProseIssues}">
             <ItemsControl.ItemTemplate>
               <DataTemplate x:DataType="author:ProseIssue">
-                <Border Background="{DynamicResource FolioChromeBg}" BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="12,8" Margin="0,0,0,6">
-                  <Grid ColumnDefinitions="92,*,Auto" ColumnSpacing="10">
-                    <Border Grid.Column="0" Background="{DynamicResource FolioSurfaceBg}" CornerRadius="4" Padding="6,2" VerticalAlignment="Top">
-                      <TextBlock Text="{Binding Badge}" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" Foreground="#F59E0B" />
-                    </Border>
-                    <StackPanel Grid.Column="1" Spacing="2">
-                      <TextBlock Text="{Binding Excerpt}" FontSize="12" FontWeight="Medium" TextWrapping="Wrap" Foreground="{DynamicResource FolioTextPrimary}" />
-                      <TextBlock Text="{Binding Advice}" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource FolioTextSecondary}" />
-                    </StackPanel>
-                    <TextBlock Grid.Column="2" Text="{Binding SceneTitle}" FontSize="10.5" Foreground="{DynamicResource FolioTextMuted}" VerticalAlignment="Top" />
-                  </Grid>
-                </Border>
+                <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="0" Margin="0,0,0,6" Click="OnProseIssueClicked" Tag="{Binding SceneId}">
+                  <Border Background="{DynamicResource FolioChromeBg}" BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="12,8">
+                    <Grid ColumnDefinitions="92,*,Auto" ColumnSpacing="10">
+                      <Border Grid.Column="0" Background="{DynamicResource FolioSurfaceBg}" CornerRadius="4" Padding="6,2" VerticalAlignment="Top">
+                        <TextBlock Text="{Binding Badge}" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" Foreground="#F59E0B" />
+                      </Border>
+                      <StackPanel Grid.Column="1" Spacing="2">
+                        <TextBlock Text="{Binding Excerpt}" FontSize="12" FontWeight="Medium" TextWrapping="Wrap" Foreground="{DynamicResource FolioTextPrimary}" />
+                        <TextBlock Text="{Binding Advice}" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource FolioTextSecondary}" />
+                      </StackPanel>
+                      <TextBlock Grid.Column="2" Text="{Binding SceneTitle, StringFormat='↗ {0}'}" FontSize="10.5" Foreground="{DynamicResource FolioAccentBrush}" VerticalAlignment="Top" />
+                    </Grid>
+                  </Border>
+                </Button>
               </DataTemplate>
             </ItemsControl.ItemTemplate>
           </ItemsControl>
         </StackPanel>
       </ScrollViewer>
 
-      <!-- 6. 1-CLICK BOOK COMPILE STUDIO (Atticus / Vellum Class) -->
+      <!-- 6. 1-CLICK BOOK COMPILE STUDIO (Atticus / Vellum Class + Front/Back Matter + Cover Image) -->
       <ScrollViewer IsVisible="{Binding IsCompileTab}" Background="{DynamicResource FolioCanvasBg}" Padding="24">
-        <Grid ColumnDefinitions="*,340" ColumnSpacing="20" MaxWidth="1040">
+        <Grid ColumnDefinitions="*,340" ColumnSpacing="20" MaxWidth="1060">
           <Border Grid.Column="0" Background="{DynamicResource FolioChromeBg}" BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1" CornerRadius="10" Padding="20">
-            <StackPanel Spacing="12">
-              <TextBlock Text="Book Metadata &amp; Interior Typesetting" FontSize="17" FontWeight="SemiBold" Foreground="{DynamicResource FolioTextPrimary}" />
+            <StackPanel Spacing="10">
+              <TextBlock Text="Book Metadata, Front/Back Matter &amp; Interior Typesetting" FontSize="16.5" FontWeight="SemiBold" Foreground="{DynamicResource FolioTextPrimary}" />
               <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
-                <StackPanel Grid.Column="0" Spacing="3">
-                  <TextBlock Text="Book Title" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" />
+                <StackPanel Grid.Column="0" Spacing="2">
+                  <TextBlock Text="Book Title" FontSize="10.5" Foreground="{DynamicResource FolioTextMuted}" />
                   <TextBox Classes="compact" Text="{Binding CompileTitle}" />
                 </StackPanel>
-                <StackPanel Grid.Column="1" Spacing="3">
-                  <TextBlock Text="Subtitle" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" />
+                <StackPanel Grid.Column="1" Spacing="2">
+                  <TextBlock Text="Subtitle" FontSize="10.5" Foreground="{DynamicResource FolioTextMuted}" />
                   <TextBox Classes="compact" Text="{Binding CompileSubtitle}" />
                 </StackPanel>
               </Grid>
               <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
-                <StackPanel Grid.Column="0" Spacing="3">
-                  <TextBlock Text="Author Name" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" />
+                <StackPanel Grid.Column="0" Spacing="2">
+                  <TextBlock Text="Author Name" FontSize="10.5" Foreground="{DynamicResource FolioTextMuted}" />
                   <TextBox Classes="compact" Text="{Binding CompileAuthor}" />
                 </StackPanel>
-                <StackPanel Grid.Column="1" Spacing="3">
-                  <TextBlock Text="Publisher / Imprint" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" />
+                <StackPanel Grid.Column="1" Spacing="2">
+                  <TextBlock Text="Publisher / Imprint" FontSize="10.5" Foreground="{DynamicResource FolioTextMuted}" />
                   <TextBox Classes="compact" Text="{Binding CompilePublisher}" />
                 </StackPanel>
               </Grid>
-              <Grid ColumnDefinitions="*,*,*" ColumnSpacing="10">
-                <StackPanel Grid.Column="0" Spacing="3">
-                  <TextBlock Text="Book Theme" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" />
+              <Grid ColumnDefinitions="*,*,80,70" ColumnSpacing="8">
+                <StackPanel Grid.Column="0" Spacing="2">
+                  <TextBlock Text="Book Theme" FontSize="10.5" Foreground="{DynamicResource FolioTextMuted}" />
                   <ComboBox ItemsSource="{x:Static vm:AuthorStudioViewModel.CompileThemeOptions}" SelectedItem="{Binding CompileTheme}" HorizontalAlignment="Stretch" MinHeight="28" />
                 </StackPanel>
-                <StackPanel Grid.Column="1" Spacing="3">
-                  <TextBlock Text="Print Trim Size" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" />
+                <StackPanel Grid.Column="1" Spacing="2">
+                  <TextBlock Text="Print Trim Size" FontSize="10.5" Foreground="{DynamicResource FolioTextMuted}" />
                   <ComboBox ItemsSource="{x:Static vm:AuthorStudioViewModel.TrimSizeOptions}" SelectedItem="{Binding CompileTrimSize}" HorizontalAlignment="Stretch" MinHeight="28" />
                 </StackPanel>
-                <StackPanel Grid.Column="2" Spacing="3">
-                  <TextBlock Text="ISBN (Optional)" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" />
-                  <TextBox Classes="compact" Text="{Binding CompileIsbn}" Watermark="978-..." />
+                <StackPanel Grid.Column="2" Spacing="2">
+                  <TextBlock Text="Copyright" FontSize="10.5" Foreground="{DynamicResource FolioTextMuted}" />
+                  <TextBox Classes="compact" Text="{Binding CompileCopyrightYear}" Watermark="2026" />
+                </StackPanel>
+                <StackPanel Grid.Column="3" Spacing="2">
+                  <TextBlock Text="Lang" FontSize="10.5" Foreground="{DynamicResource FolioTextMuted}" />
+                  <TextBox Classes="compact" Text="{Binding CompileLanguage}" Watermark="en" />
                 </StackPanel>
               </Grid>
-              <StackPanel Spacing="3">
-                <TextBlock Text="Dedication" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" />
-                <TextBox Classes="compact" Text="{Binding CompileDedication}" Watermark="Optional dedication page text..." />
+              <Grid ColumnDefinitions="*,140,*" ColumnSpacing="8">
+                <StackPanel Grid.Column="0" Spacing="2">
+                  <TextBlock Text="ISBN (Optional)" FontSize="10.5" Foreground="{DynamicResource FolioTextMuted}" />
+                  <TextBox Classes="compact" Text="{Binding CompileIsbn}" Watermark="978-..." />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Spacing="2">
+                  <TextBlock Text="Scene Break" FontSize="10.5" Foreground="{DynamicResource FolioTextMuted}" />
+                  <ComboBox ItemsSource="{x:Static vm:AuthorStudioViewModel.SceneBreakOptions}" SelectedItem="{Binding CompileSceneBreak}" HorizontalAlignment="Stretch" MinHeight="28" />
+                </StackPanel>
+                <StackPanel Grid.Column="2" Spacing="2">
+                  <TextBlock Text="Book Cover (EPUB &amp; Print PDF)" FontSize="10.5" Foreground="{DynamicResource FolioTextMuted}" />
+                  <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
+                    <TextBlock Grid.Column="0" Text="{Binding CoverImageLabel}" FontSize="10.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource FolioTextSecondary}" />
+                    <Button Grid.Column="1" Classes="toolbar" Content="Pick…" Command="{Binding PickCoverImageCommand}" FontSize="10.5" MinHeight="26" Padding="7,2" />
+                    <Button Grid.Column="2" Classes="toolbar" Content="×" IsVisible="{Binding HasCoverImage}" Command="{Binding ClearCoverImageCommand}" FontSize="10.5" Width="22" MinHeight="26" Padding="0" />
+                  </Grid>
+                </StackPanel>
+              </Grid>
+              <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+                <StackPanel Grid.Column="0" Spacing="2">
+                  <TextBlock Text="Dedication" FontSize="10.5" Foreground="{DynamicResource FolioTextMuted}" />
+                  <TextBox Classes="compact" Text="{Binding CompileDedication}" Watermark="Optional dedication..." />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Spacing="2">
+                  <TextBlock Text="Epigraph" FontSize="10.5" Foreground="{DynamicResource FolioTextMuted}" />
+                  <TextBox Classes="compact" Text="{Binding CompileEpigraph}" Watermark="Optional opening quote..." />
+                </StackPanel>
+              </Grid>
+              <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+                <StackPanel Grid.Column="0" Spacing="2">
+                  <TextBlock Text="Acknowledgements (Back Matter)" FontSize="10.5" Foreground="{DynamicResource FolioTextMuted}" />
+                  <TextBox Text="{Binding CompileAcknowledgements}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="48" FontSize="11" Watermark="Thank editors, readers, family..." />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Spacing="2">
+                  <TextBlock Text="About the Author (Back Matter)" FontSize="10.5" Foreground="{DynamicResource FolioTextMuted}" />
+                  <TextBox Text="{Binding CompileAboutAuthor}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="48" FontSize="11" Watermark="Short author biography..." />
+                </StackPanel>
+              </Grid>
+              <StackPanel Orientation="Horizontal" Spacing="18">
+                <CheckBox IsChecked="{Binding CompileDropCaps}" Content="Ornamental Drop Caps on Chapter Openers" FontSize="11.5" />
+                <CheckBox IsChecked="{Binding CompileIncludeToc}" Content="Include Table of Contents (EPUB &amp; Print PDF)" FontSize="11.5" />
               </StackPanel>
-              <CheckBox IsChecked="{Binding CompileDropCaps}" Content="Ornamental Drop Caps on Chapter Openers (EPUB &amp; Print PDF)" FontSize="11.5" />
             </StackPanel>
           </Border>
 
           <Border Grid.Column="1" Background="{DynamicResource FolioChromeBg}" BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1" CornerRadius="10" Padding="20">
-            <StackPanel Spacing="10">
+            <StackPanel Spacing="9">
               <TextBlock Text="1-CLICK COMPILE &amp; EXPORT" FontSize="10" FontWeight="Bold" LetterSpacing="0.9" Foreground="{DynamicResource FolioTextMuted}" />
               <Button Classes="primary" HorizontalAlignment="Stretch" Padding="14,10" Command="{Binding CompileEpubCommand}">
                 <StackPanel Spacing="1">
                   <TextBlock Text="Compile Ebook (.epub 3.0)" FontSize="13" FontWeight="SemiBold" />
-                  <TextBlock Text="Kindle KDP, Apple Books, Kobo compliant" FontSize="10.5" Opacity="0.85" />
+                  <TextBlock Text="Kindle KDP, Apple Books, Kobo + Cover &amp; TOC" FontSize="10.5" Opacity="0.85" />
                 </StackPanel>
               </Button>
               <Button Classes="toolbar" HorizontalAlignment="Stretch" Padding="14,10" BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1" Command="{Binding CompilePrintPdfCommand}">
                 <StackPanel Spacing="1">
                   <TextBlock Text="Compile Print Paperback (PDF)" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource FolioTextPrimary}" />
-                  <TextBlock Text="Mirrored gutter margins, running headers, trim sizes" FontSize="10.5" Foreground="{DynamicResource FolioTextMuted}" />
+                  <TextBlock Text="Mirrored gutters, TOC, cover, running headers" FontSize="10.5" Foreground="{DynamicResource FolioTextMuted}" />
                 </StackPanel>
               </Button>
               <Button Classes="toolbar" HorizontalAlignment="Stretch" Padding="14,10" BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1" Command="{Binding CompileShunnDocxCommand}">
@@ -564,8 +807,12 @@
                   <TextBlock Text="Standard Shunn format: 12pt Courier, double-spaced" FontSize="10.5" Foreground="{DynamicResource FolioTextMuted}" />
                 </StackPanel>
               </Button>
+              <UniformGrid Columns="2">
+                <Button Classes="toolbar" Content="Export .md…" Command="{Binding CompileMarkdownCommand}" FontSize="11" Padding="8,6" Margin="0,0,3,0" BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1" />
+                <Button Classes="toolbar" Content="Export .txt…" Command="{Binding CompilePlainTextCommand}" FontSize="11" Padding="8,6" Margin="3,0,0,0" BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1" />
+              </UniformGrid>
               <Button Classes="toolbar" HorizontalAlignment="Stretch" Padding="12,8" Command="{Binding SaveFbookCommand}" Content="Save Author Studio Project (.fbook)…" FontSize="11.5" />
-              <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" Margin="0,4" />
+              <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" Margin="0,3" />
               <TextBlock Text="{Binding CompileStatusText}" FontSize="11" TextWrapping="Wrap" Foreground="#2DD4BF" />
             </StackPanel>
           </Border>

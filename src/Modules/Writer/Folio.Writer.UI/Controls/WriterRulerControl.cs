@@ -1,12 +1,15 @@
 using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Media;
 
 namespace Folio.Writer.UI.Controls;
 
 /// <summary>
-/// Interactive MS Word-style horizontal page ruler displaying active margins and inch ticks.
+/// Interactive MS Word-style horizontal page ruler:
+/// - Drag left or right margin markers to resize document margins live
+/// - Click the printable track to toggle custom tab-stop markers
 /// </summary>
 public sealed class WriterRulerControl : Control
 {
@@ -16,9 +19,20 @@ public sealed class WriterRulerControl : Control
     public static readonly StyledProperty<double> MarginPixelsProperty =
         AvaloniaProperty.Register<WriterRulerControl, double>(nameof(MarginPixels), 75.0);
 
+    private readonly List<double> _tabStops = [];
+    private int _dragMode; // 0 = none, 1 = left margin, 2 = right margin
+    private double _dragMarginPx;
+
+    public event EventHandler<double>? MarginPointsCommitted;
+
     static WriterRulerControl()
     {
         AffectsRender<WriterRulerControl>(PageWidthProperty, MarginPixelsProperty);
+    }
+
+    public WriterRulerControl()
+    {
+        Cursor = new Cursor(StandardCursorType.Arrow);
     }
 
     public double PageWidth
@@ -33,6 +47,74 @@ public sealed class WriterRulerControl : Control
         set => SetValue(MarginPixelsProperty, value);
     }
 
+    protected override void OnPointerPressed(PointerPressedEventArgs e)
+    {
+        base.OnPointerPressed(e);
+        var pos = e.GetPosition(this);
+        var w = Bounds.Width;
+        if (w < 60) return;
+
+        var m = Math.Clamp(MarginPixels, 24, w * 0.35);
+        if (Math.Abs(pos.X - m) <= 10)
+        {
+            _dragMode = 1;
+            _dragMarginPx = m;
+            e.Pointer.Capture(this);
+            e.Handled = true;
+            return;
+        }
+        if (Math.Abs(pos.X - (w - m)) <= 10)
+        {
+            _dragMode = 2;
+            _dragMarginPx = m;
+            e.Pointer.Capture(this);
+            e.Handled = true;
+            return;
+        }
+
+        // Click inside printable track toggles a custom tab stop
+        if (pos.X > m + 12 && pos.X < w - m - 12)
+        {
+            var snapped = Math.Round((pos.X - m) / 12.0) * 12.0;
+            var existing = _tabStops.FindIndex(t => Math.Abs(t - snapped) < 8);
+            if (existing >= 0) _tabStops.RemoveAt(existing);
+            else _tabStops.Add(snapped);
+            InvalidateVisual();
+            e.Handled = true;
+        }
+    }
+
+    protected override void OnPointerMoved(PointerEventArgs e)
+    {
+        base.OnPointerMoved(e);
+        var pos = e.GetPosition(this);
+        var w = Bounds.Width;
+        var m = Math.Clamp(_dragMode != 0 ? _dragMarginPx : MarginPixels, 24, w * 0.35);
+
+        if (_dragMode == 0)
+        {
+            var nearHandle = Math.Abs(pos.X - m) <= 10 || Math.Abs(pos.X - (w - m)) <= 10;
+            Cursor = new Cursor(nearHandle ? StandardCursorType.SizeWestEast : StandardCursorType.Arrow);
+            return;
+        }
+
+        var nextPx = _dragMode == 1 ? pos.X : (w - pos.X);
+        _dragMarginPx = Math.Clamp(nextPx, 32.0, Math.Min(192.0, w * 0.32));
+        InvalidateVisual();
+        e.Handled = true;
+    }
+
+    protected override void OnPointerReleased(PointerReleasedEventArgs e)
+    {
+        base.OnPointerReleased(e);
+        if (_dragMode == 0) return;
+        _dragMode = 0;
+        e.Pointer.Capture(null);
+        var pts = Math.Round(_dragMarginPx * (72.0 / 96.0), 1);
+        MarginPointsCommitted?.Invoke(this, pts);
+        e.Handled = true;
+    }
+
     public override void Render(DrawingContext context)
     {
         base.Render(context);
@@ -44,14 +126,14 @@ public sealed class WriterRulerControl : Control
         var activeBg = new SolidColorBrush(Color.FromRgb(35, 41, 52));
         var tickPen = new Pen(new SolidColorBrush(Color.FromRgb(100, 116, 139)), 1);
         var accentBrush = new SolidColorBrush(Color.FromRgb(99, 102, 241));
+        var tabBrush = new SolidColorBrush(Color.FromRgb(45, 212, 191));
         var labelBrush = new SolidColorBrush(Color.FromRgb(148, 163, 184));
         var tf = new Typeface("Segoe UI");
 
-        var m = Math.Clamp(MarginPixels, 12, w * 0.35);
+        var m = Math.Clamp(_dragMode != 0 ? _dragMarginPx : MarginPixels, 24, w * 0.35);
         context.FillRectangle(marginBg, new Rect(0, 0, w, h));
         context.FillRectangle(activeBg, new Rect(m, 0, Math.Max(0, w - 2 * m), h));
 
-        // 96 px = 1 inch ticks from left margin
         const double pxPerInch = 96.0;
         var printable = Math.Max(0, w - 2 * m);
         var inches = (int)Math.Ceiling(printable / pxPerInch);
@@ -70,8 +152,17 @@ public sealed class WriterRulerControl : Control
                 context.DrawLine(tickPen, new Point(half, h - 4), new Point(half, h));
         }
 
-        // Left & right margin triangle markers
-        context.FillRectangle(accentBrush, new Rect(m - 3, h - 5, 6, 5));
-        context.FillRectangle(accentBrush, new Rect(w - m - 3, h - 5, 6, 5));
+        // Custom Tab Stop 'L' markers
+        foreach (var ts in _tabStops)
+        {
+            var tx = m + ts;
+            if (tx >= w - m) continue;
+            context.FillRectangle(tabBrush, new Rect(tx - 1, h - 7, 2, 7));
+            context.FillRectangle(tabBrush, new Rect(tx - 1, h - 2, 5, 2));
+        }
+
+        // Interactive draggable left & right margin handles
+        context.FillRectangle(accentBrush, new Rect(m - 4, h - 7, 8, 7));
+        context.FillRectangle(accentBrush, new Rect(w - m - 4, h - 7, 8, 7));
     }
 }
