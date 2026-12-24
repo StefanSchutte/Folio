@@ -188,11 +188,14 @@ public static class PdfProTools
         File.Move(tmp, fullDest, overwrite: true);
     }
 
+    public static void EnsureFontsRegistered() => IO.SystemFontResolver.EnsureRegistered();
+
     /// <summary>
     /// Computes a SHA-256 cryptographic digest of the source PDF and appends a signed Integrity Audit Certificate page.
     /// </summary>
     public static string ExportWithIntegritySeal(string sourcePath, string destinationPath, string signerName)
     {
+        IO.SystemFontResolver.EnsureRegistered();
         var bytes = File.ReadAllBytes(sourcePath);
         var sha256 = Convert.ToHexString(SHA256.HashData(bytes));
         var timestamp = DateTimeOffset.UtcNow.ToString("yyyy-MM-dd HH:mm:ss 'UTC'", CultureInfo.InvariantCulture);

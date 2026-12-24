@@ -13,6 +13,7 @@ public sealed class PdfV8ParityTests : IDisposable
     [Fact]
     public async Task Preflight_PiiPresets_FormCreator_And_IntegritySeal_WorkEndToEnd()
     {
+        PdfProTools.EnsureFontsRegistered();
         Directory.CreateDirectory(_tempDir);
         var srcPdf = Path.Combine(_tempDir, "contract.pdf");
         using (var doc = new PdfDocument())
