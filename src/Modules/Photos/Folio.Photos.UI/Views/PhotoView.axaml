@@ -53,6 +53,9 @@
           <Button Classes="toolbar" Command="{Binding AutoEnhanceCommand}" Padding="7,4" ToolTip.Tip="Auto-Enhance Exposure, Contrast &amp; Crispness">
             <TextBlock Text="Auto" FontSize="11.5" FontWeight="SemiBold" />
           </Button>
+          <Button Classes="toolbar" Command="{Binding CaptureScreenCommand}" Padding="7,4" ToolTip.Tip="1-Click Capture Primary Screen into Markup Editor">
+            <TextBlock Text="Capture" FontSize="11" />
+          </Button>
           <Button Classes="toolbar" Classes.active="{Binding IsCompareMode}" Command="{Binding ToggleCompareCommand}" Padding="7,4" ToolTip.Tip="Before / After Split Compare">
             <StackPanel Orientation="Horizontal" Spacing="4">
               <uiControls:FolioIcon Data="{StaticResource IconColumns}" Size="13" />
@@ -400,6 +403,47 @@
                   <ToggleButton IsChecked="{Binding Grayscale}" Content="Gray" FontSize="10.5" MinHeight="24" Padding="4,2" Margin="0,0,3,0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
                   <ToggleButton IsChecked="{Binding Sepia}" Content="Sepia" FontSize="10.5" MinHeight="24" Padding="4,2" Margin="1.5,0,1.5,0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
                   <ToggleButton IsChecked="{Binding Invert}" Content="Invert" FontSize="10.5" MinHeight="24" Padding="4,2" Margin="3,0,0,0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                </UniformGrid>
+              </StackPanel>
+
+              <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
+
+              <!-- Tone Curve, Clarity & Split Toning -->
+              <StackPanel Spacing="6">
+                <TextBlock Text="TONE CURVE &amp; CLARITY" FontSize="9.5" FontWeight="SemiBold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+                <Grid ColumnDefinitions="56,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto" ColumnSpacing="6">
+                  <TextBlock Grid.Row="0" Grid.Column="0" Text="Shadows" FontSize="10.5" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
+                  <Slider Grid.Row="0" Grid.Column="1" Minimum="-40" Maximum="40" Value="{Binding CurveShadows}" />
+                  <TextBlock Grid.Row="1" Grid.Column="0" Text="Midtones" FontSize="10.5" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
+                  <Slider Grid.Row="1" Grid.Column="1" Minimum="-40" Maximum="40" Value="{Binding CurveMidtones}" />
+                  <TextBlock Grid.Row="2" Grid.Column="0" Text="Highlights" FontSize="10.5" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
+                  <Slider Grid.Row="2" Grid.Column="1" Minimum="-40" Maximum="40" Value="{Binding CurveHighlights}" />
+                  <TextBlock Grid.Row="3" Grid.Column="0" Text="Clarity" FontSize="10.5" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
+                  <Slider Grid.Row="3" Grid.Column="1" Minimum="-100" Maximum="100" Value="{Binding Clarity}" />
+                  <TextBlock Grid.Row="4" Grid.Column="0" Text="Split Tone" FontSize="10.5" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
+                  <Slider Grid.Row="4" Grid.Column="1" Minimum="0" Maximum="100" Value="{Binding SplitToneStrength}" />
+                </Grid>
+              </StackPanel>
+
+              <!-- 8-Channel HSL Color Mixer -->
+              <StackPanel Spacing="6">
+                <TextBlock Text="8-CHANNEL HSL MIXER" FontSize="9.5" FontWeight="SemiBold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+                <ComboBox ItemsSource="{Binding HslChannelNames}" SelectedIndex="{Binding SelectedHslChannel}" FontSize="11" HorizontalAlignment="Stretch" />
+                <Grid ColumnDefinitions="42,*" RowDefinitions="Auto,Auto" ColumnSpacing="6">
+                  <TextBlock Grid.Row="0" Grid.Column="0" Text="Sat" FontSize="10.5" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
+                  <Slider Grid.Row="0" Grid.Column="1" Minimum="-100" Maximum="100" Value="{Binding HslChannelSat}" />
+                  <TextBlock Grid.Row="1" Grid.Column="0" Text="Lum" FontSize="10.5" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
+                  <Slider Grid.Row="1" Grid.Column="1" Minimum="-100" Maximum="100" Value="{Binding HslChannelLum}" />
+                </Grid>
+              </StackPanel>
+
+              <!-- Edit Recipes (.fpreset) -->
+              <StackPanel Spacing="5">
+                <TextBlock Text="EDIT RECIPES" FontSize="9.5" FontWeight="SemiBold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+                <UniformGrid Columns="3">
+                  <Button Classes="toolbar" Command="{Binding CopyRecipeCommand}" Content="Copy" FontSize="10.5" Margin="0,0,2,0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  <Button Classes="toolbar" Command="{Binding PasteRecipeCommand}" Content="Paste" FontSize="10.5" Margin="2,0,2,0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  <Button Classes="toolbar" Command="{Binding SaveRecipePresetCommand}" Content="Save…" FontSize="10.5" Margin="2,0,0,0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
                 </UniformGrid>
               </StackPanel>
 

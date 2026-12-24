@@ -174,6 +174,18 @@ public partial class WriterView : UserControl
             ViewModel?.JumpToCommentBlock(blockId);
     }
 
+    private void OnOutlineMoveUpClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string blockId })
+            ViewModel?.MoveOutlineSection(blockId, moveUp: true);
+    }
+
+    private void OnOutlineMoveDownClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string blockId })
+            ViewModel?.MoveOutlineSection(blockId, moveUp: false);
+    }
+
     private void OnResolveCommentClicked(object? sender, RoutedEventArgs e)
     {
         if (sender is Button { Tag: string id })

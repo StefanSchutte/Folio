@@ -48,6 +48,14 @@
                   <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding AddShapeCommand}" CommandParameter="Arrow" Content="Arrow" FontSize="11.5" />
                   <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding AddShapeCommand}" CommandParameter="Triangle" Content="Triangle" FontSize="11.5" />
                   <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding AddShapeCommand}" CommandParameter="Callout" Content="Speech Callout" FontSize="11.5" />
+                  <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" Margin="2,4" />
+                  <TextBlock Text="SMARTART DIAGRAMS" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Margin="4,0,0,4" Foreground="{DynamicResource FolioTextMuted}" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding InsertSmartArtCommand}" CommandParameter="Process" Content="Process Flow (4 Steps)" FontSize="11.5" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding InsertSmartArtCommand}" CommandParameter="Timeline" Content="Milestone Timeline" FontSize="11.5" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding InsertSmartArtCommand}" CommandParameter="Funnel" Content="Conversion Funnel" FontSize="11.5" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding InsertSmartArtCommand}" CommandParameter="OrgChart" Content="Org Chart Hierarchy" FontSize="11.5" />
+                  <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" Margin="2,4" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding ApplySlideMasterCommand}" Content="Apply Slide Master to Deck" FontSize="11.5" />
                 </StackPanel>
               </Flyout>
             </Button.Flyout>

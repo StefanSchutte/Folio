@@ -565,6 +565,34 @@ public sealed class PhotoDocumentSession : IDocumentSession
         StateChanged?.Invoke(this, EventArgs.Empty);
     }
 
+    public void ReplaceWithBitmap(SKBitmap newBitmap)
+    {
+        lock (_gate)
+        {
+            if (_disposed) { newBitmap.Dispose(); return; }
+            _source.Dispose();
+            _rendered.Dispose();
+            foreach (var b in _undoBitmaps) b.Dispose();
+            _undoBitmaps.Clear();
+            CommandHistory.Clear();
+            _source = newBitmap;
+            _rendered = PhotoProcessor.CloneBitmap(newBitmap);
+            _filePath = null;
+            _fileSizeBytes = 0;
+            _exif = new Dictionary<string, string>();
+            _rotationDegrees = 0;
+            _flipH = false;
+            _flipV = false;
+            _adjustments = PhotoAdjustments.Identity;
+            _markups = [];
+            _mutationVersion = 1;
+            _cleanMutationVersion = 0;
+            _hasUncommittedPreview = false;
+        }
+        ImageChanged?.Invoke(this, EventArgs.Empty);
+        StateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
     public Task LoadFileAsync(string filePath, CancellationToken cancellationToken = default)
     {
         return Task.Run(() =>

@@ -53,10 +53,39 @@ public enum WriterMarginPreset
     Wide
 }
 
+public enum WriterTableBorderPreset
+{
+    All,
+    Outer,
+    HeaderOnly,
+    None
+}
+
+public sealed record WriterCitation(
+    string Id,
+    int Number,
+    string Author,
+    string Title,
+    string Year,
+    string? Url = null)
+{
+    public string Formatted => string.IsNullOrWhiteSpace(Url)
+        ? $"[{Number}] {Author} ({Year}). {Title}."
+        : $"[{Number}] {Author} ({Year}). {Title}. {Url}";
+}
+
+public sealed record WriterReadabilityReport(
+    double FleschReadingEase,
+    string GradeLabel,
+    int Sentences,
+    double AvgWordsPerSentence,
+    IReadOnlyList<string> RepeatedWords);
+
 public sealed record WriterPageSetup(
     WriterPaperSize PaperSize = WriterPaperSize.A4,
     bool Landscape = false,
-    WriterMarginPreset Margins = WriterMarginPreset.Normal)
+    WriterMarginPreset Margins = WriterMarginPreset.Normal,
+    int ColumnCount = 1)
 {
     public double WidthPoints
     {
@@ -140,6 +169,9 @@ public sealed class WriterBlock
     public List<List<string>> TableRows { get; set; } = [];
     public bool TableHasHeaderRow { get; set; } = true;
     public string TableHeaderFillHex { get; set; } = "#F1F5F9";
+    public WriterTableBorderPreset TableBorderPreset { get; set; } = WriterTableBorderPreset.All;
+    public bool TableStripedRows { get; set; } = true;
+    public string? BookmarkName { get; set; }
     public byte[]? ImageBytes { get; set; }
     public double ImageWidthPercent { get; set; } = 80.0;
     public string ImageCaption { get; set; } = string.Empty;
@@ -569,6 +601,9 @@ public sealed class WriterBlock
             TableRows = TableRows.Select(r => new List<string>(r)).ToList(),
             TableHasHeaderRow = TableHasHeaderRow,
             TableHeaderFillHex = TableHeaderFillHex,
+            TableBorderPreset = TableBorderPreset,
+            TableStripedRows = TableStripedRows,
+            BookmarkName = BookmarkName,
             ImageBytes = ImageBytes is not null ? (byte[])ImageBytes.Clone() : null,
             ImageWidthPercent = ImageWidthPercent,
             ImageCaption = ImageCaption,
@@ -585,13 +620,201 @@ public sealed class WriterDocumentModel
     public bool ShowPageNumbers { get; set; } = true;
     public double LineSpacing { get; set; } = 1.45;
     public bool TrackChangesEnabled { get; set; }
+    public bool IsReadOnlyProtected { get; set; }
+    public string WatermarkText { get; set; } = string.Empty;
     public WriterPageSetup PageSetup { get; set; } = new();
     public List<WriterBlock> Blocks { get; } = [];
     public List<WriterComment> Comments { get; } = [];
     public List<WriterFootnote> Footnotes { get; } = [];
+    public List<WriterCitation> Citations { get; } = [];
 
     public int AcceptAllRevisions() => Blocks.Sum(b => b.AcceptAllRevisions());
     public int RejectAllRevisions() => Blocks.Sum(b => b.RejectAllRevisions());
+
+    /// <summary>
+    /// Evaluates simple Word-style table formulas (=SUM(ABOVE), =AVERAGE(ABOVE), =COUNT(ABOVE), =MIN(ABOVE), =MAX(ABOVE), =SUM(LEFT)).
+    /// </summary>
+    public static int EvaluateTableFormulas(WriterBlock table)
+    {
+        if (table.Kind != WriterBlockKind.Table || table.TableRows.Count == 0)
+            return 0;
+
+        var evaluated = 0;
+        for (var r = 0; r < table.TableRows.Count; r++)
+        {
+            var row = table.TableRows[r];
+            for (var c = 0; c < row.Count; c++)
+            {
+                var raw = (row[c] ?? string.Empty).Trim();
+                if (!raw.StartsWith('=')) continue;
+                var upper = raw.ToUpperInvariant().Replace(" ", "", StringComparison.Ordinal);
+
+                List<double>? values = null;
+                string? fn = null;
+                if (upper.EndsWith("(ABOVE)", StringComparison.Ordinal))
+                {
+                    fn = upper[1..^7];
+                    values = [];
+                    for (var pr = 0; pr < r; pr++)
+                    {
+                        if (c < table.TableRows[pr].Count && TryParseTableNumber(table.TableRows[pr][c], out var num))
+                            values.Add(num);
+                    }
+                }
+                else if (upper.EndsWith("(LEFT)", StringComparison.Ordinal))
+                {
+                    fn = upper[1..^6];
+                    values = [];
+                    for (var pc = 0; pc < c; pc++)
+                    {
+                        if (TryParseTableNumber(row[pc], out var num))
+                            values.Add(num);
+                    }
+                }
+
+                if (values is null || fn is null) continue;
+                double? result = fn switch
+                {
+                    "SUM" => values.Sum(),
+                    "AVERAGE" or "AVG" => values.Count > 0 ? values.Average() : 0,
+                    "COUNT" => values.Count,
+                    "MIN" => values.Count > 0 ? values.Min() : 0,
+                    "MAX" => values.Count > 0 ? values.Max() : 0,
+                    _ => null
+                };
+                if (result is { } val)
+                {
+                    row[c] = val == Math.Truncate(val)
+                        ? ((long)val).ToString(System.Globalization.CultureInfo.InvariantCulture)
+                        : val.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+                    evaluated++;
+                }
+            }
+        }
+        return evaluated;
+    }
+
+    private static bool TryParseTableNumber(string? text, out double value)
+    {
+        value = 0;
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        var clean = text.Trim().Replace("$", "", StringComparison.Ordinal).Replace(",", "", StringComparison.Ordinal).TrimEnd('%');
+        return double.TryParse(clean, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out value);
+    }
+
+    /// <summary>
+    /// Moves a heading and its child blocks up or down past the adjacent sibling section.
+    /// </summary>
+    public bool MoveHeadingSection(string headingBlockId, bool moveUp)
+    {
+        var idx = Blocks.FindIndex(b => string.Equals(b.Id, headingBlockId, StringComparison.Ordinal));
+        if (idx < 0) return false;
+        var level = HeadingRank(Blocks[idx].Kind);
+        if (level == 0) return false;
+
+        var end = idx + 1;
+        while (end < Blocks.Count && (HeadingRank(Blocks[end].Kind) == 0 || HeadingRank(Blocks[end].Kind) > level))
+            end++;
+
+        var section = Blocks.GetRange(idx, end - idx);
+        if (moveUp)
+        {
+            if (idx == 0) return false;
+            var prevStart = idx - 1;
+            while (prevStart > 0 && (HeadingRank(Blocks[prevStart].Kind) == 0 || HeadingRank(Blocks[prevStart].Kind) > level))
+                prevStart--;
+            Blocks.RemoveRange(idx, section.Count);
+            Blocks.InsertRange(prevStart, section);
+            return true;
+        }
+        else
+        {
+            if (end >= Blocks.Count) return false;
+            var nextEnd = end + 1;
+            while (nextEnd < Blocks.Count && (HeadingRank(Blocks[nextEnd].Kind) == 0 || HeadingRank(Blocks[nextEnd].Kind) > level))
+                nextEnd++;
+            var nextLen = nextEnd - end;
+            Blocks.RemoveRange(idx, section.Count);
+            Blocks.InsertRange(idx + nextLen, section);
+            return true;
+        }
+    }
+
+    private static int HeadingRank(WriterBlockKind kind) => kind switch
+    {
+        WriterBlockKind.Title => 1,
+        WriterBlockKind.Heading1 => 2,
+        WriterBlockKind.Heading2 => 3,
+        WriterBlockKind.Heading3 => 4,
+        _ => 0
+    };
+
+    /// <summary>
+    /// Computes Flesch Reading Ease, sentence statistics, and consecutive repeated-word alerts.
+    /// </summary>
+    public WriterReadabilityReport ComputeReadability()
+    {
+        var allText = string.Join("\n", Blocks
+            .Where(b => b.Kind is not (WriterBlockKind.Divider or WriterBlockKind.PageBreak or WriterBlockKind.Image or WriterBlockKind.Table))
+            .Select(b => b.Text));
+
+        var words = new List<string>();
+        var current = new System.Text.StringBuilder();
+        var sentences = 0;
+        foreach (var ch in allText)
+        {
+            if (char.IsLetterOrDigit(ch) || ch == '\'')
+            {
+                current.Append(ch);
+            }
+            else
+            {
+                if (current.Length > 0) { words.Add(current.ToString()); current.Clear(); }
+                if (ch is '.' or '!' or '?') sentences++;
+            }
+        }
+        if (current.Length > 0) words.Add(current.ToString());
+        sentences = Math.Max(1, sentences);
+
+        var repeated = new List<string>();
+        var syllables = 0;
+        for (var i = 0; i < words.Count; i++)
+        {
+            syllables += CountSyllables(words[i]);
+            if (i > 0 && words[i].Length >= 2 && string.Equals(words[i], words[i - 1], StringComparison.OrdinalIgnoreCase))
+                repeated.Add($"{words[i - 1]} {words[i]}");
+        }
+
+        var wordCount = Math.Max(1, words.Count);
+        var avgWps = (double)wordCount / sentences;
+        var avgSpw = (double)syllables / wordCount;
+        var flesch = Math.Clamp(206.835 - 1.015 * avgWps - 84.6 * avgSpw, 0, 100);
+        var grade = flesch switch
+        {
+            >= 80 => "Very Easy",
+            >= 65 => "Plain English",
+            >= 50 => "Standard",
+            >= 30 => "College / Technical",
+            _ => "Dense / Legal"
+        };
+        return new WriterReadabilityReport(Math.Round(flesch, 1), grade, sentences, Math.Round(avgWps, 1), repeated.Distinct(StringComparer.OrdinalIgnoreCase).Take(10).ToList());
+    }
+
+    private static int CountSyllables(string word)
+    {
+        var w = word.ToLowerInvariant().Trim('\'');
+        if (w.Length <= 3) return 1;
+        var count = 0;
+        var prevVowel = false;
+        foreach (var ch in w)
+        {
+            var isV = ch is 'a' or 'e' or 'i' or 'o' or 'u' or 'y';
+            if (isV && !prevVowel) count++;
+            prevVowel = isV;
+        }
+        if (w.EndsWith('e') && count > 1) count--;
+        return Math.Max(1, count);
+    }
 
     public WriterStats ComputeStats()
     {

@@ -155,6 +155,25 @@
                     <Button Classes="toolbar" Content="Fill Down" FontSize="10.5" Command="{Binding CleanColumnCommand}" CommandParameter="filldown" />
                   </UniformGrid>
                   <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
+                  <TextBlock Text="TABLE, GOAL SEEK &amp; AUDIT" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+                  <UniformGrid Columns="2">
+                    <Button Classes="toolbar" Content="Format as Table" FontSize="10.5" Command="{Binding FormatAsTableCommand}" />
+                    <Button Classes="toolbar" Content="Trace Formulas" FontSize="10.5" Command="{Binding TraceFormulaAuditCommand}" />
+                  </UniformGrid>
+                  <Grid ColumnDefinitions="*,58,Auto" ColumnSpacing="4">
+                    <TextBox Grid.Column="0" Classes="compact" Text="{Binding GoalSeekTarget}" Watermark="Target" />
+                    <TextBox Grid.Column="1" Classes="compact" Text="{Binding GoalSeekChangingCell}" Watermark="By B2" />
+                    <Button Grid.Column="2" Classes="primary" Content="Seek" FontSize="10.5" Padding="8,3" Command="{Binding RunGoalSeekCommand}" />
+                  </Grid>
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
+                    <TextBox Grid.Column="0" Classes="compact" Text="{Binding NewRangeName}" Watermark="Range name (TaxRate)" />
+                    <Button Grid.Column="1" Classes="toolbar" Content="Name Range" FontSize="10.5" Command="{Binding AddNamedRangeCommand}" />
+                  </Grid>
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
+                    <TextBox Grid.Column="0" Classes="compact" Text="{Binding ActiveCellNote}" Watermark="Cell note / comment..." />
+                    <Button Grid.Column="1" Classes="toolbar" Content="Save Note" FontSize="10.5" Command="{Binding SaveCellNoteCommand}" />
+                  </Grid>
+                  <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
                   <TextBlock Text="{Binding FilterColumnLabel, StringFormat='AUTOFILTER ({0})'}" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
                   <ScrollViewer MaxHeight="95" VerticalScrollBarVisibility="Auto">
                     <ItemsControl ItemsSource="{Binding FilterOptions}">

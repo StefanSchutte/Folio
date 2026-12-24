@@ -8,6 +8,9 @@ using Folio.Core;
 using Folio.Core.Abstractions;
 using Folio.Desktop.Services;
 using Folio.Desktop.Views;
+using Folio.Design.Core;
+using Folio.Design.Core.Services;
+using Folio.Design.UI;
 using Folio.Diff.Core;
 using Folio.Diff.Core.Services;
 using Folio.Diff.UI;
@@ -64,6 +67,7 @@ public partial class App : Application
             viewModel.NewSlidesFactory = sample => SlideDocumentModule.CreateNew(sample);
             viewModel.NewArchiveFactory = _ => ArchiveDocumentModule.CreateSample();
             viewModel.NewDiffFactory = sample => DiffDocumentModule.CreateNew(sample);
+            viewModel.NewDesignFactory = sample => DesignDocumentModule.CreateNew(sample);
             mainWindow.DataContext = viewModel;
             desktop.MainWindow = mainWindow;
 
@@ -92,6 +96,7 @@ public partial class App : Application
                 var openSampleSlides = false;
                 var openSampleArchive = false;
                 var openSampleDiff = false;
+                var openSampleDesign = false;
                 var openConvertHub = false;
                 for (var i = 0; i < desktop.Args.Length; i++)
                 {
@@ -133,6 +138,10 @@ public partial class App : Application
                     {
                         openSampleDiff = true;
                     }
+                    else if (string.Equals(arg, "--sample-design", StringComparison.OrdinalIgnoreCase))
+                    {
+                        openSampleDesign = true;
+                    }
                     else if (File.Exists(arg))
                     {
                         filesToOpen.Add(arg);
@@ -142,7 +151,7 @@ public partial class App : Application
                 if (openConvertHub)
                     viewModel.SelectHomeSection("Convert");
 
-                if (filesToOpen.Count > 0 || openSampleSheet || openSampleDoc || openSampleWriter || openSamplePhoto || openSampleSlides || openSampleArchive || openSampleDiff)
+                if (filesToOpen.Count > 0 || openSampleSheet || openSampleDoc || openSampleWriter || openSamplePhoto || openSampleSlides || openSampleArchive || openSampleDiff || openSampleDesign)
                 {
                     mainWindow.Opened += async (_, _) =>
                     {
@@ -160,6 +169,8 @@ public partial class App : Application
                             viewModel.OpenSampleArchive();
                         if (openSampleDiff)
                             viewModel.OpenSampleDiff();
+                        if (openSampleDesign)
+                            viewModel.OpenSampleDesign();
                         foreach (var file in filesToOpen)
                             await viewModel.OpenFileAsync(file);
                     };
@@ -205,5 +216,7 @@ public partial class App : Application
         services.AddFolioArchiveUI(sp => path => sp.GetRequiredService<MainWindowViewModel>().OpenFileAsync(path));
         services.AddFolioDiffCore();
         services.AddFolioDiffUI(sp => path => sp.GetRequiredService<MainWindowViewModel>().OpenFileAsync(path));
+        services.AddFolioDesignCore();
+        services.AddFolioDesignUI(sp => path => sp.GetRequiredService<MainWindowViewModel>().OpenFileAsync(path));
     }
 }

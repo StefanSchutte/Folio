@@ -12,10 +12,77 @@ public sealed class SheetModel
 {
     private readonly Dictionary<CellAddress, string> _raw = new();
     private readonly Dictionary<CellAddress, CellStyle> _styles = new();
+    private readonly Dictionary<CellAddress, string> _notes = new();
+    private readonly Dictionary<string, string> _namedRanges = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<CellAddress, FormulaExpr?> _asts = new();
     private readonly Dictionary<CellAddress, string?> _parseErrors = new();
     private readonly Dictionary<CellAddress, CellValue> _values = new();
     private readonly DependencyGraph _graph = new();
+
+    private static readonly System.Text.RegularExpressions.Regex NameTokenRegex = new(
+        "\"(?:[^\"]|\"\")*\"|(?<![A-Za-z0-9_!.])([A-Za-z_][A-Za-z0-9_]*)(?!\\s*\\()(?![A-Za-z0-9_!])",
+        System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    public IReadOnlyDictionary<string, string> NamedRanges => _namedRanges;
+
+    public void SetNamedRange(string name, string referenceA1)
+    {
+        if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(referenceA1)) return;
+        _namedRanges[name.Trim()] = referenceA1.Trim().ToUpperInvariant();
+        RebindAllFormulas();
+    }
+
+    public bool RemoveNamedRange(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name) || !_namedRanges.Remove(name.Trim())) return false;
+        RebindAllFormulas();
+        return true;
+    }
+
+    public string GetNote(CellAddress address) => _notes.TryGetValue(address, out var note) ? note : string.Empty;
+
+    public void SetNote(CellAddress address, string? note)
+    {
+        if (string.IsNullOrWhiteSpace(note)) _notes.Remove(address);
+        else _notes[address] = note.Trim();
+    }
+
+    public IEnumerable<KeyValuePair<CellAddress, string>> GetAllNotes() => _notes;
+
+    public IReadOnlyCollection<CellAddress> GetPrecedents(CellAddress address) => _graph.GetPrecedents(address);
+    public IReadOnlyCollection<CellAddress> GetDependents(CellAddress address) => _graph.GetDependents(address);
+
+    private string ExpandNamedRanges(string rawFormula)
+    {
+        if (_namedRanges.Count == 0 || string.IsNullOrEmpty(rawFormula) || !rawFormula.StartsWith('='))
+            return rawFormula;
+        return NameTokenRegex.Replace(rawFormula, m =>
+            m.Groups[1].Success && _namedRanges.TryGetValue(m.Groups[1].Value, out var target)
+                ? target
+                : m.Value);
+    }
+
+    private void RebindAllFormulas()
+    {
+        foreach (var (addr, raw) in _raw)
+        {
+            if (!raw.StartsWith('=')) continue;
+            try
+            {
+                var ast = FormulaParser.Parse(ExpandNamedRanges(raw));
+                _asts[addr] = ast;
+                _parseErrors.Remove(addr);
+                _graph.SetPrecedents(addr, FormulaParser.CollectReferences(ast));
+            }
+            catch
+            {
+                _asts.Remove(addr);
+                _parseErrors[addr] = "#ERROR!";
+                _graph.SetPrecedents(addr, Array.Empty<CellAddress>());
+            }
+        }
+        RecalculateAll();
+    }
 
     public string Name { get; set; } = "Sheet1";
     public Func<string, CellAddress, CellValue>? ExternalSheetLookup { get; set; }
@@ -143,7 +210,7 @@ public sealed class SheetModel
                 {
                     try
                     {
-                        var ast = FormulaParser.Parse(trimmed);
+                        var ast = FormulaParser.Parse(ExpandNamedRanges(trimmed));
                         _asts[address] = ast;
                         _parseErrors.Remove(address);
                         _graph.SetPrecedents(address, FormulaParser.CollectReferences(ast));
@@ -427,7 +494,7 @@ public sealed class SheetModel
             {
                 try
                 {
-                    var ast = FormulaParser.Parse(raw);
+                    var ast = FormulaParser.Parse(ExpandNamedRanges(raw));
                     _asts[addr] = ast;
                     _graph.SetPrecedents(addr, FormulaParser.CollectReferences(ast));
                 }

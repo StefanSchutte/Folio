@@ -26,7 +26,7 @@ public sealed partial class SlidesViewModel : ObservableObject, ISessionCommandC
     public static IReadOnlyList<string> ThemeNames { get; } = SlideThemePalette.All.Select(t => t.Name).ToList();
     public static IReadOnlyList<double> FontSizeOptions { get; } = [11, 13.5, 16, 19, 22, 26, 32, 38, 44, 48, 60];
     public static IReadOnlyList<string> FontFamilyOptions { get; } = ["Segoe UI", "Georgia", "Consolas", "Arial", "Calibri"];
-    public static IReadOnlyList<string> TransitionOptions { get; } = ["Fade", "Slide", "Zoom", "None"];
+    public static IReadOnlyList<string> TransitionOptions { get; } = ["Fade", "Slide", "Zoom", "Morph", "None"];
 
     [ObservableProperty]
     private string _selectedTransition = "Fade";
@@ -678,6 +678,37 @@ public sealed partial class SlidesViewModel : ObservableObject, ISessionCommandC
             ]
         };
         InsertAndSelect(idx, el, "Insert Chart");
+    }
+
+    [RelayCommand]
+    public void InsertSmartArt(string? kind)
+    {
+        if (string.IsNullOrWhiteSpace(kind)) return;
+        var theme = SlideThemePalette.Get(_session.Model.ThemeName);
+        var idx = ActiveSlideIndex;
+        var shapes = SlideSmartArtFactory.Create(kind, theme);
+        _session.ExecuteEdit($"Insert {kind} SmartArt", () =>
+        {
+            foreach (var s in shapes)
+                _session.Model.Slides[idx].Elements.Add(s);
+        });
+        RefreshFromSession();
+    }
+
+    [RelayCommand]
+    public void ApplySlideMaster(string? brandHeader)
+    {
+        var theme = SlideThemePalette.Get(_session.Model.ThemeName);
+        _session.ExecuteEdit("Apply Slide Master", () =>
+        {
+            _session.Model.Master = new SlideMasterSettings(
+                BrandFontFamily: SelectedFontFamily,
+                HeaderBrandText: brandHeader ?? _session.Model.Title,
+                FooterText: FooterText,
+                AccentHex: theme.AccentHex);
+            _session.Model.ApplyMasterToAllSlides();
+        });
+        RefreshFromSession();
     }
 
     [RelayCommand]

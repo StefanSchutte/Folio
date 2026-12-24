@@ -57,7 +57,12 @@ public sealed class WriterToPdfConverter : IDocumentConverter
             var marginX = model.PageSetup.MarginPoints;
             var marginTop = model.PageSetup.MarginPoints;
             var marginBottom = model.PageSetup.MarginPoints + 4;
-            var contentW = pageW - marginX * 2;
+            var columnCount = Math.Clamp(model.PageSetup.ColumnCount, 1, 2);
+            const double columnGap = 24.0;
+            var fullContentW = pageW - marginX * 2;
+            var colW = columnCount == 2 ? (fullContentW - columnGap) / 2.0 : fullContentW;
+            var contentW = colW;
+            var activeCol = 0;
 
             var page = doc.AddPage();
             page.Width = XUnit.FromPoint(pageW);
@@ -66,6 +71,7 @@ public sealed class WriterToPdfConverter : IDocumentConverter
             try
             {
             var y = marginTop;
+            double CurrentOriginX() => marginX + activeCol * (colW + columnGap);
 
             void StartNewPage()
             {
@@ -74,12 +80,19 @@ public sealed class WriterToPdfConverter : IDocumentConverter
                 page.Width = XUnit.FromPoint(pageW);
                 page.Height = XUnit.FromPoint(pageH);
                 gfx = XGraphics.FromPdfPage(page);
+                activeCol = 0;
                 y = marginTop;
             }
 
             void EnsureSpace(double needed)
             {
                 if (y + needed <= pageH - marginBottom) return;
+                if (columnCount == 2 && activeCol == 0)
+                {
+                    activeCol = 1;
+                    y = marginTop;
+                    return;
+                }
                 StartNewPage();
             }
 
@@ -307,7 +320,7 @@ public sealed class WriterToPdfConverter : IDocumentConverter
                 {
                     if (block.TableRows.Count == 0) continue;
                     var cols = Math.Max(1, block.TableRows.Max(r => r.Count));
-                    var colW = contentW / cols;
+                    var tableColW = contentW / cols;
                     const double rowH = 22;
                     var pen = new XPen(XColor.FromArgb(203, 213, 225), 0.6);
                     var headerBrush = new XSolidBrush(ParseColor(block.TableHeaderFillHex));
@@ -325,13 +338,13 @@ public sealed class WriterToPdfConverter : IDocumentConverter
                             gfx.DrawRectangle(headerBrush, marginX, y, contentW, rowH);
                         for (var c = 0; c < cols; c++)
                         {
-                            var cellRect = new XRect(marginX + c * colW, y, colW, rowH);
+                            var cellRect = new XRect(marginX + c * tableColW, y, tableColW, rowH);
                             gfx.DrawRectangle(pen, cellRect);
                             var cell = c < block.TableRows[r].Count ? block.TableRows[r][c] : string.Empty;
                             var st = gfx.Save();
-                            gfx.IntersectClip(new XRect(cellRect.X + 4, cellRect.Y, Math.Max(4, colW - 8), rowH));
+                            gfx.IntersectClip(new XRect(cellRect.X + 4, cellRect.Y, Math.Max(4, tableColW - 8), rowH));
                             gfx.DrawString(cell, isHdr ? headerFont : cellFont, textBrush,
-                                new XRect(marginX + c * colW + 6, y, Math.Max(4, colW - 12), rowH), XStringFormats.CenterLeft);
+                                new XRect(marginX + c * tableColW + 6, y, Math.Max(4, tableColW - 12), rowH), XStringFormats.CenterLeft);
                             gfx.Restore(st);
                         }
                         y += rowH;
@@ -399,10 +412,11 @@ public sealed class WriterToPdfConverter : IDocumentConverter
                         break;
 
                     default:
+                        var ox = CurrentOriginX();
                         if (block.HasRichRuns)
-                            DrawRichRuns(block, marginX + indentPx, contentW - indentPx, lineH);
+                            DrawRichRuns(block, ox + indentPx, contentW - indentPx, lineH);
                         else
-                            DrawWrapped(block.Text, font, brush, marginX + indentPx, contentW - indentPx, lineH, block.Alignment, block.Underline, block.Strikethrough);
+                            DrawWrapped(block.Text, font, brush, ox + indentPx, contentW - indentPx, lineH, block.Alignment, block.Underline, block.Strikethrough);
                         y += block.SpacingAfterPt ?? block.Kind switch
                         {
                             WriterBlockKind.Title => 4,
@@ -436,28 +450,39 @@ public sealed class WriterToPdfConverter : IDocumentConverter
                 gfx.Dispose();
             }
 
-            // Running header, footer, and page numbering
+            // Running header, footer, page numbering, and diagonal watermark
             var hasHeader = !string.IsNullOrWhiteSpace(model.HeaderText);
             var hasFooterText = !string.IsNullOrWhiteSpace(model.FooterText);
+            var hasWatermark = !string.IsNullOrWhiteSpace(model.WatermarkText);
             var showNums = model.ShowPageNumbers && (doc.PageCount > 1 || hasFooterText || hasHeader);
-            if (hasHeader || hasFooterText || showNums)
+            if (hasHeader || hasFooterText || showNums || hasWatermark)
             {
                 var metaFont = new XFont("FolioSans", 8.5, XFontStyleEx.Regular);
                 var metaBrush = new XSolidBrush(XColor.FromArgb(148, 163, 184));
                 var rulePen = new XPen(XColor.FromArgb(226, 232, 240), 0.5);
+                var wmFont = new XFont("FolioSans", 52, XFontStyleEx.Bold);
+                var wmBrush = new XSolidBrush(XColor.FromArgb(28, 100, 116, 139));
                 for (var i = 0; i < doc.PageCount; i++)
                 {
                     using var fg = XGraphics.FromPdfPage(doc.Pages[i], XGraphicsPdfPageOptions.Append);
+                    if (hasWatermark)
+                    {
+                        var st = fg.Save();
+                        fg.TranslateTransform(pageW / 2.0, pageH / 2.0);
+                        fg.RotateTransform(-38);
+                        fg.DrawString(model.WatermarkText.Trim(), wmFont, wmBrush, new XRect(-pageW / 2.0, -40, pageW, 80), XStringFormats.Center);
+                        fg.Restore(st);
+                    }
                     if (hasHeader)
                     {
-                        fg.DrawString(model.HeaderText, metaFont, metaBrush, new XRect(marginX, 22, contentW, 16), XStringFormats.CenterRight);
+                        fg.DrawString(model.HeaderText, metaFont, metaBrush, new XRect(marginX, 22, fullContentW, 16), XStringFormats.CenterRight);
                         fg.DrawLine(rulePen, marginX, 40, pageW - marginX, 40);
                     }
                     if (hasFooterText || showNums)
                     {
                         fg.DrawLine(rulePen, marginX, pageH - 42, pageW - marginX, pageH - 42);
                         if (hasFooterText)
-                            fg.DrawString(model.FooterText, metaFont, metaBrush, new XRect(marginX, pageH - 36, contentW, 18), showNums ? XStringFormats.CenterLeft : XStringFormats.Center);
+                            fg.DrawString(model.FooterText, metaFont, metaBrush, new XRect(marginX, pageH - 36, fullContentW, 18), showNums ? XStringFormats.CenterLeft : XStringFormats.Center);
                         if (showNums)
                         {
                             var label = string.Create(CultureInfo.InvariantCulture, $"Page {i + 1} of {doc.PageCount}");

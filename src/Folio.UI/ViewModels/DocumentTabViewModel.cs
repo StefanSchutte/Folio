@@ -39,6 +39,7 @@ public sealed partial class DocumentTabViewModel : ObservableObject, IAsyncDispo
     public bool IsSlides => string.Equals(Session.ModuleId, "folio.slides", StringComparison.OrdinalIgnoreCase);
     public bool IsArchive => string.Equals(Session.ModuleId, "folio.archive", StringComparison.OrdinalIgnoreCase);
     public bool IsDiff => string.Equals(Session.ModuleId, "folio.diff", StringComparison.OrdinalIgnoreCase);
+    public bool IsDesign => string.Equals(Session.ModuleId, "folio.design", StringComparison.OrdinalIgnoreCase);
     public string DisplayTitle => IsDirty ? $"{Title} •" : Title;
 
     public void RefreshFileTimestamp()

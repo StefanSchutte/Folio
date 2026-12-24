@@ -151,9 +151,27 @@ public static class SheetSerializer
                     WrapText: wrap);
                 if (!st.IsDefault)
                     styles[addr] = st;
+
+                if (cell.HasComment)
+                {
+                    var commentText = cell.GetComment().Text;
+                    if (!string.IsNullOrWhiteSpace(commentText))
+                        model.SetNote(addr, commentText);
+                }
             }
 
             model.LoadBulk(cells, styles);
+
+            foreach (var dn in wb.DefinedNames)
+            {
+                if (!string.IsNullOrWhiteSpace(dn.Name) && !string.IsNullOrWhiteSpace(dn.RefersTo))
+                {
+                    var refClean = dn.RefersTo.TrimStart('=').Replace("$", "", StringComparison.Ordinal);
+                    var bang = refClean.IndexOf('!');
+                    if (bang >= 0) refClean = refClean[(bang + 1)..];
+                    model.SetNamedRange(dn.Name, refClean);
+                }
+            }
 
             foreach (var mr in ws.MergedRanges)
             {
@@ -243,6 +261,17 @@ public static class SheetSerializer
                     else if (val.Kind == CellValueKind.Boolean) cell.Value = val.Boolean;
                     else cell.Value = raw;
                 }
+            }
+
+            foreach (var (addr, noteText) in sheet.GetAllNotes())
+            {
+                if (!string.IsNullOrWhiteSpace(noteText))
+                    ws.Cell(addr.Row + 1, addr.Column + 1).CreateComment().AddText(noteText);
+            }
+
+            foreach (var (name, refA1) in sheet.NamedRanges)
+            {
+                try { wb.DefinedNames.Add(name, $"'{safeName}'!{refA1}"); } catch { /* skip invalid excel name */ }
             }
 
             foreach (var (addr, st) in sheet.GetAllStyles())

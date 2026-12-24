@@ -119,6 +119,23 @@
                   <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
                           Command="{Binding SanitizePrivacyCopyCommand}" Content="Privacy Sanitize Copy (Zero Leaks)…" />
                   <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                          Command="{Binding ExportIntegritySealCommand}" Content="Export with SHA-256 Integrity Seal…" />
+                  <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" Margin="2,3" />
+                  <TextBlock Text="PREFLIGHT, FORMS &amp; PII" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.9" Margin="4,2,0,2"
+                             Foreground="{DynamicResource FolioTextMuted}" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                          Command="{Binding RunPreflightAuditCommand}" Content="Run Preflight Compliance Audit" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                          Command="{Binding CreateInteractiveFieldCommand}" CommandParameter="text" Content="Prepare Form: Add Text Field…" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                          Command="{Binding CreateInteractiveFieldCommand}" CommandParameter="checkbox" Content="Prepare Form: Add Checkbox…" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                          Command="{Binding AutoRedactPiiCommand}" CommandParameter="Emails" Content="PII Auto-Redact: Emails" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                          Command="{Binding AutoRedactPiiCommand}" CommandParameter="SSNs / IDs" Content="PII Auto-Redact: SSNs / IDs" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                          Command="{Binding AutoRedactPiiCommand}" CommandParameter="Credit Cards" Content="PII Auto-Redact: Credit Cards" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
                           Command="{Binding OptimizePdfCommand}" Content="Optimize / Compress PDF…" />
                   <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" Margin="2,3" />
                   <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"

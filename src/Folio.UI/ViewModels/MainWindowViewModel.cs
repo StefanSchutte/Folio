@@ -156,6 +156,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     public Func<bool, IDocumentSession>? NewSlidesFactory { get; set; }
     public Func<bool, IDocumentSession>? NewArchiveFactory { get; set; }
     public Func<bool, IDocumentSession>? NewDiffFactory { get; set; }
+    public Func<bool, IDocumentSession>? NewDesignFactory { get; set; }
 
     public bool HasOpenTabs => Tabs.Count > 0 && ActiveTab is { IsHome: false };
     public bool ShowWelcome => Tabs.Count == 0 || ActiveTab is { IsHome: true };
@@ -869,6 +870,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             case "slides": NewSlides(); break;
             case "markdown": NewDocument(); break;
             case "diff": NewDiff(); break;
+            case "design": NewDesign(); break;
             case "pdf":
                 await OpenFilteredDialogAsync([".pdf"]);
                 break;
@@ -1093,6 +1095,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public void OpenSampleDiff() => OpenCreatedSession(NewDiffFactory, true, "Opened sample RenderCache.diff");
 
+    [RelayCommand]
+    public void NewDesign() => OpenCreatedSession(NewDesignFactory, false, "Created new Design canvas");
+
+    [RelayCommand]
+    public void OpenSampleDesign() => OpenCreatedSession(NewDesignFactory, true, "Opened sample System Architecture & UI Kit");
+
     private void InsertOrReplaceHomeTab(DocumentTabViewModel newTab)
     {
         if (ActiveTab is { IsHome: true } homeTab)
@@ -1196,6 +1204,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             new("file.newSheet", "New Spreadsheet", "File", null, _ => { NewSpreadsheet(); return Task.CompletedTask; }, () => NewSpreadsheetFactory is not null),
             new("file.newDoc", "New Markdown Document", "File", null, _ => { NewDocument(); return Task.CompletedTask; }, () => NewDocumentFactory is not null),
             new("file.newDiff", "New File Comparison (Diff)", "File", null, _ => { NewDiff(); return Task.CompletedTask; }, () => NewDiffFactory is not null),
+            new("file.newDesign", "New Design & Diagram (.fdesign)", "File", null, _ => { NewDesign(); return Task.CompletedTask; }, () => NewDesignFactory is not null),
+            new("file.sampleDesign", "Open Sample Design & Architecture Kit", "File", null, _ => { OpenSampleDesign(); return Task.CompletedTask; }, () => NewDesignFactory is not null),
             new("file.sampleSheet", "Open Sample Budget Spreadsheet", "File", null, _ => { OpenSampleSpreadsheet(); return Task.CompletedTask; }, () => NewSpreadsheetFactory is not null),
             new("file.sampleWriter", "Open Sample Project Proposal", "File", null, _ => { OpenSampleWriterDocument(); return Task.CompletedTask; }, () => NewWriterFactory is not null),
             new("file.sampleSlides", "Open Sample Pitch Deck", "File", null, _ => { OpenSampleSlides(); return Task.CompletedTask; }, () => NewSlidesFactory is not null),
@@ -1282,6 +1292,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 "folio.photos" => ".png",
                 "folio.slides" => ".pptx",
                 "folio.diff" => ".patch",
+                "folio.design" => ".fdesign",
                 _ => ".pdf"
             };
         }

@@ -34,6 +34,9 @@ flowchart TD
     DiffUI["Folio.Diff.UI (Side-by-Side, Unified, Edit)"]
     DiffCore["Folio.Diff.Core (Myers O(ND), PDF Text, .patch)"]
 
+    DesignUI["Folio.Design.UI (Infinite Canvas, Layers, CSS Inspector)"]
+    DesignCore["Folio.Design.Core (Auto-Layout, Routing, Mermaid, SVG/PNG/PDF)"]
+
     Shell --> UI
     Shell --> PdfUI
     Shell --> SheetsUI
@@ -43,6 +46,7 @@ flowchart TD
     Shell --> SlidesUI
     Shell --> ArchiveUI
     Shell --> DiffUI
+    Shell --> DesignUI
     UI --> Core
     PdfUI --> PdfCore
     PdfUI --> UI
@@ -68,6 +72,9 @@ flowchart TD
     DiffUI --> DiffCore
     DiffUI --> UI
     DiffCore --> Core
+    DesignUI --> DesignCore
+    DesignUI --> UI
+    DesignCore --> Core
 ```
 
 ## Key Engineering Decisions (ADRs)
@@ -116,3 +123,6 @@ flowchart TD
   * **Suite Shell (`Folio.Core` / `Folio.UI` / `Folio.Desktop`):** Adds `JsonUserSettingsService` (JSON preferences, saved user templates, crash recovery manifest), `IConversionRegistry.GetAll()` powering the offline **Convert & Batch Hub**, single-visual-parent-safe **Side-by-Side Split View (`Ctrl+\`)**, subsequence **Fuzzy + MRU `Ctrl+K`** scoring, tab pinning/reopen/context controls, external file modification watching, and live cancellable status-bar job progress.
   * **Cross-Suite Converters:** `WriterToMarkdownConverter` (`.docx → .md`) and `DocToDocxConverter` (`.md → .docx`) register cleanly via `IDocumentConverter` alongside PDF/Office/Image exporters so every format pairs offline in the Convert Hub.
   * **Engine Upgrades:** Writer adds OOXML `<w:ins>`/`<w:del>` Track Changes, `<w:hyperlink>`, and `FootnotesPart`; Sheets expands to 65+ Excel functions (`XLOOKUP`, `SUMIFS`, `COUNTIFS`, `UNIQUE`, `FILTER`, statistical & date math) plus `SheetDataTools` (AutoFill, Flash Fill, ETL Cleaner); PDF adds I-Beam text selection, Measure Ruler, Regex Redact-All, Privacy Sanitize Copy, and custom Headers/Footers; Slides adds native Charts, `MarkdownToSlidesImporter`, 8-handle + rotation transforms, and `<p:transition>` reveal playback; Markdown adds YAML Frontmatter, Callouts, Footnotes, `[[wikilinks]]`, and Vault Folder Explorer; Photos adds Skia LUT Levels, Exposure/Highlights/Shadows/Tint, Straighten, non-destructive Screenshot Markup, and PDF Contact Sheets; Archive adds `FileSystemWatcher` transparent Edit-in-Place Auto-Repack, SHA-256/CRC32 inspection, and `.zip ↔ .tar ↔ .tar.gz` conversion; Diff adds `ThreeWayMerger`, `SkiaSharp` visual image pixel-delta heatmaps, `ClosedXML` spreadsheet cell/formula diff, folder sync, and `DiffToPdfRedlineExporter`.
+
+### 12. Folio v8.0 Single-File Native Packaging, Design Studio & Full Paid-Suite Parity
+* **Decision:** v8.0 eliminates release-folder DLL clutter (`PublishSingleFile=true`, `IncludeNativeLibrariesForSelfExtract=true`, `EnableCompressionInSingleFile=true`, `AssemblyName=Folio` → 1 clean `Folio.exe` + `Folio-Setup-x64.exe` Inno Setup 6 installer), introduces the **9th module (`Folio.Design.Core` + `Folio.Design.UI`)** — a Figma + draw.io hybrid vector & diagramming studio with Flex Auto-Layout, sticky orthogonal/curved connectors, Kahn topological Auto-Arrange, Mermaid diagram import, Dev Mode CSS inspection, and native `.fdesign`/`.svg`/2× `.png`/`.pdf` export — and closes the final paid-suite gaps across all 8 existing modules (Writer 2-col/watermarks/table formulas/readability/protect; Sheets Named Ranges/Goal Seek/Formula Auditing/Notes/Tables; PDF Preflight/PII presets/AcroForm Field Creator/SHA-256 Integrity Seal; Slides SmartArt/Slide Master/Morph; Markdown Force-Directed Vault Knowledge Graph/Backlinks/Typewriter/Word Goal; Photos 5-Point Tone Curve/8-Channel HSL Mixer/Clarity/Split Toning/Recipes/1-Click Screen Capture; Archive AES-256-GCM `.fvault`/Multi-Volume Split & Rejoin/ZIP Comments/Duplicate Detector; Diff Syntax Highlighting/Binary Hex Diff/Ignore Blank & Regex Rules/HTML5 Diff Report) with **zero new NuGet packages** and **162/162 passing xUnit tests**.

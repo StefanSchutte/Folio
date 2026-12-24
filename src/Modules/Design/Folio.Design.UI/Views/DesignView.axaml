@@ -1,0 +1,386 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Folio.Design.UI.ViewModels"
+             xmlns:controls="using:Folio.Design.UI.Controls"
+             xmlns:uiControls="using:Folio.UI.Controls"
+             x:Class="Folio.Design.UI.Views.DesignView"
+             x:DataType="vm:DesignViewModel"
+             KeyDown="OnDesignKeyDown"
+             KeyUp="OnDesignKeyUp">
+  <Grid>
+    <Grid RowDefinitions="40,1,*">
+      <!-- Top Figma + draw.io Studio Toolbar -->
+      <Border Grid.Row="0" Background="{DynamicResource FolioChromeBg}" Padding="10,0">
+        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+          <!-- Save + Undo/Redo + Tools -->
+          <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+            <Button Classes="toolbar" Classes.dirty="{Binding IsDirty}" Command="{Binding SaveCommand}" Padding="9,4" FontWeight="Medium" ToolTip.Tip="Save Design (.fdesign / Ctrl+S)">
+              <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                <uiControls:FolioIcon Data="{StaticResource IconSave}" Size="13" />
+                <TextBlock Text="Save" VerticalAlignment="Center" />
+              </StackPanel>
+            </Button>
+            <Button Classes="toolbar" Command="{Binding UndoCommand}" IsEnabled="{Binding CanUndo}" Width="26" Padding="0" ToolTip.Tip="Undo (Ctrl+Z)">
+              <uiControls:FolioIcon Data="{StaticResource IconUndo}" Size="12" />
+            </Button>
+            <Button Classes="toolbar" Command="{Binding RedoCommand}" IsEnabled="{Binding CanRedo}" Width="26" Padding="0" ToolTip.Tip="Redo (Ctrl+Y)">
+              <uiControls:FolioIcon Data="{StaticResource IconRedo}" Size="12" />
+            </Button>
+
+            <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" Margin="4,0" />
+
+            <!-- Tool Strip -->
+            <Button Classes="toolbar" Classes.active="{Binding IsToolSelect}" Command="{Binding SetToolCommand}" CommandParameter="Select" Padding="7,4" ToolTip.Tip="Select &amp; Move (V)">
+              <uiControls:FolioIcon Data="{StaticResource IconCursor}" Size="13" />
+            </Button>
+            <Button Classes="toolbar" Classes.active="{Binding IsToolHand}" Command="{Binding SetToolCommand}" CommandParameter="Hand" Padding="7,4" FontSize="11" Content="Pan" ToolTip.Tip="Pan Canvas (H or Space+Drag)" />
+            <Button Classes="toolbar" Classes.active="{Binding IsToolFrame}" Command="{Binding SetToolCommand}" CommandParameter="Frame" Padding="7,4" FontSize="11" Content="Frame" ToolTip.Tip="Artboard / Frame (F)" />
+            <Button Classes="toolbar" Classes.active="{Binding IsToolRect}" Command="{Binding SetToolCommand}" CommandParameter="Rectangle" Padding="7,4" ToolTip.Tip="Rectangle (R)">
+              <uiControls:FolioIcon Data="{StaticResource IconSquare}" Size="13" />
+            </Button>
+            <Button Classes="toolbar" Classes.active="{Binding IsToolEllipse}" Command="{Binding SetToolCommand}" CommandParameter="Ellipse" Padding="7,4" ToolTip.Tip="Ellipse (O)">
+              <uiControls:FolioIcon Data="{StaticResource IconCircle}" Size="13" />
+            </Button>
+            <Button Classes="toolbar" Classes.active="{Binding IsToolDiamond}" Command="{Binding SetToolCommand}" CommandParameter="Diamond" Padding="7,4" FontSize="11" Content="◇" ToolTip.Tip="Decision Diamond (D)" />
+            <Button Classes="toolbar" Classes.active="{Binding IsToolConnector}" Command="{Binding SetToolCommand}" CommandParameter="Connector" Padding="7,4" ToolTip.Tip="Smart Sticky Connector (C)">
+              <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                <uiControls:FolioIcon Data="{StaticResource IconArrowUpRight}" Size="13" />
+                <TextBlock Text="Connect" FontSize="11" VerticalAlignment="Center" />
+              </StackPanel>
+            </Button>
+            <Button Classes="toolbar" Classes.active="{Binding IsToolText}" Command="{Binding SetToolCommand}" CommandParameter="Text" Padding="7,4" ToolTip.Tip="Text (T)">
+              <uiControls:FolioIcon Data="{StaticResource IconType}" Size="13" />
+            </Button>
+            <Button Classes="toolbar" Classes.active="{Binding IsToolPencil}" Command="{Binding SetToolCommand}" CommandParameter="Pencil" Padding="7,4" ToolTip.Tip="Freehand Vector Path (P)">
+              <uiControls:FolioIcon Data="{StaticResource IconPen}" Size="13" />
+            </Button>
+            <Button Classes="toolbar" Classes.active="{Binding IsToolSticky}" Command="{Binding SetToolCommand}" CommandParameter="Sticky" Padding="7,4" FontSize="11" Content="Note" ToolTip.Tip="Sticky Note (S)" />
+            <Button Classes="toolbar" Command="{Binding InsertImageCommand}" Padding="7,4" ToolTip.Tip="Embed Image">
+              <uiControls:FolioIcon Data="{StaticResource IconImage}" Size="13" />
+            </Button>
+          </StackPanel>
+
+          <!-- Center Diagram & Layout Power Tools -->
+          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" HorizontalAlignment="Center" VerticalAlignment="Center">
+            <Button Classes="toolbar" Command="{Binding OpenMermaidModalCommand}" Padding="8,4" FontSize="11.5" ToolTip.Tip="Convert Mermaid Flowchart Code into Editable Vector Diagram">
+              <TextBlock Text="Mermaid → Diagram" FontWeight="Medium" Foreground="{DynamicResource FolioAccentBrush}" />
+            </Button>
+            <Button Classes="toolbar" Padding="7,4" FontSize="11" Content="Arrange ▾" ToolTip.Tip="Algorithmic Diagram Auto-Layout">
+              <Button.Flyout>
+                <MenuFlyout Placement="Bottom">
+                  <MenuItem Header="Auto-Arrange Left → Right" Command="{Binding AutoArrangeLeftRightCommand}" />
+                  <MenuItem Header="Auto-Arrange Top → Down" Command="{Binding AutoArrangeTopDownCommand}" />
+                  <Separator />
+                  <MenuItem Header="Group Selected (Ctrl+G)" Command="{Binding GroupSelectedCommand}" />
+                  <MenuItem Header="Ungroup Selected" Command="{Binding UngroupSelectedCommand}" />
+                  <Separator />
+                  <MenuItem Header="Align Left" Command="{Binding AlignSelectedCommand}" CommandParameter="Left" />
+                  <MenuItem Header="Align Center" Command="{Binding AlignSelectedCommand}" CommandParameter="Center" />
+                  <MenuItem Header="Align Right" Command="{Binding AlignSelectedCommand}" CommandParameter="Right" />
+                  <MenuItem Header="Align Top" Command="{Binding AlignSelectedCommand}" CommandParameter="Top" />
+                  <MenuItem Header="Align Middle" Command="{Binding AlignSelectedCommand}" CommandParameter="Middle" />
+                  <MenuItem Header="Distribute Horizontally" Command="{Binding AlignSelectedCommand}" CommandParameter="DistributeH" />
+                </MenuFlyout>
+              </Button.Flyout>
+            </Button>
+          </StackPanel>
+
+          <!-- Right: Zoom, Grid, Export -->
+          <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+            <ToggleButton Classes="toolbar" IsChecked="{Binding ShowGrid}" Padding="6,3" FontSize="11" Content="Grid" ToolTip.Tip="Toggle Dot Grid" />
+            <Button Classes="toolbar" Command="{Binding ZoomOutCommand}" Width="24" Padding="0" Content="−" />
+            <Button Classes="toolbar" Command="{Binding ZoomFitCommand}" Padding="6,3" FontSize="11" Content="{Binding ZoomText}" ToolTip.Tip="Zoom to Fit" />
+            <Button Classes="toolbar" Command="{Binding ZoomInCommand}" Width="24" Padding="0" Content="+" />
+            <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" Margin="3,0" />
+            <Button Classes="primary" Padding="10,4" FontSize="11.5" Content="Export ▾">
+              <Button.Flyout>
+                <MenuFlyout Placement="BottomEdgeAlignedRight">
+                  <MenuItem Header="Export Production SVG (.svg)…" Command="{Binding ExportSvgCommand}" />
+                  <MenuItem Header="Export 2× Retina PNG (.png)…" Command="{Binding ExportPngCommand}" />
+                  <MenuItem Header="Export Artboards to PDF (.pdf)…" Command="{Binding ExportPdfCommand}" />
+                </MenuFlyout>
+              </Button.Flyout>
+            </Button>
+          </StackPanel>
+        </Grid>
+      </Border>
+
+      <Border Grid.Row="1" Background="{DynamicResource FolioBorderBrush}" />
+
+      <!-- Main Studio Workspace: Left Layers/Shapes | Center Infinite Canvas | Right Design/CSS Inspector -->
+      <Grid Grid.Row="2" ColumnDefinitions="232,1,*,1,264">
+        <!-- Left Sidebar: Pages + Layers | Shapes -->
+        <Border Grid.Column="0" Background="{DynamicResource FolioSurfaceBg}">
+          <Grid RowDefinitions="Auto,1,Auto,1,*">
+            <!-- Page Switcher -->
+            <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="10,8">
+              <ComboBox Grid.Column="0" ItemsSource="{Binding PageNames}" SelectedIndex="{Binding ActivePageIndex}"
+                        HorizontalAlignment="Stretch" MinHeight="26" Padding="8,3" FontSize="11.5" />
+              <Button Grid.Column="1" Classes="toolbar" Command="{Binding AddPageCommand}" Width="26" MinHeight="26" Padding="0" Margin="4,0,0,0" ToolTip.Tip="Add Design Page">
+                <uiControls:FolioIcon Data="{StaticResource IconPlus}" Size="12" />
+              </Button>
+            </Grid>
+            <Border Grid.Row="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
+
+            <!-- Layers | Shapes Tab Switcher -->
+            <UniformGrid Grid.Row="2" Columns="2" Margin="8,6">
+              <Button Classes="toolbar" Classes.active="{Binding IsLayersTab}" Command="{Binding SelectLeftTabCommand}" CommandParameter="Layers" Content="Layers" FontSize="11.5" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+              <Button Classes="toolbar" Classes.active="{Binding IsShapesTab}" Command="{Binding SelectLeftTabCommand}" CommandParameter="Shapes" Content="Shapes" FontSize="11.5" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+            </UniformGrid>
+            <Border Grid.Row="3" Background="{DynamicResource FolioBorderSubtleBrush}" />
+
+            <!-- Layers Tree -->
+            <ScrollViewer Grid.Row="4" IsVisible="{Binding IsLayersTab}" VerticalScrollBarVisibility="Auto">
+              <ItemsControl ItemsSource="{Binding Layers}" Margin="6">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:LayerRowViewModel">
+                    <Border CornerRadius="5" Margin="0,1" Padding="4,3"
+                            Background="{DynamicResource FolioChromeBg}"
+                            BorderBrush="{DynamicResource FolioBorderSubtleBrush}"
+                            BorderThickness="1">
+                      <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
+                        <Button Grid.Column="0" Classes="toolbar" Classes.active="{Binding IsSelected}"
+                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                                Padding="6,3" MinHeight="24"
+                                Click="OnLayerClicked" Tag="{Binding Id}">
+                          <StackPanel Orientation="Horizontal" Spacing="6" Margin="{Binding IndentMargin}">
+                            <TextBlock Text="{Binding Name}" FontSize="11.5" TextTrimming="CharacterEllipsis" MaxWidth="112" />
+                            <TextBlock Text="{Binding KindBadge}" FontSize="9" Foreground="{DynamicResource FolioTextMuted}" VerticalAlignment="Center" />
+                          </StackPanel>
+                        </Button>
+                        <Button Grid.Column="1" Classes="toolbar" Width="22" MinHeight="22" Padding="0" FontSize="10"
+                                Content="👁" Opacity="0.75" Click="OnToggleLayerVisClicked" Tag="{Binding Id}" ToolTip.Tip="Show / Hide" />
+                        <Button Grid.Column="2" Classes="toolbar" Width="22" MinHeight="22" Padding="0" FontSize="10"
+                                Content="🔒" Opacity="0.75" Click="OnToggleLayerLockClicked" Tag="{Binding Id}" ToolTip.Tip="Lock / Unlock" />
+                      </Grid>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </ScrollViewer>
+
+            <!-- Stencil Shape Library (draw.io + Figma) -->
+            <ScrollViewer Grid.Row="4" IsVisible="{Binding IsShapesTab}" VerticalScrollBarVisibility="Auto">
+              <ItemsControl ItemsSource="{x:Static vm:DesignViewModel.Stencils}" Margin="8">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:StencilItem">
+                    <Button Classes="quick-tile" Margin="0,0,0,6" Padding="10,7" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                            Click="OnStencilClicked" Tag="{Binding}">
+                      <Grid ColumnDefinitions="*,Auto">
+                        <StackPanel Grid.Column="0" Spacing="1">
+                          <TextBlock Text="{Binding Label}" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource FolioTextPrimary}" />
+                          <TextBlock Text="{Binding Category}" FontSize="10" Foreground="{DynamicResource FolioTextMuted}" />
+                        </StackPanel>
+                        <TextBlock Grid.Column="1" Text="+" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource FolioAccentBrush}" VerticalAlignment="Center" />
+                      </Grid>
+                    </Button>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </ScrollViewer>
+          </Grid>
+        </Border>
+
+        <Border Grid.Column="1" Background="{DynamicResource FolioBorderBrush}" />
+
+        <!-- Center Infinite Vector Canvas -->
+        <Grid Grid.Column="2">
+          <controls:DesignCanvasControl x:Name="DesignCanvas" />
+
+          <!-- Floating Inline Text Editor Overlay -->
+          <Border x:Name="InlineEditHost"
+                  IsVisible="False"
+                  HorizontalAlignment="Center"
+                  VerticalAlignment="Top"
+                  Margin="0,18,0,0"
+                  Padding="10,8"
+                  CornerRadius="8"
+                  Background="{DynamicResource FolioChromeBg}"
+                  BorderBrush="{DynamicResource FolioAccentBrush}"
+                  BorderThickness="1.5"
+                  BoxShadow="0 12 30 0 #60000000">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <TextBox x:Name="InlineEditBox" Width="280" AcceptsReturn="True" MaxHeight="80" FontSize="12.5" />
+              <Button Classes="primary" Content="Apply" Click="OnInlineEditCommit" Padding="10,4" FontSize="11.5" />
+              <Button Classes="toolbar" Content="Cancel" Click="OnInlineEditCancel" Padding="8,4" FontSize="11.5" />
+            </StackPanel>
+          </Border>
+
+          <!-- Floating Status Pill -->
+          <Border HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="12,0,0,10"
+                  Background="#CC171A20" BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1"
+                  CornerRadius="6" Padding="10,4" IsHitTestVisible="False">
+            <TextBlock Text="{Binding StatusText}" FontSize="11" Foreground="{DynamicResource FolioTextSecondary}" />
+          </Border>
+        </Grid>
+
+        <Border Grid.Column="3" Background="{DynamicResource FolioBorderBrush}" />
+
+        <!-- Right Inspector Sidebar: Design | Dev CSS -->
+        <Border Grid.Column="4" Background="{DynamicResource FolioSurfaceBg}">
+          <Grid RowDefinitions="Auto,1,*">
+            <UniformGrid Grid.Row="0" Columns="2" Margin="8,6">
+              <Button Classes="toolbar" Classes.active="{Binding IsDesignInspectorTab}" Command="{Binding SelectInspectorTabCommand}" CommandParameter="Design" Content="Design" FontSize="11.5" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+              <Button Classes="toolbar" Classes.active="{Binding IsCssInspectTab}" Command="{Binding SelectInspectorTabCommand}" CommandParameter="CSS" Content="Inspect CSS" FontSize="11.5" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+            </UniformGrid>
+            <Border Grid.Row="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
+
+            <!-- Design Properties Tab -->
+            <ScrollViewer Grid.Row="2" IsVisible="{Binding IsDesignInspectorTab}" VerticalScrollBarVisibility="Auto">
+              <StackPanel Margin="12,10" Spacing="12">
+                <TextBlock IsVisible="{Binding !HasSelection}"
+                           Text="Select any shape, frame, or connector on the canvas to edit geometry, Auto-Layout, gradients, routing, or inspect CSS.&#x0a;&#x0a;Tip: Hover any shape to reveal teal anchor ports and drag to wire a sticky connector."
+                           TextWrapping="Wrap" FontSize="11.5" Foreground="{DynamicResource FolioTextMuted}" />
+
+                <StackPanel IsVisible="{Binding HasSelection}" Spacing="10">
+                  <!-- Name & Text -->
+                  <StackPanel Spacing="4">
+                    <TextBlock Text="LAYER" FontSize="10" FontWeight="SemiBold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+                    <TextBox Classes="compact" Text="{Binding SelName}" Watermark="Layer name" />
+                    <TextBox Classes="compact" Text="{Binding SelText}" AcceptsReturn="True" MinHeight="48" Watermark="Label / Text" />
+                  </StackPanel>
+
+                  <!-- Geometry X/Y/W/H/Rot -->
+                  <StackPanel IsVisible="{Binding !IsConnectorSelected}" Spacing="6">
+                    <TextBlock Text="LAYOUT &amp; TRANSFORM" FontSize="10" FontWeight="SemiBold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+                    <UniformGrid Columns="2" Margin="-2,0">
+                      <StackPanel Margin="2">
+                        <TextBlock Text="X" FontSize="10" Foreground="{DynamicResource FolioTextMuted}" />
+                        <NumericUpDown Value="{Binding SelX}" FormatString="0" ShowButtonSpinner="False" FontSize="11.5" />
+                      </StackPanel>
+                      <StackPanel Margin="2">
+                        <TextBlock Text="Y" FontSize="10" Foreground="{DynamicResource FolioTextMuted}" />
+                        <NumericUpDown Value="{Binding SelY}" FormatString="0" ShowButtonSpinner="False" FontSize="11.5" />
+                      </StackPanel>
+                      <StackPanel Margin="2">
+                        <TextBlock Text="W" FontSize="10" Foreground="{DynamicResource FolioTextMuted}" />
+                        <NumericUpDown Value="{Binding SelWidth}" Minimum="16" FormatString="0" ShowButtonSpinner="False" FontSize="11.5" />
+                      </StackPanel>
+                      <StackPanel Margin="2">
+                        <TextBlock Text="H" FontSize="10" Foreground="{DynamicResource FolioTextMuted}" />
+                        <NumericUpDown Value="{Binding SelHeight}" Minimum="16" FormatString="0" ShowButtonSpinner="False" FontSize="11.5" />
+                      </StackPanel>
+                      <StackPanel Margin="2">
+                        <TextBlock Text="Rotate °" FontSize="10" Foreground="{DynamicResource FolioTextMuted}" />
+                        <NumericUpDown Value="{Binding SelRotation}" Minimum="-360" Maximum="360" FormatString="0" ShowButtonSpinner="False" FontSize="11.5" />
+                      </StackPanel>
+                      <StackPanel Margin="2">
+                        <TextBlock Text="Radius" FontSize="10" Foreground="{DynamicResource FolioTextMuted}" />
+                        <NumericUpDown Value="{Binding SelCornerRadius}" Minimum="0" Maximum="120" FormatString="0" ShowButtonSpinner="False" FontSize="11.5" />
+                      </StackPanel>
+                    </UniformGrid>
+                  </StackPanel>
+
+                  <!-- Figma Auto-Layout (when Frame selected) -->
+                  <StackPanel IsVisible="{Binding IsFrameSelected}" Spacing="6">
+                    <TextBlock Text="FIGMA AUTO-LAYOUT" FontSize="10" FontWeight="SemiBold" LetterSpacing="0.8" Foreground="{DynamicResource FolioAccentBrush}" />
+                    <ComboBox ItemsSource="{x:Static vm:DesignViewModel.AutoLayoutOptions}" SelectedItem="{Binding SelAutoLayout}" HorizontalAlignment="Stretch" FontSize="11.5" />
+                    <UniformGrid Columns="2" Margin="-2,0">
+                      <StackPanel Margin="2">
+                        <TextBlock Text="Gap" FontSize="10" Foreground="{DynamicResource FolioTextMuted}" />
+                        <NumericUpDown Value="{Binding SelLayoutGap}" Minimum="0" Maximum="80" FormatString="0" ShowButtonSpinner="False" FontSize="11.5" />
+                      </StackPanel>
+                      <StackPanel Margin="2">
+                        <TextBlock Text="Padding" FontSize="10" Foreground="{DynamicResource FolioTextMuted}" />
+                        <NumericUpDown Value="{Binding SelLayoutPadding}" Minimum="0" Maximum="80" FormatString="0" ShowButtonSpinner="False" FontSize="11.5" />
+                      </StackPanel>
+                    </UniformGrid>
+                    <Button Classes="toolbar" Command="{Binding ApplyAutoLayoutNowCommand}" Content="Reflow Frame Children" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" FontSize="11.5" />
+                  </StackPanel>
+
+                  <!-- Connector Options (when Connector selected) -->
+                  <StackPanel IsVisible="{Binding IsConnectorSelected}" Spacing="6">
+                    <TextBlock Text="CONNECTOR ROUTING" FontSize="10" FontWeight="SemiBold" LetterSpacing="0.8" Foreground="{DynamicResource FolioAccentBrush}" />
+                    <ComboBox ItemsSource="{x:Static vm:DesignViewModel.RoutingOptions}" SelectedItem="{Binding SelRouting}" HorizontalAlignment="Stretch" FontSize="11.5" />
+                    <ComboBox ItemsSource="{x:Static vm:DesignViewModel.ArrowOptions}" SelectedItem="{Binding SelEndArrow}" HorizontalAlignment="Stretch" FontSize="11.5" />
+                  </StackPanel>
+
+                  <!-- Fill & Gradient & Tokens -->
+                  <StackPanel Spacing="6">
+                    <TextBlock Text="FILL &amp; GRADIENT" FontSize="10" FontWeight="SemiBold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+                    <UniformGrid Columns="6" Margin="-2,0">
+                      <Button Margin="2" Height="22" Padding="0" CornerRadius="4" Background="#1E293B" Command="{Binding ApplyFillSwatchCommand}" CommandParameter="#1E293B" />
+                      <Button Margin="2" Height="22" Padding="0" CornerRadius="4" Background="#134E4A" Command="{Binding ApplyFillSwatchCommand}" CommandParameter="#134E4A" />
+                      <Button Margin="2" Height="22" Padding="0" CornerRadius="4" Background="#172554" Command="{Binding ApplyFillSwatchCommand}" CommandParameter="#172554" />
+                      <Button Margin="2" Height="22" Padding="0" CornerRadius="4" Background="#2E1065" Command="{Binding ApplyFillSwatchCommand}" CommandParameter="#2E1065" />
+                      <Button Margin="2" Height="22" Padding="0" CornerRadius="4" Background="#422006" Command="{Binding ApplyFillSwatchCommand}" CommandParameter="#422006" />
+                      <Button Margin="2" Height="22" Padding="0" CornerRadius="4" Background="#FEF08A" Command="{Binding ApplyFillSwatchCommand}" CommandParameter="#FEF08A" />
+                      <Button Margin="2" Height="22" Padding="0" CornerRadius="4" Background="#4F8CFF" Command="{Binding ApplyFillSwatchCommand}" CommandParameter="#4F8CFF" />
+                      <Button Margin="2" Height="22" Padding="0" CornerRadius="4" Background="#2DD4BF" Command="{Binding ApplyFillSwatchCommand}" CommandParameter="#2DD4BF" />
+                      <Button Margin="2" Height="22" Padding="0" CornerRadius="4" Background="#A78BFA" Command="{Binding ApplyFillSwatchCommand}" CommandParameter="#A78BFA" />
+                      <Button Margin="2" Height="22" Padding="0" CornerRadius="4" Background="#F472B6" Command="{Binding ApplyFillSwatchCommand}" CommandParameter="#F472B6" />
+                      <Button Margin="2" Height="22" Padding="0" CornerRadius="4" Background="#34D399" Command="{Binding ApplyFillSwatchCommand}" CommandParameter="#34D399" />
+                      <Button Margin="2" Height="22" Padding="0" CornerRadius="4" Background="#FFFFFF" Command="{Binding ApplyFillSwatchCommand}" CommandParameter="#FFFFFF" />
+                    </UniformGrid>
+                    <UniformGrid Columns="2" Margin="-2,0">
+                      <TextBox Margin="2" Classes="compact" Text="{Binding SelFillHex}" Watermark="Fill #Hex" />
+                      <TextBox Margin="2" Classes="compact" Text="{Binding SelGradientEndHex}" Watermark="Grad End #Hex" />
+                    </UniformGrid>
+                  </StackPanel>
+
+                  <!-- Stroke & Shadow -->
+                  <StackPanel Spacing="6">
+                    <TextBlock Text="STROKE &amp; EFFECTS" FontSize="10" FontWeight="SemiBold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+                    <UniformGrid Columns="2" Margin="-2,0">
+                      <TextBox Margin="2" Classes="compact" Text="{Binding SelStrokeHex}" Watermark="Stroke #Hex" />
+                      <NumericUpDown Margin="2" Value="{Binding SelStrokeWidth}" Minimum="0" Maximum="16" Increment="0.5" FormatString="0.#" ShowButtonSpinner="False" FontSize="11.5" />
+                    </UniformGrid>
+                    <ComboBox ItemsSource="{x:Static vm:DesignViewModel.DashOptions}" SelectedItem="{Binding SelStrokeDash}" HorizontalAlignment="Stretch" FontSize="11.5" />
+                    <CheckBox IsChecked="{Binding SelHasShadow}" Content="Drop Shadow" FontSize="11.5" />
+                    <StackPanel Spacing="2">
+                      <TextBlock Text="Opacity %" FontSize="10" Foreground="{DynamicResource FolioTextMuted}" />
+                      <Slider Minimum="10" Maximum="100" Value="{Binding SelOpacity}" />
+                    </StackPanel>
+                  </StackPanel>
+
+                  <!-- Typography -->
+                  <StackPanel Spacing="6">
+                    <TextBlock Text="TYPOGRAPHY" FontSize="10" FontWeight="SemiBold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+                    <Grid ColumnDefinitions="*,Auto,*" ColumnSpacing="4">
+                      <NumericUpDown Grid.Column="0" Value="{Binding SelFontSize}" Minimum="8" Maximum="72" FormatString="0" ShowButtonSpinner="False" FontSize="11.5" />
+                      <ToggleButton Grid.Column="1" Classes="toolbar" IsChecked="{Binding SelBold}" Content="B" FontWeight="Bold" Width="28" Padding="0" />
+                      <ComboBox Grid.Column="2" ItemsSource="{x:Static vm:DesignViewModel.TextAlignOptions}" SelectedItem="{Binding SelTextAlign}" FontSize="11" />
+                    </Grid>
+                  </StackPanel>
+
+                  <!-- Apply + Duplicate / Delete -->
+                  <Button Classes="primary" Command="{Binding ApplyInspectorChangesCommand}" Content="Apply Properties" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="8,6" FontSize="12" />
+                  <UniformGrid Columns="2" Margin="-2,0">
+                    <Button Margin="2" Classes="toolbar" Command="{Binding DuplicateSelectedCommand}" Content="Duplicate" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" FontSize="11" />
+                    <Button Margin="2" Classes="toolbar" Command="{Binding DeleteSelectedCommand}" Content="Delete" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" FontSize="11" />
+                  </UniformGrid>
+                </StackPanel>
+              </StackPanel>
+            </ScrollViewer>
+
+            <!-- Figma Dev Mode: CSS Inspector Tab -->
+            <Grid Grid.Row="2" IsVisible="{Binding IsCssInspectTab}" RowDefinitions="Auto,*,Auto" Margin="12,10">
+              <TextBlock Grid.Row="0" Text="DEV MODE — GENERATED CSS" FontSize="10" FontWeight="SemiBold" LetterSpacing="0.8" Foreground="{DynamicResource FolioAccentBrush}" Margin="0,0,0,8" />
+              <TextBox Grid.Row="1" Text="{Binding DevCssCode}" IsReadOnly="True" AcceptsReturn="True" FontFamily="Consolas,Menlo,monospace" FontSize="11.5" TextWrapping="Wrap" />
+              <Button Grid.Row="2" Classes="primary" Content="Copy CSS" Click="OnCopyCssClicked" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Margin="0,8,0,0" Padding="8,6" FontSize="12" />
+            </Grid>
+          </Grid>
+        </Border>
+      </Grid>
+    </Grid>
+
+    <!-- Mermaid -> Diagram Modal -->
+    <Grid IsVisible="{Binding IsMermaidModalOpen}" Background="#88000000">
+      <Border Width="520" VerticalAlignment="Center" HorizontalAlignment="Center"
+              CornerRadius="12" Background="{DynamicResource FolioChromeBg}"
+              BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1"
+              Padding="20,16" BoxShadow="0 20 50 0 #70000000">
+        <StackPanel Spacing="12">
+          <TextBlock Text="Mermaid → Editable Vector Diagram" FontSize="15.5" FontWeight="SemiBold" Foreground="{DynamicResource FolioTextPrimary}" />
+          <TextBlock Text="Paste Mermaid flowchart code (supports [Process], {Decision}, [(Database)], ([Pill]), and labeled edges)."
+                     FontSize="11.5" Foreground="{DynamicResource FolioTextMuted}" TextWrapping="Wrap" />
+          <TextBox Text="{Binding MermaidInput}" AcceptsReturn="True" Height="200" FontFamily="Consolas,Menlo,monospace" FontSize="12" />
+          <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+            <Button Classes="toolbar" Content="Cancel" Command="{Binding CloseMermaidModalCommand}" Padding="12,6" />
+            <Button Classes="primary" Content="Generate Diagram" Command="{Binding ImportMermaidDiagramCommand}" Padding="14,6" />
+          </StackPanel>
+        </StackPanel>
+      </Border>
+    </Grid>
+  </Grid>
+</UserControl>

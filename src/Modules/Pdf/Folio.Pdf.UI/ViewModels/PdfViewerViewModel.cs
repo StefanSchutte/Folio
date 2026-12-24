@@ -1549,6 +1549,67 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
         TelemetryText = string.Create(CultureInfo.InvariantCulture, $"{usedMb:0.0} / {maxMb:0} MB · {hitPct:0}% hit");
     }
 
+    [RelayCommand]
+    public void RunPreflightAudit()
+    {
+        if (!File.Exists(_session.Model.FilePath)) return;
+        var report = PdfProTools.RunPreflight(_session.Model.FilePath);
+        TelemetryText = $"Preflight: {report.SummaryText}";
+    }
+
+    [RelayCommand]
+    public async Task AutoRedactPiiAsync(string? presetName)
+    {
+        if (string.IsNullOrWhiteSpace(presetName) || !PdfProTools.PiiPresets.TryGetValue(presetName, out var pattern))
+            return;
+
+        var matches = await _session.SearchAsync(pattern, useRegex: true);
+        if (matches.Count == 0)
+        {
+            TelemetryText = $"PII Scan ({presetName}): 0 matches found";
+            return;
+        }
+
+        foreach (var match in matches)
+        {
+            foreach (var r in match.Rects)
+                _session.AddAnnotation(match.PageId, new RedactionAnnotation(Guid.NewGuid().ToString("N"), r));
+        }
+        TelemetryText = $"PII Auto-Redacted {matches.Count} {presetName} match(es) — Save to burn permanently";
+    }
+
+    [RelayCommand]
+    public async Task CreateInteractiveFieldAsync(string? kind)
+    {
+        if (!File.Exists(_session.Model.FilePath)) return;
+        var isCheck = string.Equals(kind, "checkbox", StringComparison.OrdinalIgnoreCase);
+        var baseName = Path.GetFileNameWithoutExtension(_session.Title);
+        var dest = await _fileDialogService.ShowSaveFileAsync($"{baseName}_fillable.pdf", ".pdf");
+        if (string.IsNullOrWhiteSpace(dest)) return;
+
+        var fieldName = isCheck ? $"CheckBox_{CurrentPage}" : $"TextField_{CurrentPage}";
+        var rect = isCheck ? new NormalizedRect(0.12, 0.22, 0.04, 0.03) : new NormalizedRect(0.12, 0.18, 0.36, 0.045);
+        await Task.Run(() => PdfProTools.AddInteractiveFormFields(
+            _session.Model.FilePath, dest,
+            [new PdfNewFormFieldSpec(Math.Max(0, CurrentPage - 1), fieldName, isCheck, rect)]));
+
+        TelemetryText = $"Created fillable {(isCheck ? "Checkbox" : "Text")} field in {Path.GetFileName(dest)}";
+        if (_openFileInShell is not null) await _openFileInShell(dest);
+    }
+
+    [RelayCommand]
+    public async Task ExportIntegritySealAsync()
+    {
+        if (!File.Exists(_session.Model.FilePath)) return;
+        var baseName = Path.GetFileNameWithoutExtension(_session.Title);
+        var dest = await _fileDialogService.ShowSaveFileAsync($"{baseName}_sealed.pdf", ".pdf");
+        if (string.IsNullOrWhiteSpace(dest)) return;
+
+        var sha = await Task.Run(() => PdfProTools.ExportWithIntegritySeal(_session.Model.FilePath, dest, Environment.UserName));
+        TelemetryText = $"SHA-256 Integrity Seal embedded ({sha[..12]}…)";
+        if (_openFileInShell is not null) await _openFileInShell(dest);
+    }
+
     public IReadOnlyList<SuiteCommand> GetContextualCommands() =>
     [
         new("pdf.search", "Find in Document", "PDF", "Ctrl+F", _ => { OpenSearch(); return Task.CompletedTask; }),
@@ -1573,7 +1634,12 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
         new("pdf.splitEveryN", "PDF: Split Every N Pages...", "PDF", null, _ => SplitEveryNPagesAsync()),
         new("pdf.batch", "PDF: Offline Batch Folder Pipeline...", "PDF", null, _ => { OpenBatchPanel(); return Task.CompletedTask; }),
         new("pdf.trimMargins", "PDF: Trim / Reset Current Page Margins", "PDF", null, _ => { TrimPageMargins(); return Task.CompletedTask; }),
-        new("pdf.optimize", "PDF: Optimize & Compress Copy...", "PDF", null, _ => OptimizePdfAsync())
+        new("pdf.optimize", "PDF: Optimize & Compress Copy...", "PDF", null, _ => OptimizePdfAsync()),
+        new("pdf.preflight", "PDF: Run Preflight & Compliance Audit", "PDF", null, _ => { RunPreflightAudit(); return Task.CompletedTask; }),
+        new("pdf.piiEmails", "PDF: Auto-Redact All Emails (PII)", "PDF", null, _ => AutoRedactPiiAsync("Emails")),
+        new("pdf.piiSsn", "PDF: Auto-Redact All SSNs / IDs (PII)", "PDF", null, _ => AutoRedactPiiAsync("SSNs / IDs")),
+        new("pdf.createFormText", "PDF: Prepare Form — Add Fillable Text Field...", "PDF", null, _ => CreateInteractiveFieldAsync("text")),
+        new("pdf.integritySeal", "PDF: Export with SHA-256 Integrity Seal Certificate...", "PDF", null, _ => ExportIntegritySealAsync())
     ];
 
     private static string DescribePaperSize(double w, double h)

@@ -150,6 +150,9 @@ public static class PhotoProcessor
                 }
 
                 canvas.Flush();
+
+                if (adjustments.HasPixelPass)
+                    ApplyHslAndSplitTonePass(result, adjustments);
             }
             finally
             {
@@ -199,9 +202,133 @@ public static class PhotoProcessor
                 var wHigh = x * x;
                 x += adj.Highlights * 0.28f * wHigh;
             }
+            // 5-Point Tone Curve spline offsets (Shadows@0.25, Midtones@0.5, Highlights@0.75)
+            if (MathF.Abs(adj.CurveShadows) >= 0.005f || MathF.Abs(adj.CurveMidtones) >= 0.005f || MathF.Abs(adj.CurveHighlights) >= 0.005f)
+            {
+                var b1 = 4f * x * MathF.Pow(1f - x, 3f);
+                var b2 = 6f * x * x * (1f - x) * (1f - x);
+                var b3 = 4f * x * x * x * (1f - x);
+                x += adj.CurveShadows * b1 * 1.4f + adj.CurveMidtones * b2 * 1.4f + adj.CurveHighlights * b3 * 1.4f;
+            }
+            // Clarity / Dehaze S-curve midtone micro-contrast
+            if (MathF.Abs(adj.Clarity) >= 0.005f)
+            {
+                var sCurve = MathF.Sin((x - 0.5f) * MathF.PI) * 0.5f + 0.5f;
+                x += (sCurve - x) * adj.Clarity * 0.55f;
+            }
             lut[i] = (byte)Math.Clamp((int)MathF.Round(x * 255f), 0, 255);
         }
         return lut;
+    }
+
+    private static void ApplyHslAndSplitTonePass(SKBitmap bitmap, PhotoAdjustments adj)
+    {
+        var w = bitmap.Width;
+        var h = bitmap.Height;
+        var stride = bitmap.RowBytes;
+        var ptr = bitmap.GetPixels();
+        var rowBuf = new byte[w * 4];
+
+        var doHsl = adj.HslMixer is not null && !adj.HslMixer.IsIdentity;
+        var doSplit = adj.SplitToneStrength >= 0.01f;
+        var hiColor = SKColor.TryParse(adj.HighlightTintHex, out var hc) ? hc : SKColor.Parse("#F59E0B");
+        var shColor = SKColor.TryParse(adj.ShadowTintHex, out var sc) ? sc : SKColor.Parse("#3B82F6");
+        var splitAmt = Math.Clamp(adj.SplitToneStrength, 0f, 1f) * 0.35f;
+
+        // 8 Hue centers: R=0, O=30, Y=60, G=120, A=180, B=225, P=275, M=320
+        ReadOnlySpan<float> centers = [0f, 30f, 60f, 120f, 180f, 225f, 275f, 320f];
+
+        for (var y = 0; y < h; y++)
+        {
+            Marshal.Copy(ptr + y * stride, rowBuf, 0, rowBuf.Length);
+            for (var x = 0; x < w; x++)
+            {
+                var off = x * 4;
+                var a = rowBuf[off + 3];
+                if (a == 0) continue;
+
+                var r = rowBuf[off + 2] / 255f;
+                var g = rowBuf[off + 1] / 255f;
+                var b = rowBuf[off] / 255f;
+
+                if (doHsl && adj.HslMixer is { } mixer)
+                {
+                    RgbToHsl(r, g, b, out var hue, out var sat, out var lum);
+                    if (sat > 0.03f)
+                    {
+                        float dSat = 0f, dLum = 0f;
+                        for (var c = 0; c < 8; c++)
+                        {
+                            var ch = mixer.GetChannel(c);
+                            if (ch.IsNeutral) continue;
+                            var dist = MathF.Abs(hue - centers[c]);
+                            if (dist > 180f) dist = 360f - dist;
+                            var weight = MathF.Max(0f, 1f - dist / 42f);
+                            if (weight > 0f)
+                            {
+                                dSat += ch.Saturation * weight;
+                                dLum += ch.Luminance * weight;
+                            }
+                        }
+                        if (MathF.Abs(dSat) > 0.001f || MathF.Abs(dLum) > 0.001f)
+                        {
+                            sat = Math.Clamp(sat * (1f + dSat), 0f, 1f);
+                            lum = Math.Clamp(lum + dLum * 0.25f, 0f, 1f);
+                            HslToRgb(hue, sat, lum, out r, out g, out b);
+                        }
+                    }
+                }
+
+                if (doSplit)
+                {
+                    var lum = 0.2126f * r + 0.7152f * g + 0.0722f * b;
+                    var wHi = MathF.Max(0f, (lum - 0.5f) * 2f) * splitAmt;
+                    var wSh = MathF.Max(0f, (0.5f - lum) * 2f) * splitAmt;
+                    r = Math.Clamp(r + (hiColor.Red / 255f - 0.5f) * wHi + (shColor.Red / 255f - 0.5f) * wSh, 0f, 1f);
+                    g = Math.Clamp(g + (hiColor.Green / 255f - 0.5f) * wHi + (shColor.Green / 255f - 0.5f) * wSh, 0f, 1f);
+                    b = Math.Clamp(b + (hiColor.Blue / 255f - 0.5f) * wHi + (shColor.Blue / 255f - 0.5f) * wSh, 0f, 1f);
+                }
+
+                rowBuf[off + 2] = (byte)Math.Clamp((int)MathF.Round(r * 255f), 0, 255);
+                rowBuf[off + 1] = (byte)Math.Clamp((int)MathF.Round(g * 255f), 0, 255);
+                rowBuf[off] = (byte)Math.Clamp((int)MathF.Round(b * 255f), 0, 255);
+            }
+            Marshal.Copy(rowBuf, 0, ptr + y * stride, rowBuf.Length);
+        }
+    }
+
+    private static void RgbToHsl(float r, float g, float b, out float h, out float s, out float l)
+    {
+        var max = MathF.Max(r, MathF.Max(g, b));
+        var min = MathF.Min(r, MathF.Min(g, b));
+        l = (max + min) * 0.5f;
+        var d = max - min;
+        if (d < 1e-5f) { h = 0f; s = 0f; return; }
+        s = l > 0.5f ? d / (2f - max - min) : d / (max + min);
+        if (max == r) h = ((g - b) / d + (g < b ? 6f : 0f)) * 60f;
+        else if (max == g) h = ((b - r) / d + 2f) * 60f;
+        else h = ((r - g) / d + 4f) * 60f;
+    }
+
+    private static void HslToRgb(float h, float s, float l, out float r, out float g, out float b)
+    {
+        if (s < 1e-5f) { r = g = b = l; return; }
+        var q = l < 0.5f ? l * (1f + s) : l + s - l * s;
+        var p = 2f * l - q;
+        var hk = h / 360f;
+        r = HueToChannel(p, q, hk + 1f / 3f);
+        g = HueToChannel(p, q, hk);
+        b = HueToChannel(p, q, hk - 1f / 3f);
+    }
+
+    private static float HueToChannel(float p, float q, float t)
+    {
+        if (t < 0f) t += 1f;
+        if (t > 1f) t -= 1f;
+        if (t < 1f / 6f) return p + (q - p) * 6f * t;
+        if (t < 0.5f) return q;
+        if (t < 2f / 3f) return p + (q - p) * (2f / 3f - t) * 6f;
+        return p;
     }
 
     private static void DrawMarkups(SKCanvas canvas, int w, int h, IReadOnlyList<PhotoMarkupItem> markups)

@@ -69,6 +69,15 @@ public sealed partial class ArchiveViewModel : ObservableObject, ISessionCommand
     private string _checksumSummary = string.Empty;
 
     [ObservableProperty]
+    private string _vaultPassword = string.Empty;
+
+    [ObservableProperty]
+    private string _zipComment = string.Empty;
+
+    [ObservableProperty]
+    private int _splitChunkMb = 10;
+
+    [ObservableProperty]
     private Bitmap? _previewImage;
 
     [ObservableProperty]
@@ -86,6 +95,7 @@ public sealed partial class ArchiveViewModel : ObservableObject, ISessionCommand
         _openFileInShell = openFileInShell;
         _session.EntriesChanged += OnEntriesChanged;
         _session.EntryAutoRepacked += OnEntryAutoRepacked;
+        try { _zipComment = ArchiveVaultCrypto.ReadZipComment(_session.FilePath); } catch { }
         RefreshView();
     }
 
@@ -317,6 +327,113 @@ public sealed partial class ArchiveViewModel : ObservableObject, ISessionCommand
         {
             StatusNote = $"Convert failed: {ex.Message}";
         }
+    }
+
+    [RelayCommand]
+    public async Task EncryptToVaultAsync()
+    {
+        if (string.IsNullOrWhiteSpace(VaultPassword))
+        {
+            StatusNote = "Enter a passphrase in Tools before encrypting to an AES-256-GCM Vault (.fvault).";
+            return;
+        }
+        var baseName = Path.GetFileNameWithoutExtension(_session.Title);
+        var dest = await _fileDialogService.ShowSaveFileAsync($"{baseName}.fvault", ".fvault");
+        if (string.IsNullOrWhiteSpace(dest)) return;
+        try
+        {
+            var pwd = VaultPassword;
+            await Task.Run(() => ArchiveVaultCrypto.EncryptFileToVault(_session.FilePath, dest, pwd));
+            StatusNote = $"Encrypted archive with AES-256-GCM → {Path.GetFileName(dest)}";
+        }
+        catch (Exception ex) { StatusNote = $"Vault encryption failed: {ex.Message}"; }
+    }
+
+    [RelayCommand]
+    public async Task DecryptVaultAsync()
+    {
+        if (string.IsNullOrWhiteSpace(VaultPassword))
+        {
+            StatusNote = "Enter the vault passphrase in Tools before decrypting a .fvault file.";
+            return;
+        }
+        var src = await _fileDialogService.ShowOpenFileAsync([".fvault"]);
+        if (string.IsNullOrWhiteSpace(src)) return;
+        var dest = await _fileDialogService.ShowSaveFileAsync(Path.GetFileNameWithoutExtension(src) + ".zip", ".zip");
+        if (string.IsNullOrWhiteSpace(dest)) return;
+        try
+        {
+            var pwd = VaultPassword;
+            await Task.Run(() => ArchiveVaultCrypto.DecryptVaultToFile(src, dest, pwd));
+            StatusNote = $"Decrypted vault → {Path.GetFileName(dest)}";
+            if (_openFileInShell is not null) await _openFileInShell(dest);
+        }
+        catch (Exception ex) { StatusNote = $"Vault decryption failed (check password): {ex.Message}"; }
+    }
+
+    [RelayCommand]
+    public async Task SplitArchiveAsync()
+    {
+        try
+        {
+            var chunkBytes = Math.Max(1L, SplitChunkMb) * 1024L * 1024L;
+            var parts = await Task.Run(() => ArchiveVaultCrypto.SplitArchive(_session.FilePath, chunkBytes));
+            StatusNote = string.Create(CultureInfo.InvariantCulture, $"Split into {parts.Count} volume(s): {Path.GetFileName(parts[0])} .. {Path.GetFileName(parts[^1])}");
+        }
+        catch (Exception ex) { StatusNote = $"Split failed: {ex.Message}"; }
+    }
+
+    [RelayCommand]
+    public async Task RejoinVolumesAsync()
+    {
+        var first = await _fileDialogService.ShowOpenFileAsync([".001"]);
+        if (string.IsNullOrWhiteSpace(first)) return;
+        var dest = await _fileDialogService.ShowSaveFileAsync("rejoined.zip", ".zip");
+        if (string.IsNullOrWhiteSpace(dest)) return;
+        try
+        {
+            var count = await Task.Run(() => ArchiveVaultCrypto.RejoinMultiVolume(first, dest));
+            StatusNote = string.Create(CultureInfo.InvariantCulture, $"Rejoined {count} volume(s) → {Path.GetFileName(dest)}");
+            if (_openFileInShell is not null) await _openFileInShell(dest);
+        }
+        catch (Exception ex) { StatusNote = $"Rejoin failed: {ex.Message}"; }
+    }
+
+    [RelayCommand]
+    public async Task SaveZipCommentAsync()
+    {
+        if (!CanModify) return;
+        try
+        {
+            var comment = ZipComment ?? string.Empty;
+            await Task.Run(() => ArchiveVaultCrypto.WriteZipComment(_session.FilePath, comment));
+            StatusNote = "Saved ZIP archive comment.";
+        }
+        catch (Exception ex) { StatusNote = $"Save comment failed: {ex.Message}"; }
+    }
+
+    [RelayCommand]
+    public async Task FindDuplicatesAsync()
+    {
+        StatusNote = "Scanning archive entries for exact SHA-256 duplicates...";
+        try
+        {
+            var groups = await Task.Run(() => ArchiveVaultCrypto.FindDuplicateEntries(_session.FilePath));
+            if (groups.Count == 0)
+            {
+                StatusNote = "No duplicate files found — every entry has a unique SHA-256 digest.";
+                return;
+            }
+            var lines = new StringBuilder();
+            lines.AppendLine(string.Create(CultureInfo.InvariantCulture, $"Found {groups.Count} duplicate group(s):"));
+            foreach (var g in groups.Take(20))
+                lines.AppendLine(CultureInfo.InvariantCulture, $"• ({ArchiveEntryInfo.FormatBytes(g.SizeBytes)}) {string.Join(", ", g.EntryPaths)}");
+            PreviewTitle = "Duplicate File Report";
+            PreviewText = lines.ToString();
+            IsPreviewOpen = true;
+            StatusNote = string.Create(CultureInfo.InvariantCulture, $"Found {groups.Count} duplicate file group(s) — see inspector.");
+        }
+        catch (Exception ex) { StatusNote = $"Duplicate scan failed: {ex.Message}"; }
     }
 
     [RelayCommand]
@@ -593,6 +710,11 @@ public sealed partial class ArchiveViewModel : ObservableObject, ISessionCommand
         new("archive.pack", "Archive: Compress Folder to .zip / .tar.gz...", "Archive", null, _ => PackFolderAsync()),
         new("archive.newZip", "Archive: Create Blank .zip...", "Archive", null, _ => CreateEmptyZipAsync()),
         new("archive.toTarGz", "Archive: Convert to .tar.gz...", "Archive", null, _ => ConvertArchiveAsync(".tar.gz")),
+        new("archive.encryptVault", "Archive: Encrypt to AES-256-GCM Vault (.fvault)...", "Archive", null, _ => EncryptToVaultAsync()),
+        new("archive.decryptVault", "Archive: Decrypt AES-256-GCM Vault (.fvault)...", "Archive", null, _ => DecryptVaultAsync()),
+        new("archive.split", "Archive: Split into Multi-Volume Parts (.001)...", "Archive", null, _ => SplitArchiveAsync()),
+        new("archive.rejoin", "Archive: Rejoin Multi-Volume Parts (.001)...", "Archive", null, _ => RejoinVolumesAsync()),
+        new("archive.dupes", "Archive: Scan for Duplicate Files (SHA-256)", "Archive", null, _ => FindDuplicatesAsync()),
         new("archive.add", "Archive: Add File to ZIP...", "Archive", null, _ => AddFileAsync(), () => CanModify)
     ];
 

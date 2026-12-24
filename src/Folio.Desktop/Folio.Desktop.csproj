@@ -2,11 +2,13 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <RootNamespace>Folio.Desktop</RootNamespace>
-    <AssemblyName>Folio.Desktop</AssemblyName>
+    <AssemblyName>Folio</AssemblyName>
     <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\folio.ico</ApplicationIcon>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
   </PropertyGroup>
 
   <ItemGroup>
@@ -32,6 +34,8 @@
     <ProjectReference Include="..\Modules\Archive\Folio.Archive.UI\Folio.Archive.UI.csproj" />
     <ProjectReference Include="..\Modules\Diff\Folio.Diff.Core\Folio.Diff.Core.csproj" />
     <ProjectReference Include="..\Modules\Diff\Folio.Diff.UI\Folio.Diff.UI.csproj" />
+    <ProjectReference Include="..\Modules\Design\Folio.Design.Core\Folio.Design.Core.csproj" />
+    <ProjectReference Include="..\Modules\Design\Folio.Design.UI\Folio.Design.UI.csproj" />
   </ItemGroup>
 
   <ItemGroup>

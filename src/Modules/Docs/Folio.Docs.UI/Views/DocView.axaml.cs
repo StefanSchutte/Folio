@@ -6,6 +6,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
+using Folio.Docs.Core.Services;
 using Folio.Docs.UI.ViewModels;
 
 namespace Folio.Docs.UI.Views;
@@ -20,6 +21,7 @@ public partial class DocView : UserControl
         DataContextChanged += OnDataContextChanged;
         EditorBox.AddHandler(KeyDownEvent, OnEditorKeyDown, RoutingStrategies.Tunnel);
         EditorScroller.AddHandler(DragDrop.DropEvent, OnEditorDrop);
+        VaultGraph.NodeClicked += OnGraphNodeClicked;
     }
 
     private DocViewModel? ViewModel => DataContext as DocViewModel;
@@ -194,6 +196,8 @@ public partial class DocView : UserControl
     {
         if (e.PropertyName == nameof(DocViewModel.ViewMode))
             UpdatePaneColumns();
+        else if (e.PropertyName == nameof(DocViewModel.IsTypewriterMode))
+            EditorBox.Padding = ViewModel?.IsTypewriterMode == true ? new Thickness(20, 220, 20, 220) : new Thickness(20, 22);
     }
 
     private void UpdatePaneColumns()
@@ -291,6 +295,18 @@ public partial class DocView : UserControl
     {
         if (ViewModel is not null && sender is Button { Tag: VaultFileItem item })
             await ViewModel.OpenVaultFileAsync(item);
+    }
+
+    private async void OnBacklinkClicked(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not null && sender is Button { Tag: VaultBacklink link })
+            await ViewModel.OpenBacklinkAsync(link);
+    }
+
+    private async void OnGraphNodeClicked(string filePath)
+    {
+        if (ViewModel is not null)
+            await ViewModel.OpenGraphNodeAsync(filePath);
     }
 
     private static void OnPreviewLinkClicked(object? sender, string url)

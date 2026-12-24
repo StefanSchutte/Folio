@@ -352,4 +352,123 @@ public static class SheetDataTools
         }
         return updates;
     }
+
+    /// <summary>
+    /// What-If Goal Seek (Excel solver): finds the input value for <paramref name="changingCell"/>
+    /// such that <paramref name="formulaCell"/> evaluates to <paramref name="targetValue"/>.
+    /// </summary>
+    public static (bool Converged, double Solution, double FinalValue, int Iterations) GoalSeek(
+        SheetModel model,
+        CellAddress formulaCell,
+        double targetValue,
+        CellAddress changingCell,
+        int maxIterations = 80)
+    {
+        var origRaw = model.GetRaw(changingCell);
+        double EvalAt(double x)
+        {
+            model.SetCellsBatch(new Dictionary<CellAddress, string>
+            {
+                [changingCell] = x.ToString("G15", CultureInfo.InvariantCulture)
+            });
+            return model.GetValue(formulaCell).TryAsNumber(out var v) ? v : double.NaN;
+        }
+
+        var x0 = model.GetValue(changingCell).TryAsNumber(out var init) ? init : 1.0;
+        var f0 = EvalAt(x0) - targetValue;
+        if (Math.Abs(f0) < 1e-6) return (true, x0, f0 + targetValue, 0);
+
+        var x1 = Math.Abs(x0) > 1e-6 ? x0 * 1.1 + 1.0 : 1.0;
+        var f1 = EvalAt(x1) - targetValue;
+
+        for (var iter = 1; iter <= maxIterations; iter++)
+        {
+            if (double.IsNaN(f1)) break;
+            if (Math.Abs(f1) < 1e-5)
+                return (true, Math.Round(x1, 6), f1 + targetValue, iter);
+
+            var denom = f1 - f0;
+            double x2;
+            if (Math.Abs(denom) < 1e-12)
+            {
+                x2 = x1 + (f1 > 0 ? -1.0 : 1.0);
+            }
+            else
+            {
+                var step = f1 * (x1 - x0) / denom;
+                if (double.IsNaN(step) || double.IsInfinity(step)) break;
+                x2 = x1 - Math.Clamp(step, -1e9, 1e9);
+            }
+
+            x0 = x1;
+            f0 = f1;
+            x1 = x2;
+            f1 = EvalAt(x1) - targetValue;
+        }
+
+        if (!double.IsNaN(f1) && Math.Abs(f1) < 1e-3)
+            return (true, Math.Round(x1, 6), f1 + targetValue, maxIterations);
+
+        model.SetCellsBatch(new Dictionary<CellAddress, string> { [changingCell] = origRaw });
+        return (false, init, model.GetValue(formulaCell).Number, maxIterations);
+    }
+
+    /// <summary>
+    /// Formats the selected range as an Excel-style banded table with header fill, borders, and optional Total Row.
+    /// </summary>
+    public static int FormatAsTable(SheetModel model, CellRange range, bool addTotalRow = true)
+    {
+        var norm = range.Normalize();
+        if (norm.End.Row <= norm.Start.Row) return 0;
+
+        var styled = 0;
+        for (var c = norm.Start.Column; c <= norm.End.Column; c++)
+        {
+            var hdr = new CellAddress(norm.Start.Row, c);
+            var st = model.GetStyle(hdr);
+            model.SetStyle(hdr, st with { Bold = true, FillColorHex = "#2563EB", TextColorHex = "#FFFFFF", BorderStyle = "bottom" });
+            styled++;
+
+            for (var r = norm.Start.Row + 1; r <= norm.End.Row; r++)
+            {
+                var addr = new CellAddress(r, c);
+                var cellSt = model.GetStyle(addr);
+                var banded = ((r - norm.Start.Row) % 2 == 0) ? "#1A2233" : null;
+                model.SetStyle(addr, cellSt with { FillColorHex = banded ?? cellSt.FillColorHex, BorderStyle = "box" });
+                styled++;
+            }
+        }
+
+        if (addTotalRow)
+        {
+            var totalRow = norm.End.Row + 1;
+            var updates = new Dictionary<CellAddress, string>();
+            for (var c = norm.Start.Column; c <= norm.End.Column; c++)
+            {
+                var addr = new CellAddress(totalRow, c);
+                if (c == norm.Start.Column)
+                {
+                    updates[addr] = "Total";
+                }
+                else
+                {
+                    var hasNums = false;
+                    for (var r = norm.Start.Row + 1; r <= norm.End.Row; r++)
+                    {
+                        if (model.GetValue(new CellAddress(r, c)).IsNumber) { hasNums = true; break; }
+                    }
+                    if (hasNums)
+                    {
+                        var colL = CellAddress.ColumnToLetters(c);
+                        updates[addr] = string.Create(CultureInfo.InvariantCulture, $"=SUM({colL}{norm.Start.Row + 2}:{colL}{norm.End.Row + 1})");
+                    }
+                }
+                model.SetStyle(addr, model.GetStyle(addr) with { Bold = true, BorderStyle = "double" });
+            }
+            if (updates.Count > 0)
+                model.SetCellsBatch(updates);
+        }
+
+        return styled;
+    }
 }

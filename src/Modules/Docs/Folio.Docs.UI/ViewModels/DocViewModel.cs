@@ -65,10 +65,26 @@ public sealed partial class DocViewModel : ObservableObject, ISessionCommandCont
     [ObservableProperty]
     private string _vaultFolderLabel = "No vault folder";
 
+    [ObservableProperty]
+    private VaultKnowledgeGraph? _vaultGraph;
+
+    [ObservableProperty]
+    private bool _isGraphOpen;
+
+    [ObservableProperty]
+    private bool _isTypewriterMode;
+
+    [ObservableProperty]
+    private int _wordGoal = 500;
+
+    [ObservableProperty]
+    private string _wordGoalText = string.Empty;
+
     private string? _vaultFolderPath;
 
     public ObservableCollection<TocHeading> TocHeadings { get; } = [];
     public ObservableCollection<VaultFileItem> VaultFiles { get; } = [];
+    public ObservableCollection<VaultBacklink> Backlinks { get; } = [];
 
     public DocViewModel(
         DocDocumentSession session,
@@ -103,6 +119,7 @@ public sealed partial class DocViewModel : ObservableObject, ISessionCommandCont
     public bool ShowVaultTab => SidebarTabIndex == 1;
     public bool HasVaultFiles => VaultFiles.Count > 0;
     public bool NoVaultFiles => VaultFiles.Count == 0;
+    public bool HasBacklinks => Backlinks.Count > 0;
 
     partial void OnContentChanged(string value)
     {
@@ -143,6 +160,46 @@ public sealed partial class DocViewModel : ObservableObject, ISessionCommandCont
 
     [RelayCommand]
     public void ToggleLineNumbers() => ShowLineNumbers = !ShowLineNumbers;
+
+    [RelayCommand]
+    public void ToggleTypewriterMode() => IsTypewriterMode = !IsTypewriterMode;
+
+    [RelayCommand]
+    public void OpenGraph()
+    {
+        var dir = _vaultFolderPath ?? BaseDirectory;
+        VaultGraph = string.IsNullOrWhiteSpace(dir) ? new VaultKnowledgeGraph([], []) : VaultGraphService.BuildGraph(dir);
+        IsGraphOpen = true;
+    }
+
+    [RelayCommand]
+    public void CloseGraph() => IsGraphOpen = false;
+
+    public async Task OpenGraphNodeAsync(string filePath)
+    {
+        IsGraphOpen = false;
+        if (_openFileInShell is not null && !string.IsNullOrWhiteSpace(filePath) && File.Exists(filePath))
+            await _openFileInShell(filePath);
+    }
+
+    [RelayCommand]
+    public async Task OpenBacklinkAsync(VaultBacklink? link)
+    {
+        if (link is null || _openFileInShell is null || !File.Exists(link.SourcePath)) return;
+        await _openFileInShell(link.SourcePath);
+    }
+
+    private void RefreshBacklinks()
+    {
+        Backlinks.Clear();
+        var dir = _vaultFolderPath ?? BaseDirectory;
+        if (!string.IsNullOrWhiteSpace(dir) && !string.IsNullOrWhiteSpace(_session.FilePath))
+        {
+            foreach (var bl in VaultGraphService.FindBacklinks(dir, _session.FilePath))
+                Backlinks.Add(bl);
+        }
+        OnPropertyChanged(nameof(HasBacklinks));
+    }
 
     [RelayCommand]
     public void ShowOutline()
@@ -189,6 +246,7 @@ public sealed partial class DocViewModel : ObservableObject, ISessionCommandCont
         OnPropertyChanged(nameof(HasVaultFiles));
         OnPropertyChanged(nameof(NoVaultFiles));
         OnPropertyChanged(nameof(BaseDirectory));
+        RefreshBacklinks();
     }
 
     [RelayCommand]
@@ -345,7 +403,9 @@ public sealed partial class DocViewModel : ObservableObject, ISessionCommandCont
         var text = Content ?? string.Empty;
         var stats = MarkdownParser.ComputeStats(text);
         var minLabel = stats.ReadingMinutes <= 1 ? "1 min read" : string.Create(CultureInfo.InvariantCulture, $"{stats.ReadingMinutes} min read");
-        TelemetryText = string.Create(CultureInfo.InvariantCulture, $"{stats.Words} words · {minLabel}");
+        var goalPct = WordGoal > 0 ? Math.Min(100, (int)Math.Round(stats.Words * 100.0 / WordGoal)) : 0;
+        WordGoalText = string.Create(CultureInfo.InvariantCulture, $"Goal: {stats.Words}/{WordGoal} ({goalPct}%)");
+        TelemetryText = string.Create(CultureInfo.InvariantCulture, $"{stats.Words} words · {minLabel} · {goalPct}%");
 
         var sb = new StringBuilder(stats.Lines * 4);
         for (var i = 1; i <= stats.Lines; i++)
@@ -366,6 +426,8 @@ public sealed partial class DocViewModel : ObservableObject, ISessionCommandCont
         new("docs.editor", "Markdown: Editor Only", "Markdown", null, _ => { ViewMode = DocViewMode.Editor; return Task.CompletedTask; }),
         new("docs.preview", "Markdown: Preview Only", "Markdown", null, _ => { ViewMode = DocViewMode.Preview; return Task.CompletedTask; }),
         new("docs.focus", "Markdown: Toggle Focus Mode", "Markdown", "F11", _ => { ToggleFocusMode(); return Task.CompletedTask; }),
+        new("docs.typewriter", "Markdown: Toggle Typewriter Scrolling", "Markdown", null, _ => { ToggleTypewriterMode(); return Task.CompletedTask; }),
+        new("docs.graph", "Markdown: Open Vault Knowledge Graph", "Markdown", null, _ => { OpenGraph(); return Task.CompletedTask; }),
         new("docs.toc", "Markdown: Toggle Outline & Vault", "Markdown", null, _ => { ToggleToc(); return Task.CompletedTask; }),
         new("docs.vault", "Markdown: Open Vault Folder...", "Markdown", null, _ => OpenVaultFolderAsync()),
         new("docs.exportDocx", "Export Markdown to Word (.docx)...", "Markdown", null, _ => ExportDocxAsync()),

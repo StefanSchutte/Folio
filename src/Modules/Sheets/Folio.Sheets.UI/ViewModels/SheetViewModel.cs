@@ -71,6 +71,11 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
     [ObservableProperty] private string _customRuleThreshold = "0";
     [ObservableProperty] private string _customRuleText = "Over";
     [ObservableProperty] private int _pivotGroupColumn;
+    [ObservableProperty] private string _goalSeekTarget = "1000";
+    [ObservableProperty] private string _goalSeekChangingCell = "B2";
+    [ObservableProperty] private string _newRangeName = "TaxRate";
+    [ObservableProperty] private string _activeCellNote = string.Empty;
+    [ObservableProperty] private string _auditTraceText = string.Empty;
 
     private readonly Dictionary<int, HashSet<string>> _columnFilters = [];
     private List<CellAddress> _findMatches = [];
@@ -142,6 +147,7 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
         NotifyStyleProps();
         UpdateSelectionStats();
         SyncValidationOptions();
+        ActiveCellNote = Model.GetNote(SelectedCell);
     }
 
     private void SyncValidationOptions()
@@ -823,6 +829,63 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
         var ms = _session.Model.LastRecalcMilliseconds;
         var msText = ms < 0.01 ? "<0.01" : ms.ToString("0.00", CultureInfo.InvariantCulture);
         TelemetryText = string.Create(CultureInfo.InvariantCulture, $"{_session.Model.PopulatedCellCount} cells · {msText} ms");
+    }
+
+    [RelayCommand]
+    public void FormatAsTable()
+    {
+        var count = SheetDataTools.FormatAsTable(Model, _selection, addTotalRow: true);
+        if (count == 0)
+        {
+            TelemetryText = "Select a multi-row range (header + data) to Format as Table";
+            return;
+        }
+        GridVersion++;
+        TelemetryText = $"Formatted table with banded rows & Total Row ({count} cells)";
+    }
+
+    [RelayCommand]
+    public void RunGoalSeek()
+    {
+        if (!double.TryParse(GoalSeekTarget, NumberStyles.Float, CultureInfo.InvariantCulture, out var target) ||
+            !CellAddress.TryParse(GoalSeekChangingCell, out var changing))
+        {
+            TelemetryText = "Goal Seek: enter numeric target & valid changing cell (e.g. B2)";
+            return;
+        }
+        var res = SheetDataTools.GoalSeek(Model, SelectedCell, target, changing);
+        GridVersion++;
+        TelemetryText = res.Converged
+            ? string.Create(CultureInfo.InvariantCulture, $"Goal Seek converged in {res.Iterations} iters: {changing.ToA1()} = {res.Solution:0.####}")
+            : $"Goal Seek did not converge on {SelectedCell.ToA1()}";
+    }
+
+    [RelayCommand]
+    public void AddNamedRange()
+    {
+        if (string.IsNullOrWhiteSpace(NewRangeName)) return;
+        Model.SetNamedRange(NewRangeName.Trim(), SelectedAddressLabel);
+        GridVersion++;
+        TelemetryText = $"Named '{NewRangeName.Trim()}' → {SelectedAddressLabel}";
+    }
+
+    [RelayCommand]
+    public void SaveCellNote()
+    {
+        Model.SetNote(SelectedCell, ActiveCellNote);
+        GridVersion++;
+        TelemetryText = string.IsNullOrWhiteSpace(ActiveCellNote)
+            ? $"Cleared note on {SelectedCell.ToA1()}"
+            : $"Saved note on {SelectedCell.ToA1()}";
+    }
+
+    [RelayCommand]
+    public void TraceFormulaAudit()
+    {
+        var precs = Model.GetPrecedents(SelectedCell).Select(a => a.ToA1()).ToList();
+        var deps = Model.GetDependents(SelectedCell).Select(a => a.ToA1()).ToList();
+        AuditTraceText = $"{SelectedCell.ToA1()}: Precedents [{(precs.Count > 0 ? string.Join(", ", precs) : "none")}] · Dependents [{(deps.Count > 0 ? string.Join(", ", deps) : "none")}]";
+        TelemetryText = AuditTraceText;
     }
 
     public IReadOnlyList<SuiteCommand> GetContextualCommands() =>

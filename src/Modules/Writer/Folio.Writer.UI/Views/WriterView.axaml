@@ -295,6 +295,18 @@
                     <ComboBox Grid.Column="1" ItemsSource="{x:Static vm:WriterViewModel.MarginOptions}" SelectedItem="{Binding SelectedMargins}" HorizontalAlignment="Stretch" MinHeight="26" />
                   </Grid>
                   <CheckBox IsChecked="{Binding IsLandscape}" Content="Landscape orientation" FontSize="11.5" />
+                  <CheckBox IsChecked="{Binding IsTwoColumnLayout}" Content="2-Column Newsletter Layout (PDF)" FontSize="11.5" />
+                  <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" Margin="0,2" />
+                  <TextBlock Text="WATERMARK (E.G. DRAFT)" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+                  <TextBox Classes="compact" Text="{Binding WatermarkText}" Watermark="CONFIDENTIAL / DRAFT" />
+                  <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" Margin="0,2" />
+                  <TextBlock Text="CITATIONS &amp; BIBLIOGRAPHY" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+                  <TextBox Classes="compact" Text="{Binding CitationAuthor}" Watermark="Author (e.g. Knuth)" />
+                  <TextBox Classes="compact" Text="{Binding CitationTitle}" Watermark="Title of source" />
+                  <StackPanel Orientation="Horizontal" Spacing="4">
+                    <Button Classes="primary" Content="+ Cite" Command="{Binding AddCitationCommand}" Padding="8,3" FontSize="11" />
+                    <Button Classes="toolbar" Content="Insert References" Command="{Binding InsertBibliographyCommand}" Padding="8,3" FontSize="11" />
+                  </StackPanel>
                 </StackPanel>
               </Flyout>
             </Button.Flyout>
@@ -331,6 +343,8 @@
             <Button Classes="toolbar" Command="{Binding AddTableColumnCommand}" Content="+Col" FontSize="10.5" MinHeight="24" Padding="5,2" />
             <Button Classes="toolbar" Command="{Binding DeleteTableColumnCommand}" Content="-Col" FontSize="10.5" MinHeight="24" Padding="5,2" />
             <Button Classes="toolbar" Command="{Binding ToggleTableHeaderRowCommand}" Content="Header" FontSize="10.5" MinHeight="24" Padding="5,2" ToolTip.Tip="Toggle Table Header Shading" />
+            <Button Classes="toolbar" Command="{Binding EvaluateActiveTableFormulasCommand}" Content="fx Calc" FontSize="10.5" MinHeight="24" Padding="5,2" ToolTip.Tip="Evaluate Table Formulas (=SUM(ABOVE), =AVERAGE(ABOVE))" />
+            <Button Classes="toolbar" Command="{Binding ToggleTableStripingCommand}" Content="Stripes" FontSize="10.5" MinHeight="24" Padding="5,2" ToolTip.Tip="Toggle Striped Table Rows" />
           </StackPanel>
 
           <!-- Contextual Image Resize Controls -->
@@ -343,6 +357,19 @@
         </StackPanel>
 
         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+          <Button Classes="toolbar" Classes.active="{Binding IsReadOnlyProtected}" Command="{Binding ToggleProtectDocumentCommand}"
+                  Content="Protect" FontSize="11" MinHeight="24" Padding="6,2" ToolTip.Tip="Review Lock (Enforce Track Changes &amp; Comments)" />
+          <Button Classes="toolbar" Content="Stats" FontSize="11" MinHeight="24" Padding="6,2" ToolTip.Tip="Readability &amp; Writing Analyzer">
+            <Button.Flyout>
+              <Flyout Placement="BottomEdgeAlignedRight" FlyoutPresenterClasses="folio-popover">
+                <StackPanel Width="280" Spacing="6">
+                  <TextBlock Text="WRITING &amp; READABILITY INSPECTOR" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+                  <TextBlock Text="{Binding ReadabilitySummary}" FontSize="12" FontWeight="Medium" TextWrapping="Wrap" Foreground="{DynamicResource FolioTextPrimary}" />
+                  <TextBlock Text="{Binding RepeatedWordsText}" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource FolioTextSecondary}" />
+                </StackPanel>
+              </Flyout>
+            </Button.Flyout>
+          </Button>
           <Button Classes="toolbar" Classes.active="{Binding IsTrackChangesEnabled}" Command="{Binding ToggleTrackChangesCommand}"
                   Content="Track" FontSize="11" MinHeight="24" Padding="7,2" ToolTip.Tip="Toggle Track Changes (OOXML Revisions)" />
           <Button Classes="toolbar" IsVisible="{Binding HasPendingRevisions}" Command="{Binding AcceptAllRevisionsCommand}"
@@ -399,10 +426,16 @@
               <ItemsControl ItemsSource="{Binding OutlineItems}">
                 <ItemsControl.ItemTemplate>
                   <DataTemplate x:DataType="vm:WriterOutlineItem">
-                    <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
-                            Padding="8,5" Click="OnOutlineItemClicked" Tag="{Binding BlockId}">
-                      <TextBlock Text="{Binding Text}" Margin="{Binding Indent}" FontSize="11.5" TextTrimming="CharacterEllipsis" />
-                    </Button>
+                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="2">
+                      <Button Grid.Column="0" Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                              Padding="8,5" Click="OnOutlineItemClicked" Tag="{Binding BlockId}">
+                        <TextBlock Text="{Binding Text}" Margin="{Binding Indent}" FontSize="11.5" TextTrimming="CharacterEllipsis" />
+                      </Button>
+                      <Button Grid.Column="1" Classes="toolbar" Width="20" MinHeight="22" Padding="0" FontSize="10" Content="↑"
+                              Click="OnOutlineMoveUpClicked" Tag="{Binding BlockId}" ToolTip.Tip="Move Section Up" />
+                      <Button Grid.Column="2" Classes="toolbar" Width="20" MinHeight="22" Padding="0" FontSize="10" Content="↓"
+                              Click="OnOutlineMoveDownClicked" Tag="{Binding BlockId}" ToolTip.Tip="Move Section Down" />
+                    </Grid>
                   </DataTemplate>
                 </ItemsControl.ItemTemplate>
               </ItemsControl>

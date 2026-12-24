@@ -183,6 +183,12 @@ public sealed partial class DiffViewModel : ObservableObject, ISessionCommandCon
     private bool _ignoreCase;
 
     [ObservableProperty]
+    private bool _ignoreBlankLines;
+
+    [ObservableProperty]
+    private string _ignoreRegexPattern = string.Empty;
+
+    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CodeWrapMode))]
     private bool _wordWrap;
 
@@ -292,6 +298,18 @@ public sealed partial class DiffViewModel : ObservableObject, ISessionCommandCon
         _session.SetOptions(_session.Options with { IgnoreCase = value });
     }
 
+    partial void OnIgnoreBlankLinesChanged(bool value)
+    {
+        if (_syncing) return;
+        _session.SetOptions(_session.Options with { IgnoreBlankLines = value });
+    }
+
+    partial void OnIgnoreRegexPatternChanged(string value)
+    {
+        if (_syncing) return;
+        _session.SetOptions(_session.Options with { IgnoreRegexPattern = string.IsNullOrWhiteSpace(value) ? null : value });
+    }
+
     partial void OnCollapseUnchangedChanged(bool value) => RebuildVisibleRows();
     partial void OnFolderDiffsOnlyChanged(bool value) => RebuildFolderEntries();
 
@@ -306,6 +324,8 @@ public sealed partial class DiffViewModel : ObservableObject, ISessionCommandCon
             RightText = _session.RightText;
             IgnoreWhitespace = _session.Options.IgnoreWhitespace;
             IgnoreCase = _session.Options.IgnoreCase;
+            IgnoreBlankLines = _session.Options.IgnoreBlankLines;
+            IgnoreRegexPattern = _session.Options.IgnoreRegexPattern ?? string.Empty;
         }
         finally
         {
@@ -484,6 +504,36 @@ public sealed partial class DiffViewModel : ObservableObject, ISessionCommandCon
         if (_openFileInShell is not null)
             await _openFileInShell(dest);
     }
+
+    [RelayCommand]
+    public async Task ExportHtmlReportAsync()
+    {
+        var dest = await _fileDialogService.ShowSaveFileAsync("Diff_Report.html", ".html");
+        if (string.IsNullOrWhiteSpace(dest)) return;
+        await Task.Run(() => DiffProExporter.ExportHtmlReport(_session.LeftTitle, _session.RightTitle, _session.Result, dest));
+        StatusNote = $"Exported standalone HTML5 Diff Report → {Path.GetFileName(dest)}";
+    }
+
+    [RelayCommand]
+    public async Task CompareBinaryHexAsync()
+    {
+        var left = await _fileDialogService.ShowOpenFileAsync(["*"]);
+        if (string.IsNullOrWhiteSpace(left)) return;
+        var right = await _fileDialogService.ShowOpenFileAsync(["*"]);
+        if (string.IsNullOrWhiteSpace(right)) return;
+        try
+        {
+            var hex = await Task.Run(() => DiffProExporter.CompareBinaryHex(left, right));
+            _session.SetLeft(Path.GetFileName(left) + " (Hex)", hex.LeftHex, markDirty: false, sourcePath: left);
+            _session.SetRight(Path.GetFileName(right) + " (Hex)", hex.RightHex, markDirty: false, sourcePath: right);
+            ViewMode = DiffViewMode.SideBySide;
+            StatusNote = string.Create(CultureInfo.InvariantCulture,
+                $"Binary Hex Diff: {hex.ChangedBytes:N0} / {hex.ComparedBytes:N0} byte(s) differ");
+        }
+        catch (Exception ex) { StatusNote = $"Hex diff failed: {ex.Message}"; }
+    }
+
+    [RelayCommand] private void ToggleIgnoreBlankLines() => IgnoreBlankLines = !IgnoreBlankLines;
 
     [RelayCommand]
     public async Task CompareSpreadsheetsAsync()
@@ -762,7 +812,9 @@ public sealed partial class DiffViewModel : ObservableObject, ISessionCommandCon
         new("diff.folders", "Diff: Compare Two Folders...", "Diff", null, _ => CompareFoldersAsync()),
         new("diff.sheets", "Diff: Compare Two Spreadsheets (.xlsx/.csv)...", "Diff", null, _ => CompareSpreadsheetsAsync()),
         new("diff.images", "Diff: Visual Image Pixel Diff...", "Diff", null, _ => CompareImagesAsync()),
+        new("diff.hex", "Diff: Binary Hex Diff (Byte-Level)...", "Diff", null, _ => CompareBinaryHexAsync()),
         new("diff.threeWay", "Diff: 3-Way Merge Studio", "Diff", null, _ => { SetThreeWayMode(); return Task.CompletedTask; }),
+        new("diff.htmlReport", "Diff: Export Standalone HTML5 Report...", "Diff", null, _ => ExportHtmlReportAsync()),
         new("diff.pdfRedline", "Diff: Export PDF Redline Report...", "Diff", null, _ => ExportPdfRedlineAsync()),
         new("diff.mergeRight", "Diff: Merge Current Hunk Left → Right", "Diff", null, _ => { TakeLeftHunk(); return Task.CompletedTask; }, () => HasHunks),
         new("diff.mergeLeft", "Diff: Merge Current Hunk Right → Left", "Diff", null, _ => { TakeRightHunk(); return Task.CompletedTask; }, () => HasHunks),

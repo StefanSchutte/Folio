@@ -113,6 +113,35 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
     private double _straighten; // -45..+45
 
     [ObservableProperty]
+    private double _curveShadows; // -40..+40
+
+    [ObservableProperty]
+    private double _curveMidtones; // -40..+40
+
+    [ObservableProperty]
+    private double _curveHighlights; // -40..+40
+
+    [ObservableProperty]
+    private double _clarity; // -100..+100
+
+    [ObservableProperty]
+    private double _splitToneStrength; // 0..100
+
+    [ObservableProperty]
+    private int _selectedHslChannel; // 0..7 (R,O,Y,G,A,B,P,M)
+
+    [ObservableProperty]
+    private double _hslChannelSat; // -100..+100
+
+    [ObservableProperty]
+    private double _hslChannelLum; // -100..+100
+
+    private PhotoHslMixer _hslMixer = PhotoHslMixer.Identity;
+    private static string? _copiedRecipeJson;
+
+    public string[] HslChannelNames { get; } = ["Red", "Orange", "Yellow", "Green", "Aqua", "Blue", "Purple", "Magenta"];
+
+    [ObservableProperty]
     private string _activeMarkupTool = "None";
 
     [ObservableProperty]
@@ -255,6 +284,15 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
             LevelsGamma = Math.Round(a.LevelsGamma, 2);
             LevelsWhite = Math.Round(a.LevelsWhite * 100);
             Straighten = Math.Round(a.StraightenDegrees, 1);
+            CurveShadows = Math.Round(a.CurveShadows * 100);
+            CurveMidtones = Math.Round(a.CurveMidtones * 100);
+            CurveHighlights = Math.Round(a.CurveHighlights * 100);
+            Clarity = Math.Round(a.Clarity * 100);
+            SplitToneStrength = Math.Round(a.SplitToneStrength * 100);
+            _hslMixer = a.HslMixer ?? PhotoHslMixer.Identity;
+            var ch = _hslMixer.GetChannel(SelectedHslChannel);
+            HslChannelSat = Math.Round(ch.Saturation * 100);
+            HslChannelLum = Math.Round(ch.Luminance * 100);
             Grayscale = a.Grayscale;
             Sepia = a.Sepia;
             Invert = a.Invert;
@@ -365,7 +403,13 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
             LevelsBlack: (float)(LevelsBlack / 100.0),
             LevelsGamma: (float)LevelsGamma,
             LevelsWhite: (float)(LevelsWhite / 100.0),
-            StraightenDegrees: (float)Straighten);
+            StraightenDegrees: (float)Straighten,
+            CurveShadows: (float)(CurveShadows / 100.0),
+            CurveMidtones: (float)(CurveMidtones / 100.0),
+            CurveHighlights: (float)(CurveHighlights / 100.0),
+            Clarity: (float)(Clarity / 100.0),
+            SplitToneStrength: (float)(SplitToneStrength / 100.0),
+            HslMixer: _hslMixer.IsIdentity ? null : _hslMixer);
         _session.SetAdjustments(next, recordUndo);
     }
 
@@ -384,6 +428,77 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
     partial void OnLevelsGammaChanged(double value) => PushAdjustments(recordUndo: false);
     partial void OnLevelsWhiteChanged(double value) => PushAdjustments(recordUndo: false);
     partial void OnStraightenChanged(double value) => PushAdjustments(recordUndo: false);
+    partial void OnCurveShadowsChanged(double value) => PushAdjustments(recordUndo: false);
+    partial void OnCurveMidtonesChanged(double value) => PushAdjustments(recordUndo: false);
+    partial void OnCurveHighlightsChanged(double value) => PushAdjustments(recordUndo: false);
+    partial void OnClarityChanged(double value) => PushAdjustments(recordUndo: false);
+    partial void OnSplitToneStrengthChanged(double value) => PushAdjustments(recordUndo: false);
+
+    partial void OnSelectedHslChannelChanged(int value)
+    {
+        _syncingSliders = true;
+        try
+        {
+            var ch = _hslMixer.GetChannel(value);
+            HslChannelSat = Math.Round(ch.Saturation * 100);
+            HslChannelLum = Math.Round(ch.Luminance * 100);
+        }
+        finally { _syncingSliders = false; }
+    }
+
+    partial void OnHslChannelSatChanged(double value)
+    {
+        if (_syncingSliders) return;
+        _hslMixer = _hslMixer.WithChannel(SelectedHslChannel, new PhotoHslChannel((float)(value / 100.0), (float)(HslChannelLum / 100.0)));
+        PushAdjustments(recordUndo: false);
+    }
+
+    partial void OnHslChannelLumChanged(double value)
+    {
+        if (_syncingSliders) return;
+        _hslMixer = _hslMixer.WithChannel(SelectedHslChannel, new PhotoHslChannel((float)(HslChannelSat / 100.0), (float)(value / 100.0)));
+        PushAdjustments(recordUndo: false);
+    }
+
+    [RelayCommand]
+    public void CopyRecipe()
+    {
+        _copiedRecipeJson = PhotoRecipeSerializer.Serialize(_session.Adjustments);
+        TelemetryText = "Copied Edit Recipe to memory";
+    }
+
+    [RelayCommand]
+    public void PasteRecipe()
+    {
+        if (string.IsNullOrWhiteSpace(_copiedRecipeJson)) return;
+        var parsed = PhotoRecipeSerializer.Deserialize(_copiedRecipeJson);
+        if (parsed is null) return;
+        _session.SetAdjustments(parsed, recordUndo: true);
+        TelemetryText = "Pasted Edit Recipe";
+    }
+
+    [RelayCommand]
+    public async Task SaveRecipePresetAsync()
+    {
+        var dest = await _fileDialogService.ShowSaveFileAsync("MyLook.fpreset", ".fpreset");
+        if (string.IsNullOrWhiteSpace(dest)) return;
+        await File.WriteAllTextAsync(dest, PhotoRecipeSerializer.Serialize(_session.Adjustments));
+        TelemetryText = $"Saved preset {Path.GetFileName(dest)}";
+    }
+
+    [RelayCommand]
+    public void CaptureScreen()
+    {
+        var bmp = ScreenCaptureService.CapturePrimaryScreen();
+        if (bmp is null)
+        {
+            TelemetryText = "Screen capture unavailable on this display";
+            return;
+        }
+        _session.ReplaceWithBitmap(bmp);
+        FitRequested?.Invoke(this, EventArgs.Empty);
+        TelemetryText = $"Captured screen ({bmp.Width} × {bmp.Height})";
+    }
     partial void OnExportQualityChanged(int value) => UpdateEstimatedSize();
     partial void OnActiveMarkupToolChanged(string value) => OnPropertyChanged(nameof(IsMarkupActive));
     partial void OnGrayscaleChanged(bool value) => PushAdjustments(recordUndo: true);
@@ -760,6 +875,10 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
         new("photos.rotLeft", "Photos: Rotate 90° Counter-Clockwise", "Photos", null, _ => { RotateLeft(); return Task.CompletedTask; }),
         new("photos.crop", "Photos: Toggle Crop Mode", "Photos", null, _ => { ToggleCrop(); return Task.CompletedTask; }),
         new("photos.autoEnhance", "Photos: Auto-Enhance Tone & Contrast", "Photos", null, _ => { AutoEnhance(); return Task.CompletedTask; }),
+        new("photos.captureScreen", "Photos: 1-Click Capture Screen", "Photos", null, _ => { CaptureScreen(); return Task.CompletedTask; }),
+        new("photos.copyRecipe", "Photos: Copy Edit Recipe", "Photos", null, _ => { CopyRecipe(); return Task.CompletedTask; }),
+        new("photos.pasteRecipe", "Photos: Paste Edit Recipe", "Photos", null, _ => { PasteRecipe(); return Task.CompletedTask; }),
+        new("photos.savePreset", "Photos: Save Custom Preset (.fpreset)...", "Photos", null, _ => SaveRecipePresetAsync()),
         new("photos.batchWebp", "Photos: Batch Convert Folder to WebP...", "Photos", null, _ => BatchConvertFolderAsync("webp")),
         new("photos.contactSheet", "Photos: Export Folder Contact Sheet PDF...", "Photos", null, _ => ExportContactSheetPdfAsync()),
         new("photos.reset", "Photos: Reset Adjustments", "Photos", null, _ => { ResetAll(); return Task.CompletedTask; }),

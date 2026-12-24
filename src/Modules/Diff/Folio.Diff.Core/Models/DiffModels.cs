@@ -12,7 +12,9 @@ public enum DiffLineKind
 
 public sealed record DiffOptions(
     bool IgnoreWhitespace = false,
-    bool IgnoreCase = false);
+    bool IgnoreCase = false,
+    bool IgnoreBlankLines = false,
+    string? IgnoreRegexPattern = null);
 
 public sealed record UnifiedDiffLine(
     DiffLineKind Kind,

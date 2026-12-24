@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 using Folio.Diff.Core.Models;
 
 namespace Folio.Diff.Core.Engine;
@@ -32,8 +33,16 @@ public static class MyersDiff
     public static DiffResult Compute(string? leftText, string? rightText, DiffOptions? options = null)
     {
         var opts = options ?? new DiffOptions();
-        var left = SplitLines(leftText);
-        var right = SplitLines(rightText);
+        var rawLeft = SplitLines(leftText);
+        var rawRight = SplitLines(rightText);
+
+        string[] left = rawLeft;
+        string[] right = rawRight;
+        if (opts.IgnoreBlankLines)
+        {
+            left = rawLeft.Where(l => !string.IsNullOrWhiteSpace(l)).ToArray();
+            right = rawRight.Where(l => !string.IsNullOrWhiteSpace(l)).ToArray();
+        }
 
         var normLeft = NormalizeAll(left, opts);
         var normRight = NormalizeAll(right, opts);
@@ -432,18 +441,30 @@ public static class MyersDiff
 
     private static string[] NormalizeAll(string[] lines, DiffOptions opts)
     {
-        if (!opts.IgnoreWhitespace && !opts.IgnoreCase)
+        Regex? ignoreRx = null;
+        if (!string.IsNullOrWhiteSpace(opts.IgnoreRegexPattern))
+        {
+            try { ignoreRx = new Regex(opts.IgnoreRegexPattern, RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250)); }
+            catch { ignoreRx = null; }
+        }
+
+        if (!opts.IgnoreWhitespace && !opts.IgnoreCase && ignoreRx is null)
             return lines;
 
         var result = new string[lines.Length];
         for (var i = 0; i < lines.Length; i++)
-            result[i] = NormalizeLine(lines[i], opts);
+            result[i] = NormalizeLine(lines[i], opts, ignoreRx);
         return result;
     }
 
-    private static string NormalizeLine(string line, DiffOptions opts)
+    private static string NormalizeLine(string line, DiffOptions opts, Regex? ignoreRx)
     {
         var s = line;
+        if (ignoreRx is not null)
+        {
+            try { s = ignoreRx.Replace(s, string.Empty); }
+            catch { /* regex timeout */ }
+        }
         if (opts.IgnoreWhitespace)
         {
             var sb = new StringBuilder(s.Length);

@@ -1,0 +1,136 @@
+using System.Globalization;
+using System.Net;
+using System.Text;
+using Folio.Diff.Core.Models;
+
+namespace Folio.Diff.Core.IO;
+
+public sealed record BinaryHexDiffSummary(string LeftHex, string RightHex, int ChangedBytes, int ComparedBytes);
+
+/// <summary>
+/// Folio Diff v8.0 Pro tools:
+/// - Binary / Hex byte-level comparison view (16-byte canonical hex + ASCII dump)
+/// - Standalone self-contained HTML5 side-by-side diff report export
+/// </summary>
+public static class DiffProExporter
+{
+    public static BinaryHexDiffSummary CompareBinaryHex(string leftPath, string rightPath, int maxBytes = 65536)
+    {
+        var leftBytes = ReadHead(leftPath, maxBytes);
+        var rightBytes = ReadHead(rightPath, maxBytes);
+        var maxLen = Math.Max(leftBytes.Length, rightBytes.Length);
+        var changed = 0;
+        for (var i = 0; i < maxLen; i++)
+        {
+            var lb = i < leftBytes.Length ? leftBytes[i] : -1;
+            var rb = i < rightBytes.Length ? rightBytes[i] : -1;
+            if (lb != rb) changed++;
+        }
+
+        return new BinaryHexDiffSummary(
+            FormatHexDump(leftBytes),
+            FormatHexDump(rightBytes),
+            changed,
+            maxLen);
+    }
+
+    public static string FormatHexDump(byte[] data)
+    {
+        var sb = new StringBuilder(data.Length * 5);
+        for (var offset = 0; offset < data.Length; offset += 16)
+        {
+            if (offset > 0) sb.AppendLine();
+            sb.Append(offset.ToString("X8", CultureInfo.InvariantCulture)).Append(": ");
+            for (var i = 0; i < 16; i++)
+            {
+                if (offset + i < data.Length)
+                    sb.Append(data[offset + i].ToString("X2", CultureInfo.InvariantCulture)).Append(' ');
+                else
+                    sb.Append("   ");
+                if (i == 7) sb.Append(' ');
+            }
+            sb.Append("| ");
+            for (var i = 0; i < 16 && offset + i < data.Length; i++)
+            {
+                var b = data[offset + i];
+                sb.Append(b is >= 32 and <= 126 ? (char)b : '.');
+            }
+        }
+        return sb.ToString();
+    }
+
+    private static byte[] ReadHead(string path, int maxBytes)
+    {
+        using var fs = File.OpenRead(path);
+        var len = (int)Math.Min(maxBytes, fs.Length);
+        var buf = new byte[len];
+        var read = 0;
+        while (read < len)
+        {
+            var n = fs.Read(buf, read, len - read);
+            if (n <= 0) break;
+            read += n;
+        }
+        return read == len ? buf : buf[..read];
+    }
+
+    public static void ExportHtmlReport(string leftTitle, string rightTitle, DiffResult result, string destinationPath)
+    {
+        var sb = new StringBuilder(16384);
+        sb.AppendLine("<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">");
+        sb.Append("<title>Folio Diff Report — ").Append(WebUtility.HtmlEncode(leftTitle)).Append(" vs ").Append(WebUtility.HtmlEncode(rightTitle)).AppendLine("</title>");
+        sb.AppendLine("""
+<style>
+  body { margin:0; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; background:#0d1117; color:#e6edf3; }
+  header { padding:16px 24px; background:#161b22; border-bottom:1px solid #30363d; display:flex; justify-content:space-between; align-items:center; }
+  .badges span { padding:3px 8px; border-radius:6px; font-size:12px; font-weight:600; margin-left:6px; }
+  .add-b { background:#12261e; color:#3fb950; } .rem-b { background:#2d1619; color:#f85149; }
+  table { width:100%; border-collapse:collapse; font-family: ui-monospace, Consolas, monospace; font-size:12.5px; table-layout:fixed; }
+  th { background:#161b22; color:#8b949e; text-align:left; padding:8px 12px; border-bottom:1px solid #30363d; }
+  td { padding:2px 8px; white-space:pre-wrap; word-break:break-word; vertical-align:top; border-bottom:1px solid #1c2128; }
+  td.ln { width:46px; text-align:right; color:#6e7681; user-select:none; border-right:1px solid #21262d; }
+  td.rem { background:rgba(248,81,73,0.14); } td.add { background:rgba(63,185,80,0.14); } td.emp { background:rgba(139,148,158,0.06); }
+  mark.rem { background:rgba(248,81,73,0.38); color:inherit; border-radius:2px; }
+  mark.add { background:rgba(63,185,80,0.38); color:inherit; border-radius:2px; }
+</style></head><body>
+""");
+        sb.Append("<header><div><strong>Folio Diff Report</strong> &nbsp;·&nbsp; ")
+          .Append(WebUtility.HtmlEncode(leftTitle)).Append(" &harr; ").Append(WebUtility.HtmlEncode(rightTitle))
+          .Append("</div><div class=\"badges\"><span class=\"add-b\">+").Append(result.AddedCount)
+          .Append("</span><span class=\"rem-b\">&minus;").Append(result.RemovedCount)
+          .AppendLine("</span></div></header>");
+        sb.AppendLine("<table><thead><tr><th class=\"ln\">#</th><th>").Append(WebUtility.HtmlEncode(leftTitle))
+          .Append("</th><th class=\"ln\">#</th><th>").Append(WebUtility.HtmlEncode(rightTitle)).AppendLine("</th></tr></thead><tbody>");
+
+        foreach (var row in result.SideBySide)
+        {
+            var lCls = row.LeftKind switch { DiffLineKind.Removed => "rem", DiffLineKind.Empty => "emp", _ => "" };
+            var rCls = row.RightKind switch { DiffLineKind.Added => "add", DiffLineKind.Empty => "emp", _ => "" };
+            sb.Append("<tr><td class=\"ln\">").Append(row.LeftLineLabel).Append("</td><td class=\"").Append(lCls).Append("\">");
+            AppendSpans(sb, row.LeftSpans, row.LeftText, "rem");
+            sb.Append("</td><td class=\"ln\">").Append(row.RightLineLabel).Append("</td><td class=\"").Append(rCls).Append("\">");
+            AppendSpans(sb, row.RightSpans, row.RightText, "add");
+            sb.AppendLine("</td></tr>");
+        }
+
+        sb.AppendLine("</tbody></table></body></html>");
+        var full = Path.GetFullPath(destinationPath);
+        Directory.CreateDirectory(Path.GetDirectoryName(full) ?? ".");
+        File.WriteAllText(full, sb.ToString(), new UTF8Encoding(false));
+    }
+
+    private static void AppendSpans(StringBuilder sb, IReadOnlyList<InlineDiffSpan>? spans, string fallback, string markCls)
+    {
+        if (spans is null || spans.Count == 0)
+        {
+            sb.Append(WebUtility.HtmlEncode(fallback));
+            return;
+        }
+        foreach (var s in spans)
+        {
+            var enc = WebUtility.HtmlEncode(s.Text);
+            if (s.IsChanged) sb.Append("<mark class=\"").Append(markCls).Append("\">").Append(enc).Append("</mark>");
+            else sb.Append(enc);
+        }
+    }
+}

@@ -55,6 +55,7 @@ public sealed record RecentFileEntry(
     public bool IsSlides => Extension == ".pptx";
     public bool IsArchive => Extension is ".zip" or ".tar" or ".tgz" or ".gz";
     public bool IsDiff => Extension is ".diff" or ".patch";
+    public bool IsDesign => Extension is ".fdesign" or ".svg";
 
     public string TypeBadge => Extension.TrimStart('.').ToUpperInvariant() is { Length: > 0 } ext ? ext : "FILE";
 

@@ -4,6 +4,7 @@
              xmlns:uiControls="using:Folio.UI.Controls"
              xmlns:docControls="using:Folio.Docs.UI.Controls"
              xmlns:models="using:Folio.Docs.Core.Models"
+             xmlns:services="using:Folio.Docs.Core.Services"
              x:Class="Folio.Docs.UI.Views.DocView"
              x:DataType="vm:DocViewModel">
   <Grid RowDefinitions="40,1,*">
@@ -62,6 +63,8 @@
             </StackPanel>
           </Border>
           <Button Classes="toolbar" Classes.active="{Binding IsFocusMode}" Command="{Binding ToggleFocusModeCommand}" Content="Focus" Padding="7,3" FontSize="11" ToolTip.Tip="Distraction-Free Writing Mode" />
+          <Button Classes="toolbar" Classes.active="{Binding IsTypewriterMode}" Command="{Binding ToggleTypewriterModeCommand}" Content="Typewriter" Padding="7,3" FontSize="11" ToolTip.Tip="Keep active text centered vertically" />
+          <Button Classes="toolbar" Classes.active="{Binding IsGraphOpen}" Command="{Binding OpenGraphCommand}" Content="Graph" Padding="7,3" FontSize="11" ToolTip.Tip="Vault Knowledge Graph (Obsidian-style [[wikilink]] map)" />
         </StackPanel>
 
         <!-- Right: Export DOCX / HTML / PDF + Word Count Pill -->
@@ -124,24 +127,49 @@
               <Button Grid.Column="1" Classes="toolbar" Command="{Binding OpenVaultFolderCommand}" Content="Open…" FontSize="10" Padding="6,2" MinHeight="20" />
             </Grid>
             <Border Grid.Row="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
-            <Grid Grid.Row="2">
-              <TextBlock IsVisible="{Binding NoVaultFiles}" Text="Open a folder of Markdown notes to browse files and follow [[wikilinks]]."
-                         FontSize="11" TextWrapping="Wrap" Margin="12,16" Foreground="{DynamicResource FolioTextMuted}" />
-              <ScrollViewer IsVisible="{Binding HasVaultFiles}" VerticalScrollBarVisibility="Auto">
-                <ItemsControl ItemsSource="{Binding VaultFiles}" Margin="6,6">
-                  <ItemsControl.ItemTemplate>
-                    <DataTemplate x:DataType="vm:VaultFileItem">
-                      <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
-                              Padding="7,5" Click="OnVaultFileClicked" Tag="{Binding}">
-                        <StackPanel Spacing="1">
-                          <TextBlock Text="{Binding Name}" FontSize="11.5" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource FolioTextPrimary}" />
-                          <TextBlock Text="{Binding RelativePath}" FontSize="9.5" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource FolioTextMuted}" />
-                        </StackPanel>
-                      </Button>
-                    </DataTemplate>
-                  </ItemsControl.ItemTemplate>
-                </ItemsControl>
-              </ScrollViewer>
+            <Grid Grid.Row="2" RowDefinitions="*,Auto">
+              <Grid Grid.Row="0">
+                <TextBlock IsVisible="{Binding NoVaultFiles}" Text="Open a folder of Markdown notes to browse files and follow [[wikilinks]]."
+                           FontSize="11" TextWrapping="Wrap" Margin="12,16" Foreground="{DynamicResource FolioTextMuted}" />
+                <ScrollViewer IsVisible="{Binding HasVaultFiles}" VerticalScrollBarVisibility="Auto">
+                  <ItemsControl ItemsSource="{Binding VaultFiles}" Margin="6,6">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:VaultFileItem">
+                        <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                                Padding="7,5" Click="OnVaultFileClicked" Tag="{Binding}">
+                          <StackPanel Spacing="1">
+                            <TextBlock Text="{Binding Name}" FontSize="11.5" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource FolioTextPrimary}" />
+                            <TextBlock Text="{Binding RelativePath}" FontSize="9.5" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource FolioTextMuted}" />
+                          </StackPanel>
+                        </Button>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </ScrollViewer>
+              </Grid>
+
+              <!-- Incoming Backlinks -->
+              <Border Grid.Row="1" IsVisible="{Binding HasBacklinks}" MaxHeight="160"
+                      BorderBrush="{DynamicResource FolioBorderSubtleBrush}" BorderThickness="0,1,0,0" Padding="8,6">
+                <StackPanel Spacing="4">
+                  <TextBlock Text="BACKLINKS" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+                  <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="124">
+                    <ItemsControl ItemsSource="{Binding Backlinks}">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="services:VaultBacklink">
+                          <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                                  Padding="6,4" Click="OnBacklinkClicked" Tag="{Binding}">
+                            <StackPanel Spacing="1">
+                              <TextBlock Text="{Binding SourceName}" FontSize="11" FontWeight="Medium" Foreground="{DynamicResource FolioAccentBrush}" TextTrimming="CharacterEllipsis" />
+                              <TextBlock Text="{Binding Snippet}" FontSize="9.5" Foreground="{DynamicResource FolioTextMuted}" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                          </Button>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </ScrollViewer>
+                </StackPanel>
+              </Border>
             </Grid>
           </Grid>
         </Grid>
@@ -244,5 +272,24 @@
         </Grid>
       </Grid>
     </Grid>
+
+    <!-- Vault Knowledge Graph Modal Overlay -->
+    <Border Grid.Row="2" IsVisible="{Binding IsGraphOpen}" Background="#D00A0C10" Padding="32">
+      <Border Background="{DynamicResource FolioChromeBg}" BorderBrush="{DynamicResource FolioBorderBrush}"
+              BorderThickness="1" CornerRadius="12" ClipToBounds="True" BoxShadow="0 16 48 0 #77000000">
+        <Grid RowDefinitions="40,1,*">
+          <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto" Margin="14,0">
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+              <TextBlock Text="VAULT KNOWLEDGE GRAPH" FontSize="10.5" FontWeight="Bold" LetterSpacing="0.9" Foreground="{DynamicResource FolioTextPrimary}" VerticalAlignment="Center" />
+              <TextBlock Text="Click any note node to open it" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" VerticalAlignment="Center" />
+            </StackPanel>
+            <Button Grid.Column="1" Classes="toolbar" Command="{Binding OpenVaultFolderCommand}" Content="Open Vault…" FontSize="11" Padding="8,4" Margin="0,0,6,0" />
+            <Button Grid.Column="2" Classes="toolbar" Command="{Binding CloseGraphCommand}" Content="Close" FontSize="11" Padding="8,4" />
+          </Grid>
+          <Border Grid.Row="1" Background="{DynamicResource FolioBorderBrush}" />
+          <docControls:VaultGraphControl x:Name="VaultGraph" Grid.Row="2" Graph="{Binding VaultGraph}" />
+        </Grid>
+      </Border>
+    </Border>
   </Grid>
 </UserControl>

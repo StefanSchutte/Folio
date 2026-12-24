@@ -85,6 +85,14 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
     [ObservableProperty] private string _newFootnoteText = string.Empty;
     [ObservableProperty] private string _hyperlinkUrlInput = "https://";
     [ObservableProperty] private bool _isTrackChangesEnabled;
+    [ObservableProperty] private bool _isReadOnlyProtected;
+    [ObservableProperty] private string _watermarkText = string.Empty;
+    [ObservableProperty] private bool _isTwoColumnLayout;
+    [ObservableProperty] private string _citationAuthor = string.Empty;
+    [ObservableProperty] private string _citationTitle = string.Empty;
+    [ObservableProperty] private string _citationYear = "2026";
+    [ObservableProperty] private string _readabilitySummary = string.Empty;
+    [ObservableProperty] private string _repeatedWordsText = "No repeated words detected.";
     [ObservableProperty] private bool _isFormatPainterActive;
 
     private (int Start, int Length) _pendingSelection;
@@ -136,7 +144,10 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
         _selectedPaperSize = session.Model.PageSetup.PaperSize.ToString();
         _isLandscape = session.Model.PageSetup.Landscape;
         _selectedMargins = session.Model.PageSetup.Margins.ToString();
+        _isTwoColumnLayout = session.Model.PageSetup.ColumnCount >= 2;
         _isTrackChangesEnabled = session.Model.TrackChangesEnabled;
+        _isReadOnlyProtected = session.Model.IsReadOnlyProtected;
+        _watermarkText = session.Model.WatermarkText;
 
         RebuildBlocks();
         SyncComments();
@@ -186,6 +197,22 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
     [RelayCommand] public void ToggleOutline() => IsOutlineOpen = !IsOutlineOpen;
     [RelayCommand] public void ToggleComments() => IsCommentsOpen = !IsCommentsOpen;
     [RelayCommand] public void ToggleTrackChanges() => IsTrackChangesEnabled = !IsTrackChangesEnabled;
+    [RelayCommand] public void ToggleProtectDocument()
+    {
+        IsReadOnlyProtected = !IsReadOnlyProtected;
+        _session.Model.IsReadOnlyProtected = IsReadOnlyProtected;
+        if (IsReadOnlyProtected) IsTrackChangesEnabled = true;
+        OnDocumentMutated();
+    }
+
+    partial void OnWatermarkTextChanged(string value)
+    {
+        if (_syncingRibbon) return;
+        _session.Model.WatermarkText = value ?? string.Empty;
+        OnDocumentMutated();
+    }
+
+    partial void OnIsTwoColumnLayoutChanged(bool value) => ApplyPageSetupFromUi();
 
     partial void OnSelectedLineSpacingChanged(double value)
     {
@@ -229,7 +256,7 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
         var margins = Enum.TryParse<WriterMarginPreset>(SelectedMargins, out var m) ? m : WriterMarginPreset.Normal;
         _session.ExecuteSnapshotCommand("Update Page Setup", () =>
         {
-            _session.Model.PageSetup = new WriterPageSetup(paper, IsLandscape, margins);
+            _session.Model.PageSetup = new WriterPageSetup(paper, IsLandscape, margins, IsTwoColumnLayout ? 2 : 1);
         });
         OnPropertyChanged(nameof(PaperCanvasWidth));
         OnPropertyChanged(nameof(PaperCanvasPadding));
@@ -1235,11 +1262,85 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
         UpdateTelemetry();
     }
 
+    [RelayCommand]
+    public void EvaluateActiveTableFormulas()
+    {
+        if (ActiveBlock is not { Model.Kind: WriterBlockKind.Table } tbl) return;
+        var count = 0;
+        _session.ExecuteSnapshotCommand("Evaluate Table Formulas", () =>
+        {
+            count = WriterDocumentModel.EvaluateTableFormulas(tbl.Model);
+        });
+        RebuildBlocks();
+        TelemetryText = count > 0
+            ? $"Evaluated {count} table formula{(count == 1 ? "" : "s")}"
+            : "No table formulas found (try =SUM(ABOVE) or =AVERAGE(ABOVE))";
+    }
+
+    [RelayCommand]
+    public void ToggleTableStriping()
+    {
+        if (ActiveBlock is not { Model.Kind: WriterBlockKind.Table } tbl) return;
+        _session.ExecuteSnapshotCommand("Toggle Table Striping", () =>
+        {
+            tbl.Model.TableStripedRows = !tbl.Model.TableStripedRows;
+        });
+        RebuildBlocks();
+    }
+
+    [RelayCommand]
+    public void AddCitation()
+    {
+        if (string.IsNullOrWhiteSpace(CitationTitle)) return;
+        var num = _session.Model.Citations.Count + 1;
+        var author = string.IsNullOrWhiteSpace(CitationAuthor) ? "Anonymous" : CitationAuthor.Trim();
+        var year = string.IsNullOrWhiteSpace(CitationYear) ? "2026" : CitationYear.Trim();
+        var cit = new WriterCitation(Guid.NewGuid().ToString("N")[..8], num, author, CitationTitle.Trim(), year);
+        _session.ExecuteSnapshotCommand("Insert Citation", () =>
+        {
+            _session.Model.Citations.Add(cit);
+            if (ActiveBlock is not null && ActiveBlock.Model.Kind is not (WriterBlockKind.Table or WriterBlockKind.Image or WriterBlockKind.Divider or WriterBlockKind.PageBreak))
+            {
+                ActiveBlock.Model.UpdateTextPreservingRuns($"{ActiveBlock.Model.Text} [{num}]", IsTrackChangesEnabled);
+            }
+        });
+        CitationTitle = string.Empty;
+        RebuildBlocks();
+    }
+
+    [RelayCommand]
+    public void InsertBibliography()
+    {
+        if (_session.Model.Citations.Count == 0) return;
+        _session.ExecuteSnapshotCommand("Insert Bibliography", () =>
+        {
+            _session.Model.Blocks.Add(WriterBlock.Create(WriterBlockKind.Heading2, "References"));
+            foreach (var c in _session.Model.Citations.OrderBy(x => x.Number))
+                _session.Model.Blocks.Add(WriterBlock.Create(WriterBlockKind.Paragraph, c.Formatted));
+        });
+        RebuildBlocks();
+    }
+
+    public void MoveOutlineSection(string blockId, bool moveUp)
+    {
+        _session.ExecuteSnapshotCommand(moveUp ? "Move Section Up" : "Move Section Down", () =>
+        {
+            _session.Model.MoveHeadingSection(blockId, moveUp);
+        });
+        RebuildBlocks();
+        RebuildOutline();
+    }
+
     private void UpdateTelemetry()
     {
         var stats = _session.Model.ComputeStats();
         var pageLabel = stats.EstimatedPages == 1 ? "1 page" : string.Create(CultureInfo.InvariantCulture, $"{stats.EstimatedPages} pages");
         TelemetryText = string.Create(CultureInfo.InvariantCulture, $"{stats.Words} words · ~{stats.ReadingMinutes} min · {pageLabel}");
+        var r = _session.Model.ComputeReadability();
+        ReadabilitySummary = string.Create(CultureInfo.InvariantCulture, $"Flesch {r.FleschReadingEase:0.0} ({r.GradeLabel}) · {r.Sentences} sentences · {r.AvgWordsPerSentence:0.0} words/sent");
+        RepeatedWordsText = r.RepeatedWords.Count > 0
+            ? $"Repeated words: {string.Join(", ", r.RepeatedWords)}"
+            : "No consecutive repeated words detected.";
     }
 
     private void OnSessionStateChanged(object? sender, EventArgs e)

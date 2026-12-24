@@ -38,6 +38,7 @@
                   <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding CompareFoldersCommand}" Content="Folder Diff &amp; Sync…" FontSize="11.5" />
                   <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding CompareSpreadsheetsCommand}" Content="Excel / CSV Cell &amp; Formula Diff…" FontSize="11.5" />
                   <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding CompareImagesCommand}" Content="Visual Image Pixel Heatmap…" FontSize="11.5" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding CompareBinaryHexCommand}" Content="Binary Hex Byte-Level Diff…" FontSize="11.5" />
                   <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding SetThreeWayModeCommand}" Content="3-Way Merge Studio (Base/L/R)" FontSize="11.5" />
                 </StackPanel>
               </Flyout>
@@ -61,6 +62,18 @@
 
           <Button Classes="toolbar" Classes.active="{Binding IgnoreWhitespace}" Command="{Binding ToggleIgnoreWhitespaceCommand}" Content="Space" FontSize="10.5" MinHeight="24" Padding="6,2" ToolTip.Tip="Ignore Whitespace" />
           <Button Classes="toolbar" Classes.active="{Binding IgnoreCase}" Command="{Binding ToggleIgnoreCaseCommand}" Content="Aa" FontSize="10.5" FontWeight="SemiBold" MinHeight="24" Padding="6,2" ToolTip.Tip="Ignore Case" />
+          <Button Classes="toolbar" Classes.active="{Binding IgnoreBlankLines}" Command="{Binding ToggleIgnoreBlankLinesCommand}" Content="Blanks" FontSize="10.5" MinHeight="24" Padding="6,2" ToolTip.Tip="Ignore Blank Lines" />
+          <Button Classes="toolbar" Content=".*" FontSize="10.5" FontWeight="Bold" MinHeight="24" Padding="6,2" ToolTip.Tip="Regex Ignore Filter (e.g., timestamps or GUIDs)">
+            <Button.Flyout>
+              <Flyout Placement="BottomEdgeAlignedLeft" FlyoutPresenterClasses="folio-popover">
+                <StackPanel Width="240" Spacing="6">
+                  <TextBlock Text="REGEX IGNORE RULE" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+                  <TextBox Classes="compact" Text="{Binding IgnoreRegexPattern}" Watermark="e.g. \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}" HorizontalContentAlignment="Left" />
+                  <TextBlock Text="Matches are stripped before comparing lines." FontSize="10" Foreground="{DynamicResource FolioTextMuted}" />
+                </StackPanel>
+              </Flyout>
+            </Button.Flyout>
+          </Button>
           <Button Classes="toolbar" Classes.active="{Binding WordWrap}" Command="{Binding ToggleWordWrapCommand}" Content="Wrap" FontSize="10.5" MinHeight="24" Padding="6,2" ToolTip.Tip="Toggle Line Word Wrap" />
           <Button Classes="toolbar" Classes.active="{Binding CollapseUnchanged}" Command="{Binding ToggleCollapseUnchangedCommand}" Content="Context" FontSize="10.5" MinHeight="24" Padding="6,2" ToolTip.Tip="Collapse Unchanged Lines (±3 context)" />
           <Button Classes="toolbar" Classes.active="{Binding IsFindOpen}" Command="{Binding OpenFindCommand}" Width="24" MinHeight="24" Padding="0" ToolTip.Tip="Find in Diff (Ctrl+F)">
@@ -96,6 +109,7 @@
                   <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding SaveRightFileCommand}" Content="Save Merged Right File…" FontSize="11.5" />
                   <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" Margin="0,3" />
                   <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding SavePatchCommand}" Content="Export Unified .patch…" FontSize="11.5" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding ExportHtmlReportCommand}" Content="Export HTML5 Diff Report…" FontSize="11.5" />
                   <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding ExportPdfRedlineCommand}" Content="Export PDF Redline Report…" FontSize="11.5" />
                 </StackPanel>
               </Flyout>
