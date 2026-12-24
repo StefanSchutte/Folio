@@ -59,6 +59,8 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
 
     public static IReadOnlyList<string> PaperSizeOptions { get; } = ["A4", "Letter", "Legal"];
     public static IReadOnlyList<string> MarginOptions { get; } = ["Normal", "Narrow", "Wide"];
+    public static IReadOnlyList<string> MarkupModeOptions { get; } = ["All Markup", "Final"];
+    public static IReadOnlyList<string> TableBorderOptions { get; } = ["All", "Outer", "HeaderOnly", "None"];
 
     [ObservableProperty] private double _selectedLineSpacing = 1.45;
 
@@ -88,6 +90,9 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
     [ObservableProperty] private bool _isReadOnlyProtected;
     [ObservableProperty] private string _watermarkText = string.Empty;
     [ObservableProperty] private bool _isTwoColumnLayout;
+    [ObservableProperty] private string _selectedMarkupMode = "All Markup";
+    [ObservableProperty] private string _selectedTableBorderPreset = "All";
+    private int _revisionCursor = -1;
     [ObservableProperty] private string _citationAuthor = string.Empty;
     [ObservableProperty] private string _citationTitle = string.Empty;
     [ObservableProperty] private string _citationYear = "2026";
@@ -184,6 +189,8 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
     }
 
     public ObservableCollection<WriterBlockViewModel> Blocks { get; } = [];
+    public ObservableCollection<WriterBlockViewModel> LeftColumnBlocks { get; } = [];
+    public ObservableCollection<WriterBlockViewModel> RightColumnBlocks { get; } = [];
     public ObservableCollection<WriterComment> Comments { get; } = [];
     public ObservableCollection<WriterFootnote> Footnotes { get; } = [];
     public ObservableCollection<WriterOutlineItem> OutlineItems { get; } = [];
@@ -257,7 +264,42 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
         OnDocumentMutated();
     }
 
-    partial void OnIsTwoColumnLayoutChanged(bool value) => ApplyPageSetupFromUi();
+    partial void OnIsTwoColumnLayoutChanged(bool value)
+    {
+        ApplyPageSetupFromUi();
+        SyncTwoColumnSplit();
+    }
+
+    partial void OnSelectedMarkupModeChanged(string value)
+    {
+        var hide = string.Equals(value, "Final", StringComparison.OrdinalIgnoreCase);
+        foreach (var b in Blocks)
+        {
+            b.HideRevisionMarkup = hide;
+            b.RefreshVisuals();
+        }
+    }
+
+    partial void OnSelectedTableBorderPresetChanged(string value)
+    {
+        if (_syncingRibbon || ActiveBlock is not { IsTable: true } tbl) return;
+        if (!Enum.TryParse<WriterTableBorderPreset>(value, true, out var preset)) return;
+        _session.ExecuteSnapshotCommand($"Table Borders: {preset}", () => tbl.Model.TableBorderPreset = preset);
+        tbl.RebuildTableCells();
+    }
+
+    private void SyncTwoColumnSplit()
+    {
+        LeftColumnBlocks.Clear();
+        RightColumnBlocks.Clear();
+        if (!IsTwoColumnLayout) return;
+        var mid = (Blocks.Count + 1) / 2;
+        for (var i = 0; i < Blocks.Count; i++)
+        {
+            if (i < mid) LeftColumnBlocks.Add(Blocks[i]);
+            else RightColumnBlocks.Add(Blocks[i]);
+        }
+    }
 
     partial void OnSelectedLineSpacingChanged(double value)
     {
@@ -432,6 +474,52 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
         foreach (var b in Blocks) b.RefreshVisuals();
         OnPropertyChanged(nameof(HasPendingRevisions));
         UpdateTelemetry();
+    }
+
+    [RelayCommand]
+    public void JumpToNextRevision()
+    {
+        var revBlocks = Blocks.Where(b => b.Model.HasRevisions).ToList();
+        if (revBlocks.Count == 0) { TelemetryText = "No pending tracked revisions"; return; }
+        _revisionCursor = (_revisionCursor + 1) % revBlocks.Count;
+        var target = revBlocks[_revisionCursor];
+        SelectBlock(target);
+        FocusBlockRequested?.Invoke(this, target);
+        TelemetryText = string.Create(CultureInfo.InvariantCulture, $"Revision block {_revisionCursor + 1} of {revBlocks.Count}");
+    }
+
+    [RelayCommand]
+    public void AcceptCurrentRevision()
+    {
+        var target = (ActiveBlock is not null && ActiveBlock.Model.HasRevisions)
+            ? ActiveBlock
+            : Blocks.FirstOrDefault(b => b.Model.HasRevisions);
+        if (target is null) return;
+        _session.ExecuteSnapshotCommand("Accept Revision", () => target.Model.AcceptFirstRevision());
+        target.RefreshVisuals();
+        OnPropertyChanged(nameof(HasPendingRevisions));
+        UpdateTelemetry();
+    }
+
+    [RelayCommand]
+    public void RejectCurrentRevision()
+    {
+        var target = (ActiveBlock is not null && ActiveBlock.Model.HasRevisions)
+            ? ActiveBlock
+            : Blocks.FirstOrDefault(b => b.Model.HasRevisions);
+        if (target is null) return;
+        _session.ExecuteSnapshotCommand("Reject Revision", () => target.Model.RejectFirstRevision());
+        target.RefreshVisuals();
+        OnPropertyChanged(nameof(HasPendingRevisions));
+        UpdateTelemetry();
+    }
+
+    [RelayCommand]
+    public void SetTableHeaderFill(string? hex)
+    {
+        if (ActiveBlock is not { IsTable: true } tbl || string.IsNullOrWhiteSpace(hex)) return;
+        _session.ExecuteSnapshotCommand("Table Header Shading", () => tbl.Model.TableHeaderFillHex = hex);
+        tbl.RebuildTableCells();
     }
 
     [RelayCommand]
@@ -887,9 +975,16 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
             _session.Model.Blocks.Add(WriterBlock.Create(WriterBlockKind.Paragraph));
 
         foreach (var block in _session.Model.Blocks)
-            Blocks.Add(new WriterBlockViewModel(block, _session.Model.LineSpacing, OnDocumentMutated, () => IsTrackChangesEnabled));
+        {
+            var vm = new WriterBlockViewModel(block, _session.Model.LineSpacing, OnDocumentMutated, () => IsTrackChangesEnabled)
+            {
+                HideRevisionMarkup = string.Equals(SelectedMarkupMode, "Final", StringComparison.OrdinalIgnoreCase)
+            };
+            Blocks.Add(vm);
+        }
 
         RefreshListMarkers();
+        SyncTwoColumnSplit();
     }
 
     public void SelectBlock(WriterBlockViewModel? block)
@@ -960,6 +1055,7 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
             IsAlignJustify = m.Alignment == WriterAlignment.Justify;
             ActiveColorHex = m.TextColorHex;
             IsActiveTable = m.Kind == WriterBlockKind.Table;
+            if (IsActiveTable) SelectedTableBorderPreset = m.TableBorderPreset.ToString();
             IsActiveImage = m.Kind == WriterBlockKind.Image;
         }
         finally

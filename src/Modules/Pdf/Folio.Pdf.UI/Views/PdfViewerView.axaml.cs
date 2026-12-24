@@ -331,4 +331,10 @@ public partial class PdfViewerView : UserControl
         if (ViewModel is not null && sender is Button { Tag: int pageNumber })
             ViewModel.GoToPage(pageNumber);
     }
+
+    private void OnDeleteBookmarkClicked(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not null && sender is Button { Tag: Folio.Pdf.Core.Models.PdfBookmarkItem item })
+            ViewModel.DeleteBookmark(item);
+    }
 }

@@ -523,6 +523,36 @@ public sealed class WriterBlock
         return changed;
     }
 
+    public bool AcceptFirstRevision()
+    {
+        var idx = Runs.FindIndex(r => r.RevisionKind != WriterRevisionKind.None);
+        if (idx < 0) return false;
+        var r = Runs[idx];
+        if (r.RevisionKind == WriterRevisionKind.Deleted)
+            Runs.RemoveAt(idx);
+        else
+            Runs[idx] = r with { RevisionKind = WriterRevisionKind.None, RevisionAuthor = null, RevisionUtc = null };
+        Runs = CoalesceRuns(Runs);
+        Text = string.Concat(Runs.Select(x => x.Text));
+        if (Runs.Count == 1 && IsDefaultRun(Runs[0])) Runs.Clear();
+        return true;
+    }
+
+    public bool RejectFirstRevision()
+    {
+        var idx = Runs.FindIndex(r => r.RevisionKind != WriterRevisionKind.None);
+        if (idx < 0) return false;
+        var r = Runs[idx];
+        if (r.RevisionKind == WriterRevisionKind.Inserted)
+            Runs.RemoveAt(idx);
+        else
+            Runs[idx] = r with { RevisionKind = WriterRevisionKind.None, RevisionAuthor = null, RevisionUtc = null };
+        Runs = CoalesceRuns(Runs);
+        Text = string.Concat(Runs.Select(x => x.Text));
+        if (Runs.Count == 1 && IsDefaultRun(Runs[0])) Runs.Clear();
+        return true;
+    }
+
     public void ClearFormatting()
     {
         Runs.Clear();

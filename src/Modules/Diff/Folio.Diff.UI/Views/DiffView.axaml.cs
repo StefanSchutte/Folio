@@ -16,6 +16,8 @@ public partial class DiffView : UserControl
         DataContextChanged += OnDataContextChanged;
         AttachedToVisualTree += (_, _) => AttachVm(DataContext as DiffViewModel);
         DetachedFromVisualTree += (_, _) => DetachVm();
+        SideMinimap.RowJumpRequested += (_, idx) => _vm?.JumpToMinimapRow(idx);
+        UnifiedMinimap.RowJumpRequested += (_, idx) => _vm?.JumpToMinimapRow(idx);
     }
 
     private void OnDataContextChanged(object? sender, EventArgs e)
@@ -63,6 +65,24 @@ public partial class DiffView : UserControl
     {
         if (_vm is not null && sender is Button { Tag: int hunkIdx })
             _vm.MergeSpecificHunk(hunkIdx, leftToRight: false);
+    }
+
+    private void OnResolveConflictLeft(object? sender, RoutedEventArgs e)
+    {
+        if (_vm is not null && sender is Button { Tag: int idx })
+            _vm.ResolveSingleConflict(idx, "Left");
+    }
+
+    private void OnResolveConflictRight(object? sender, RoutedEventArgs e)
+    {
+        if (_vm is not null && sender is Button { Tag: int idx })
+            _vm.ResolveSingleConflict(idx, "Right");
+    }
+
+    private void OnResolveConflictBoth(object? sender, RoutedEventArgs e)
+    {
+        if (_vm is not null && sender is Button { Tag: int idx })
+            _vm.ResolveSingleConflict(idx, "Both");
     }
 
     private void OnViewKeyDown(object? sender, KeyEventArgs e)

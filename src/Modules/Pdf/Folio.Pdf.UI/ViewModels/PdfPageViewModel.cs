@@ -67,6 +67,12 @@ public sealed partial class PdfPageViewModel : ObservableObject, IDisposable
     private string? _batesFooter;
 
     [ObservableProperty]
+    private string? _headerPreviewText;
+
+    [ObservableProperty]
+    private string? _customFooterPreviewText;
+
+    [ObservableProperty]
     private IReadOnlyList<NormalizedRect>? _selectedTextRects;
 
     [ObservableProperty]

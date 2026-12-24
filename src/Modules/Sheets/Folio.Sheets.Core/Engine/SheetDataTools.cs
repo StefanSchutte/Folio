@@ -433,7 +433,7 @@ public static class SheetDataTools
             {
                 var addr = new CellAddress(r, c);
                 var cellSt = model.GetStyle(addr);
-                var banded = ((r - norm.Start.Row) % 2 == 0) ? "#1A2233" : null;
+                var banded = ((r - norm.Start.Row) % 2 == 0) ? "#64748B" : null;
                 model.SetStyle(addr, cellSt with { FillColorHex = banded ?? cellSt.FillColorHex, BorderStyle = "box" });
                 styled++;
             }

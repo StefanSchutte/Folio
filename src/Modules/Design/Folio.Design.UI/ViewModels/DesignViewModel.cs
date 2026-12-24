@@ -13,12 +13,19 @@ namespace Folio.Design.UI.ViewModels;
 
 public sealed record StencilItem(string Category, string Label, DesignNodeKind Kind, double W, double H, string Fill, string Stroke, string DefaultText);
 
+public sealed record ComponentEntry(string Id, string Name);
+
+public sealed record CommentRowViewModel(string Id, int Number, string Author, string Text, bool IsResolved, double X, double Y)
+{
+    public string StatusBadge => IsResolved ? "Resolved" : "Open";
+}
+
 public sealed partial class LayerRowViewModel : ObservableObject
 {
     public LayerRowViewModel(DesignNode node, bool isSelected)
     {
         Id = node.Id;
-        Name = node.Name;
+        Name = node.IsComponentMaster ? "❖ " + node.Name : (!string.IsNullOrEmpty(node.MasterComponentId) ? "◇ " + node.Name : node.Name);
         KindBadge = node.Kind switch
         {
             DesignNodeKind.Connector => "CONN",
@@ -27,6 +34,7 @@ public sealed partial class LayerRowViewModel : ObservableObject
             DesignNodeKind.Cylinder => "DB",
             DesignNodeKind.Diamond => "DIAM",
             DesignNodeKind.Parallelogram => "I/O",
+            DesignNodeKind.Document => "DOC",
             _ => node.Kind.ToString().ToUpperInvariant()
         };
         IsVisible = node.IsVisible;
@@ -49,50 +57,65 @@ public sealed partial class DesignViewModel : ObservableObject, ISessionCommandC
     private readonly DesignDocumentSession _session;
     private readonly IFileDialogService _fileDialogService;
     private readonly Func<string, Task>? _openFileInShell;
+    private readonly List<DesignNode> _clipboard = [];
+    private int _pasteCount;
     private bool _syncingInspector;
 
     public static IReadOnlyList<string> RoutingOptions { get; } = ["Orthogonal", "Curved", "Straight"];
     public static IReadOnlyList<string> DashOptions { get; } = ["Solid", "Dashed", "Dotted"];
-    public static IReadOnlyList<string> ArrowOptions { get; } = ["FilledArrow", "OpenArrow", "Circle", "None"];
+    public static IReadOnlyList<string> ArrowOptions { get; } = ["FilledArrow", "OpenArrow", "Circle", "Diamond", "None"];
     public static IReadOnlyList<string> AutoLayoutOptions { get; } = ["None", "Horizontal", "Vertical"];
     public static IReadOnlyList<string> AlignOptions { get; } = ["Start", "Center", "End"];
     public static IReadOnlyList<string> TextAlignOptions { get; } = ["Left", "Center", "Right"];
-    public static IReadOnlyList<string> FillSwatches { get; } =
-    [
-        "#1E293B", "#134E4A", "#172554", "#2E1065", "#422006", "#3F1D2B",
-        "#4F8CFF", "#2DD4BF", "#A78BFA", "#F472B6", "#FEF08A", "#FFFFFF"
-    ];
+    public static IReadOnlyList<string> FontFamilyOptions { get; } = ["Inter", "Segoe UI", "Consolas", "Georgia", "Arial"];
+    public static IReadOnlyList<string> CanvasBgOptions { get; } = ["#0D1117", "#111827", "#1E293B", "#F8FAFC", "#FFFFFF"];
 
     public static IReadOnlyList<StencilItem> Stencils { get; } =
     [
-        // Frames (Figma)
-        new("Frames", "Desktop 1440×900", DesignNodeKind.Frame, 720, 450, "#131924", "#334155", ""),
-        new("Frames", "Mobile 393×852", DesignNodeKind.Frame, 360, 640, "#111827", "#334155", ""),
-        new("Frames", "UI Card Frame", DesignNodeKind.Frame, 340, 240, "#181E29", "#334155", ""),
+        // Frames (Figma Artboards)
+        new("Frames", "Desktop 1440×900", DesignNodeKind.Frame, 1440, 900, "#131924", "#334155", ""),
+        new("Frames", "Mobile 390×844", DesignNodeKind.Frame, 390, 844, "#111827", "#334155", ""),
+        new("Frames", "Slide 16:9 (960×540)", DesignNodeKind.Frame, 960, 540, "#0F172A", "#334155", ""),
+        new("Frames", "A4 Document (595×842)", DesignNodeKind.Frame, 595, 842, "#FFFFFF", "#CBD5E1", ""),
+        new("Frames", "UI Card Frame", DesignNodeKind.Frame, 360, 260, "#181E29", "#334155", ""),
         // Flowchart (draw.io)
-        new("Flowchart", "Process Step", DesignNodeKind.Rectangle, 170, 68, "#1E293B", "#4F8CFF", "Process"),
-        new("Flowchart", "Decision", DesignNodeKind.Diamond, 150, 96, "#422006", "#FBBF24", "Condition?"),
+        new("Flowchart", "Process Step", DesignNodeKind.Rectangle, 176, 68, "#1E293B", "#4F8CFF", "Process"),
+        new("Flowchart", "Decision", DesignNodeKind.Diamond, 152, 98, "#422006", "#FBBF24", "Condition?"),
         new("Flowchart", "Start / End", DesignNodeKind.Pill, 156, 52, "#134E4A", "#2DD4BF", "Start"),
-        new("Flowchart", "Input / Output", DesignNodeKind.Parallelogram, 172, 66, "#1E1B4B", "#818CF8", "Data I/O"),
-        // Cloud / Architecture
-        new("Architecture", "Database", DesignNodeKind.Cylinder, 140, 82, "#172554", "#60A5FA", "Postgres DB"),
-        new("Architecture", "Microservice", DesignNodeKind.Rectangle, 176, 72, "#2E1065", "#A78BFA", "API Service"),
-        new("Architecture", "Cloud / Cluster", DesignNodeKind.Cloud, 190, 90, "#0F172A", "#38BDF8", "Cloud Region"),
+        new("Flowchart", "Input / Output", DesignNodeKind.Parallelogram, 176, 66, "#1E1B4B", "#818CF8", "Data I/O"),
+        new("Flowchart", "Document", DesignNodeKind.Document, 168, 86, "#1E293B", "#60A5FA", "Report.pdf"),
+        // Cloud & Architecture
+        new("Architecture", "Postgres DB", DesignNodeKind.Cylinder, 144, 86, "#172554", "#60A5FA", "Postgres DB"),
+        new("Architecture", "Microservice", DesignNodeKind.Rectangle, 180, 74, "#2E1065", "#A78BFA", "API Service"),
+        new("Architecture", "Cloud / Cluster", DesignNodeKind.Cloud, 204, 102, "#0F172A", "#38BDF8", "Cloud Region"),
+        new("Architecture", "Swimlane Pool", DesignNodeKind.Frame, 760, 220, "#0F172A", "#475569", ""),
+        // UML & ERD
+        new("UML / ERD", "UML Class", DesignNodeKind.Rectangle, 210, 128, "#1E293B", "#38BDF8", "UserService\n──────────\n+ id: Guid\n+ Save(): Task"),
+        new("UML / ERD", "ERD Entity Table", DesignNodeKind.Rectangle, 220, 132, "#172554", "#60A5FA", "ORDERS\n──────────\nPK order_id\nFK user_id\ntotal_cents"),
+        new("UML / ERD", "Actor / User", DesignNodeKind.Ellipse, 110, 110, "#134E4A", "#2DD4BF", "Actor"),
         // UI Wireframe & Sticky
         new("Wireframe", "Primary Button", DesignNodeKind.Pill, 160, 44, "#4F8CFF", "transparent", "Get Started"),
-        new("Wireframe", "Sticky Note", DesignNodeKind.StickyNote, 200, 120, "#FEF08A", "#EAB308", "Design note...")
+        new("Wireframe", "Text Input", DesignNodeKind.Rectangle, 240, 42, "#0F172A", "#475569", "Enter email..."),
+        new("Wireframe", "Navbar Header", DesignNodeKind.Rectangle, 640, 56, "#111827", "#334155", "Folio   ·   Docs   ·   Pricing"),
+        new("Wireframe", "Sticky Note", DesignNodeKind.StickyNote, 200, 124, "#FEF08A", "#EAB308", "Design note...")
     ];
 
     [ObservableProperty] private int _activePageIndex;
+    [ObservableProperty] private string _pageRenameText = "Page 1";
+    [ObservableProperty] private string _pageBgHex = "#0D1117";
     [ObservableProperty] private DesignTool _activeTool = DesignTool.Select;
     [ObservableProperty] private bool _isLayersTab = true;
     [ObservableProperty] private bool _isShapesTab;
+    [ObservableProperty] private bool _isCommentsTab;
     [ObservableProperty] private bool _isDesignInspectorTab = true;
     [ObservableProperty] private bool _isCssInspectTab;
+    [ObservableProperty] private string _devCodeMode = "CSS";
+    [ObservableProperty] private string _stencilSearchText = string.Empty;
+    [ObservableProperty] private string _newCommentText = string.Empty;
     [ObservableProperty] private bool _showGrid = true;
     [ObservableProperty] private bool _snapToGrid = true;
     [ObservableProperty] private string _zoomText = "100%";
-    [ObservableProperty] private string _statusText = "Drag shapes, wire anchor ports, or press Ctrl+Scroll to zoom";
+    [ObservableProperty] private string _statusText = "Scroll to pan · Ctrl+Scroll to zoom · Hover shapes to wire connectors";
     [ObservableProperty] private bool _isDirty;
     [ObservableProperty] private bool _canUndo;
     [ObservableProperty] private bool _canRedo;
@@ -100,11 +123,14 @@ public sealed partial class DesignViewModel : ObservableObject, ISessionCommandC
     [ObservableProperty] private bool _isFrameSelected;
     [ObservableProperty] private bool _isConnectorSelected;
     [ObservableProperty] private bool _isMultiSelected;
+    [ObservableProperty] private bool _isComponentMasterSelected;
+    [ObservableProperty] private bool _hasMasterComponents;
+    [ObservableProperty] private bool _canDeletePage;
     [ObservableProperty] private bool _isMermaidModalOpen;
     [ObservableProperty] private string _mermaidInput =
-        "flowchart LR\n  A([User]) -->|HTTPS| B[API Gateway]\n  B --> C{Authenticated?}\n  C -->|Yes| D[App Service]\n  C -->|No| E([401 Unauthorized])\n  D --> F[(Postgres DB)]";
+        "flowchart LR\n  subgraph Edge\n    A([User]) -->|HTTPS| B[API Gateway]\n  end\n  B --> C{Authenticated?}\n  C -->|Yes| D[App Service] --> F[(Postgres DB)]\n  C -->|No| E([401 Unauthorized])";
 
-    // Inspector fields
+    // Inspector fields (live-applied)
     [ObservableProperty] private string _selName = string.Empty;
     [ObservableProperty] private string _selText = string.Empty;
     [ObservableProperty] private double _selX;
@@ -116,19 +142,25 @@ public sealed partial class DesignViewModel : ObservableObject, ISessionCommandC
     [ObservableProperty] private double _selOpacity = 100;
     [ObservableProperty] private string _selFillHex = "#1E293B";
     [ObservableProperty] private string _selGradientEndHex = string.Empty;
+    [ObservableProperty] private double _selGradientAngle = 135;
     [ObservableProperty] private string _selStrokeHex = "#4F8CFF";
     [ObservableProperty] private double _selStrokeWidth = 1.5;
     [ObservableProperty] private string _selStrokeDash = "Solid";
     [ObservableProperty] private bool _selHasShadow;
+    [ObservableProperty] private string _selFontFamily = "Inter";
     [ObservableProperty] private double _selFontSize = 14;
     [ObservableProperty] private bool _selBold;
+    [ObservableProperty] private bool _selItalic;
+    [ObservableProperty] private string _selTextColorHex = "#F8FAFC";
     [ObservableProperty] private string _selTextAlign = "Center";
     [ObservableProperty] private string _selAutoLayout = "None";
+    [ObservableProperty] private string _selLayoutAlign = "Start";
     [ObservableProperty] private double _selLayoutGap = 12;
     [ObservableProperty] private double _selLayoutPadding = 16;
     [ObservableProperty] private string _selRouting = "Orthogonal";
+    [ObservableProperty] private string _selStartArrow = "None";
     [ObservableProperty] private string _selEndArrow = "FilledArrow";
-    [ObservableProperty] private string _devCssCode = "/* Select a layer to inspect CSS */";
+    [ObservableProperty] private string _devCssCode = "/* Select a layer to inspect CSS, Tailwind, or SVG */";
 
     public DesignViewModel(
         DesignDocumentSession session,
@@ -139,12 +171,16 @@ public sealed partial class DesignViewModel : ObservableObject, ISessionCommandC
         _fileDialogService = fileDialogService;
         _openFileInShell = openFileInShell;
         _session.StateChanged += OnSessionStateChanged;
+        RefreshFilteredStencils();
         RefreshAll();
     }
 
     public DesignCanvasControl? CanvasControl { get; set; }
     public ObservableCollection<string> PageNames { get; } = [];
     public ObservableCollection<LayerRowViewModel> Layers { get; } = [];
+    public ObservableCollection<StencilItem> FilteredStencils { get; } = [];
+    public ObservableCollection<ComponentEntry> MasterComponents { get; } = [];
+    public ObservableCollection<CommentRowViewModel> Comments { get; } = [];
 
     public DesignPage CurrentPage =>
         _session.Model.Pages[Math.Clamp(ActivePageIndex, 0, Math.Max(0, _session.Model.Pages.Count - 1))];
@@ -159,6 +195,11 @@ public sealed partial class DesignViewModel : ObservableObject, ISessionCommandC
     public bool IsToolConnector => ActiveTool == DesignTool.Connector;
     public bool IsToolPencil => ActiveTool == DesignTool.Pencil;
     public bool IsToolSticky => ActiveTool == DesignTool.Sticky;
+    public bool IsToolComment => ActiveTool == DesignTool.Comment;
+
+    public bool IsDevCss => string.Equals(DevCodeMode, "CSS", StringComparison.OrdinalIgnoreCase);
+    public bool IsDevTailwind => string.Equals(DevCodeMode, "Tailwind", StringComparison.OrdinalIgnoreCase);
+    public bool IsDevSvg => string.Equals(DevCodeMode, "SVG", StringComparison.OrdinalIgnoreCase);
 
     partial void OnActiveToolChanged(DesignTool value)
     {
@@ -173,6 +214,17 @@ public sealed partial class DesignViewModel : ObservableObject, ISessionCommandC
         OnPropertyChanged(nameof(IsToolConnector));
         OnPropertyChanged(nameof(IsToolPencil));
         OnPropertyChanged(nameof(IsToolSticky));
+        OnPropertyChanged(nameof(IsToolComment));
+    }
+
+    partial void OnStencilSearchTextChanged(string value) => RefreshFilteredStencils();
+
+    partial void OnDevCodeModeChanged(string value)
+    {
+        OnPropertyChanged(nameof(IsDevCss));
+        OnPropertyChanged(nameof(IsDevTailwind));
+        OnPropertyChanged(nameof(IsDevSvg));
+        UpdateDevCode();
     }
 
     partial void OnShowGridChanged(bool value)
@@ -193,7 +245,44 @@ public sealed partial class DesignViewModel : ObservableObject, ISessionCommandC
             CanvasControl.Page = CurrentPage;
             CanvasControl.InvalidateVisual();
         }
+        PageRenameText = CurrentPage.Name;
+        PageBgHex = CurrentPage.BackgroundHex;
         RefreshLayersAndInspector();
+    }
+
+    // Live-apply hooks for instant Figma-style Inspector edits
+    partial void OnSelStrokeDashChanged(string value) => LiveApplyStyle();
+    partial void OnSelHasShadowChanged(bool value) => LiveApplyStyle();
+    partial void OnSelFontFamilyChanged(string value) => LiveApplyStyle();
+    partial void OnSelBoldChanged(bool value) => LiveApplyStyle();
+    partial void OnSelItalicChanged(bool value) => LiveApplyStyle();
+    partial void OnSelTextAlignChanged(string value) => LiveApplyStyle();
+    partial void OnSelAutoLayoutChanged(string value) => LiveApplyStyle();
+    partial void OnSelLayoutAlignChanged(string value) => LiveApplyStyle();
+    partial void OnSelRoutingChanged(string value) => LiveApplyStyle();
+    partial void OnSelStartArrowChanged(string value) => LiveApplyStyle();
+    partial void OnSelEndArrowChanged(string value) => LiveApplyStyle();
+    partial void OnSelOpacityChanged(double value) => LiveApplyStyle();
+
+    private void LiveApplyStyle()
+    {
+        if (!_syncingInspector && HasSelection)
+            ApplyInspectorChanges();
+    }
+
+    private void RefreshFilteredStencils()
+    {
+        FilteredStencils.Clear();
+        var q = StencilSearchText.Trim();
+        foreach (var item in Stencils)
+        {
+            if (string.IsNullOrEmpty(q) ||
+                item.Label.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                item.Category.Contains(q, StringComparison.OrdinalIgnoreCase))
+            {
+                FilteredStencils.Add(item);
+            }
+        }
     }
 
     [RelayCommand] public void SetTool(string toolName)
@@ -205,7 +294,8 @@ public sealed partial class DesignViewModel : ObservableObject, ISessionCommandC
     [RelayCommand] public void SelectLeftTab(string tab)
     {
         IsLayersTab = string.Equals(tab, "Layers", StringComparison.OrdinalIgnoreCase);
-        IsShapesTab = !IsLayersTab;
+        IsShapesTab = string.Equals(tab, "Shapes", StringComparison.OrdinalIgnoreCase);
+        IsCommentsTab = string.Equals(tab, "Comments", StringComparison.OrdinalIgnoreCase);
     }
 
     [RelayCommand] public void SelectInspectorTab(string tab)
@@ -213,6 +303,8 @@ public sealed partial class DesignViewModel : ObservableObject, ISessionCommandC
         IsDesignInspectorTab = string.Equals(tab, "Design", StringComparison.OrdinalIgnoreCase);
         IsCssInspectTab = !IsDesignInspectorTab;
     }
+
+    [RelayCommand] public void SetDevCodeMode(string mode) => DevCodeMode = mode;
 
     [RelayCommand] public void AddPage()
     {
@@ -222,6 +314,56 @@ public sealed partial class DesignViewModel : ObservableObject, ISessionCommandC
         });
         ActivePageIndex = _session.Model.Pages.Count - 1;
         RefreshAll();
+    }
+
+    [RelayCommand] public void RenameCurrentPage()
+    {
+        var name = PageRenameText.Trim();
+        if (string.IsNullOrWhiteSpace(name)) return;
+        var pageId = CurrentPage.Id;
+        _session.ExecuteMutation("Rename Page", doc =>
+        {
+            var p = doc.Pages.FirstOrDefault(x => x.Id == pageId);
+            if (p is not null) p.Name = name;
+        });
+        StatusText = $"Renamed page to {name}";
+    }
+
+    [RelayCommand] public void DuplicateCurrentPage()
+    {
+        var clone = CurrentPage.Clone();
+        clone.Id = Guid.NewGuid().ToString("N")[..10];
+        clone.Name = CurrentPage.Name + " Copy";
+        _session.ExecuteMutation("Duplicate Page", doc => doc.Pages.Add(clone));
+        ActivePageIndex = _session.Model.Pages.Count - 1;
+        RefreshAll();
+        StatusText = $"Duplicated page as {clone.Name}";
+    }
+
+    [RelayCommand] public void DeleteCurrentPage()
+    {
+        if (_session.Model.Pages.Count <= 1) return;
+        var pageId = CurrentPage.Id;
+        _session.ExecuteMutation("Delete Page", doc =>
+        {
+            if (doc.Pages.Count > 1)
+                doc.Pages.RemoveAll(p => p.Id == pageId);
+        });
+        ActivePageIndex = Math.Clamp(ActivePageIndex, 0, _session.Model.Pages.Count - 1);
+        RefreshAll();
+    }
+
+    [RelayCommand] public void SetCanvasBackground(string? hex)
+    {
+        if (string.IsNullOrWhiteSpace(hex)) return;
+        var pageId = CurrentPage.Id;
+        _session.ExecuteMutation("Change Canvas Background", doc =>
+        {
+            var p = doc.Pages.FirstOrDefault(x => x.Id == pageId);
+            if (p is not null) p.BackgroundHex = hex;
+        });
+        PageBgHex = hex;
+        StatusText = $"Canvas background set to {hex}";
     }
 
     [RelayCommand] public void InsertStencil(StencilItem? item)
@@ -238,7 +380,7 @@ public sealed partial class DesignViewModel : ObservableObject, ISessionCommandC
             X = cx, Y = cy, Width = item.W, Height = item.H,
             FillHex = item.Fill, StrokeHex = item.Stroke, StrokeWidth = item.Stroke == "transparent" ? 0 : 1.75,
             Text = item.DefaultText,
-            TextColorHex = item.Kind == DesignNodeKind.StickyNote ? "#1E293B" : "#F8FAFC",
+            TextColorHex = item.Kind == DesignNodeKind.StickyNote || item.Fill == "#FFFFFF" ? "#1E293B" : "#F8FAFC",
             Bold = item.Kind is DesignNodeKind.Pill or DesignNodeKind.Diamond,
             HasShadow = item.Kind != DesignNodeKind.Frame
         };
@@ -281,40 +423,54 @@ public sealed partial class DesignViewModel : ObservableObject, ISessionCommandC
     [RelayCommand] public void ApplyInspectorChanges()
     {
         if (_syncingInspector || CanvasControl is null || CanvasControl.SelectedIds.Count == 0) return;
-        var selId = CanvasControl.SelectedIds.First();
+        var selectedIds = CanvasControl.SelectedIds.ToHashSet(StringComparer.Ordinal);
+        var primaryId = CanvasControl.SelectedIds.First();
+        var single = selectedIds.Count == 1;
         var pageId = CurrentPage.Id;
 
         _session.ExecuteMutation("Edit Properties", doc =>
         {
             var page = doc.Pages.FirstOrDefault(p => p.Id == pageId);
-            var n = page?.Nodes.FirstOrDefault(x => x.Id == selId);
-            if (page is null || n is null) return;
-            n.Name = string.IsNullOrWhiteSpace(SelName) ? n.Name : SelName.Trim();
-            n.Text = SelText ?? string.Empty;
-            n.X = SelX;
-            n.Y = SelY;
-            n.Width = Math.Max(16, SelWidth);
-            n.Height = Math.Max(16, SelHeight);
-            n.Rotation = SelRotation;
-            n.CornerRadius = Math.Clamp(SelCornerRadius, 0, 200);
-            n.Opacity = Math.Clamp(SelOpacity / 100.0, 0.05, 1.0);
-            n.FillHex = SelFillHex;
-            n.GradientEndHex = string.IsNullOrWhiteSpace(SelGradientEndHex) ? null : SelGradientEndHex.Trim();
-            n.StrokeHex = SelStrokeHex;
-            n.StrokeWidth = Math.Clamp(SelStrokeWidth, 0, 20);
-            n.StrokeDash = SelStrokeDash;
-            n.HasShadow = SelHasShadow;
-            n.FontSize = Math.Clamp(SelFontSize, 8, 96);
-            n.Bold = SelBold;
-            n.TextAlign = SelTextAlign;
-            if (Enum.TryParse<AutoLayoutDirection>(SelAutoLayout, out var dir)) n.AutoLayout = dir;
-            n.LayoutGap = Math.Clamp(SelLayoutGap, 0, 120);
-            n.LayoutPadding = Math.Clamp(SelLayoutPadding, 0, 120);
-            if (Enum.TryParse<ConnectorRouting>(SelRouting, out var r)) n.Routing = r;
-            if (Enum.TryParse<ArrowHeadStyle>(SelEndArrow, out var a)) n.EndArrow = a;
+            if (page is null) return;
+            foreach (var n in page.Nodes.Where(x => selectedIds.Contains(x.Id)))
+            {
+                if (single && string.Equals(n.Id, primaryId, StringComparison.Ordinal))
+                {
+                    n.Name = string.IsNullOrWhiteSpace(SelName) ? n.Name : SelName.Trim();
+                    n.Text = SelText ?? string.Empty;
+                    n.X = SelX;
+                    n.Y = SelY;
+                    n.Width = Math.Max(16, SelWidth);
+                    n.Height = Math.Max(16, SelHeight);
+                    n.Rotation = SelRotation;
+                }
 
-            if (n.IsFrame && n.AutoLayout != AutoLayoutDirection.None)
-                DesignLayoutEngine.ApplyAutoLayout(page, n);
+                n.CornerRadius = Math.Clamp(SelCornerRadius, 0, 200);
+                n.Opacity = Math.Clamp(SelOpacity / 100.0, 0.05, 1.0);
+                n.FillHex = SelFillHex;
+                n.GradientEndHex = string.IsNullOrWhiteSpace(SelGradientEndHex) ? null : SelGradientEndHex.Trim();
+                n.GradientAngle = SelGradientAngle;
+                n.StrokeHex = SelStrokeHex;
+                n.StrokeWidth = Math.Clamp(SelStrokeWidth, 0, 20);
+                n.StrokeDash = SelStrokeDash;
+                n.HasShadow = SelHasShadow;
+                n.FontFamily = string.IsNullOrWhiteSpace(SelFontFamily) ? "Inter" : SelFontFamily;
+                n.FontSize = Math.Clamp(SelFontSize, 8, 96);
+                n.Bold = SelBold;
+                n.Italic = SelItalic;
+                n.TextColorHex = string.IsNullOrWhiteSpace(SelTextColorHex) ? "#F8FAFC" : SelTextColorHex.Trim();
+                n.TextAlign = SelTextAlign;
+                if (Enum.TryParse<AutoLayoutDirection>(SelAutoLayout, out var dir)) n.AutoLayout = dir;
+                n.LayoutAlign = SelLayoutAlign;
+                n.LayoutGap = Math.Clamp(SelLayoutGap, 0, 120);
+                n.LayoutPadding = Math.Clamp(SelLayoutPadding, 0, 120);
+                if (Enum.TryParse<ConnectorRouting>(SelRouting, out var r)) n.Routing = r;
+                if (Enum.TryParse<ArrowHeadStyle>(SelStartArrow, out var sa)) n.StartArrow = sa;
+                if (Enum.TryParse<ArrowHeadStyle>(SelEndArrow, out var ea)) n.EndArrow = ea;
+
+                if (n.IsFrame && n.AutoLayout != AutoLayoutDirection.None)
+                    DesignLayoutEngine.ApplyAutoLayout(page, n);
+            }
         });
         RefreshLayersAndInspector();
     }
@@ -345,6 +501,135 @@ public sealed partial class DesignViewModel : ObservableObject, ISessionCommandC
         StatusText = $"Reflowed {count} layer{(count == 1 ? "" : "s")} with Auto-Layout";
     }
 
+    // Reusable Components (Figma Master / Instance)
+    [RelayCommand] public void MakeComponent()
+    {
+        var sel = GetPrimarySelected();
+        if (sel is null || sel.IsConnector) return;
+        var pageId = CurrentPage.Id;
+        var nodeId = sel.Id;
+        _session.ExecuteMutation("Create Component Master", doc =>
+        {
+            var n = doc.Pages.FirstOrDefault(p => p.Id == pageId)?.Nodes.FirstOrDefault(x => x.Id == nodeId);
+            if (n is not null)
+            {
+                n.IsComponentMaster = true;
+                n.MasterComponentId = null;
+            }
+        });
+        StatusText = $"Created Component Master: {sel.Name}";
+    }
+
+    [RelayCommand] public void InsertComponentInstance(string? masterId)
+    {
+        if (string.IsNullOrWhiteSpace(masterId)) return;
+        var master = CurrentPage.Nodes.FirstOrDefault(n => string.Equals(n.Id, masterId, StringComparison.Ordinal));
+        if (master is null) return;
+        var pageId = CurrentPage.Id;
+        var inst = master.Clone();
+        inst.Id = Guid.NewGuid().ToString("N")[..10];
+        inst.IsComponentMaster = false;
+        inst.MasterComponentId = master.Id;
+        inst.X = master.X + master.Width + 32;
+        inst.Y = master.Y;
+        _session.ExecuteMutation("Insert Component Instance", doc =>
+        {
+            doc.Pages.FirstOrDefault(p => p.Id == pageId)?.Nodes.Add(inst.Clone());
+        });
+        if (CanvasControl is not null)
+        {
+            CanvasControl.SelectedIds.Clear();
+            CanvasControl.SelectedIds.Add(inst.Id);
+            CanvasControl.InvalidateVisual();
+        }
+        RefreshLayersAndInspector();
+        StatusText = $"Inserted instance of {master.Name}";
+    }
+
+    [RelayCommand] public void SyncComponentInstances()
+    {
+        var sel = GetPrimarySelected();
+        if (sel is null || !sel.IsComponentMaster) return;
+        var pageId = CurrentPage.Id;
+        var masterId = sel.Id;
+        var updated = 0;
+        _session.ExecuteMutation("Sync Component Instances", doc =>
+        {
+            var page = doc.Pages.FirstOrDefault(p => p.Id == pageId);
+            var master = page?.Nodes.FirstOrDefault(n => n.Id == masterId);
+            if (page is null || master is null) return;
+            foreach (var inst in page.Nodes.Where(n => string.Equals(n.MasterComponentId, masterId, StringComparison.Ordinal)))
+            {
+                inst.Width = master.Width;
+                inst.Height = master.Height;
+                inst.CornerRadius = master.CornerRadius;
+                inst.FillHex = master.FillHex;
+                inst.GradientEndHex = master.GradientEndHex;
+                inst.GradientAngle = master.GradientAngle;
+                inst.StrokeHex = master.StrokeHex;
+                inst.StrokeWidth = master.StrokeWidth;
+                inst.StrokeDash = master.StrokeDash;
+                inst.HasShadow = master.HasShadow;
+                inst.FontFamily = master.FontFamily;
+                inst.FontSize = master.FontSize;
+                inst.Bold = master.Bold;
+                inst.Italic = master.Italic;
+                inst.TextColorHex = master.TextColorHex;
+                updated++;
+            }
+        });
+        StatusText = $"Synced {updated} component instance{(updated == 1 ? "" : "s")} from {sel.Name}";
+    }
+
+    // Design Comments / Pins
+    public void AddCommentAt(double x, double y, string? text = null)
+    {
+        var body = string.IsNullOrWhiteSpace(text) ? (string.IsNullOrWhiteSpace(NewCommentText) ? "Review note" : NewCommentText.Trim()) : text.Trim();
+        var pageId = CurrentPage.Id;
+        _session.ExecuteMutation("Add Comment Pin", doc =>
+        {
+            doc.Pages.FirstOrDefault(p => p.Id == pageId)?.Comments.Add(new DesignComment
+            {
+                X = Math.Round(x),
+                Y = Math.Round(y),
+                Text = body
+            });
+        });
+        NewCommentText = string.Empty;
+        SelectLeftTab("Comments");
+        StatusText = "Pinned comment on canvas";
+    }
+
+    [RelayCommand] public void ToggleCommentResolved(string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id)) return;
+        var pageId = CurrentPage.Id;
+        _session.ExecuteMutation("Toggle Comment Resolved", doc =>
+        {
+            var c = doc.Pages.FirstOrDefault(p => p.Id == pageId)?.Comments.FirstOrDefault(x => x.Id == id);
+            if (c is not null) c.IsResolved = !c.IsResolved;
+        });
+    }
+
+    [RelayCommand] public void DeleteComment(string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id)) return;
+        var pageId = CurrentPage.Id;
+        _session.ExecuteMutation("Delete Comment", doc =>
+        {
+            doc.Pages.FirstOrDefault(p => p.Id == pageId)?.Comments.RemoveAll(x => x.Id == id);
+        });
+    }
+
+    public void JumpToComment(string id)
+    {
+        var c = CurrentPage.Comments.FirstOrDefault(x => string.Equals(x.Id, id, StringComparison.Ordinal));
+        if (c is null) return;
+        SelectLeftTab("Comments");
+        CanvasControl?.PanToPoint(c.X, c.Y);
+        StatusText = $"Comment: {c.Text}";
+    }
+
     [RelayCommand] public void AutoArrangeTopDown() => RunAutoArrange(false);
     [RelayCommand] public void AutoArrangeLeftRight() => RunAutoArrange(true);
 
@@ -365,6 +650,13 @@ public sealed partial class DesignViewModel : ObservableObject, ISessionCommandC
     [RelayCommand] public void OpenMermaidModal() => IsMermaidModalOpen = true;
     [RelayCommand] public void CloseMermaidModal() => IsMermaidModalOpen = false;
 
+    [RelayCommand] public void ExportMermaidFromCanvas()
+    {
+        MermaidInput = MermaidDiagramImporter.ExportFromPage(CurrentPage, leftToRight: true);
+        IsMermaidModalOpen = true;
+        StatusText = "Exported current canvas to Mermaid code";
+    }
+
     [RelayCommand] public void ImportMermaidDiagram()
     {
         var parsed = MermaidDiagramImporter.ParseToPage(MermaidInput, "Mermaid Diagram");
@@ -373,15 +665,181 @@ public sealed partial class DesignViewModel : ObservableObject, ISessionCommandC
             StatusText = "No Mermaid nodes found (try: flowchart LR / A[Start] --> B[End])";
             return;
         }
-        _session.ExecuteMutation("Import Mermaid Diagram", doc =>
-        {
-            doc.Pages.Add(parsed);
-        });
+        _session.ExecuteMutation("Import Mermaid Diagram", doc => doc.Pages.Add(parsed));
         ActivePageIndex = _session.Model.Pages.Count - 1;
         IsMermaidModalOpen = false;
         RefreshAll();
         CanvasControl?.ZoomToFit();
         StatusText = $"Imported {parsed.Nodes.Count} nodes & smart connectors from Mermaid";
+    }
+
+    // Clipboard, Selection & Nudge
+    [RelayCommand] public void SelectAll()
+    {
+        if (CanvasControl is null) return;
+        CanvasControl.SelectedIds.Clear();
+        foreach (var n in CurrentPage.Nodes.Where(x => x.IsVisible && !x.IsLocked))
+            CanvasControl.SelectedIds.Add(n.Id);
+        RefreshLayersAndInspector();
+        CanvasControl.InvalidateVisual();
+    }
+
+    [RelayCommand] public void CopySelected()
+    {
+        if (CanvasControl is null || CanvasControl.SelectedIds.Count == 0) return;
+        var ids = CanvasControl.SelectedIds;
+        _clipboard.Clear();
+        foreach (var n in CurrentPage.Nodes.Where(x => ids.Contains(x.Id)))
+            _clipboard.Add(n.Clone());
+        _pasteCount = 0;
+        StatusText = $"Copied {_clipboard.Count} layer{(_clipboard.Count == 1 ? "" : "s")}";
+    }
+
+    [RelayCommand] public void CutSelected()
+    {
+        CopySelected();
+        DeleteSelected();
+    }
+
+    [RelayCommand] public void PasteClipboard()
+    {
+        if (CanvasControl is null || _clipboard.Count == 0) return;
+        _pasteCount++;
+        var offset = 24 * _pasteCount;
+        var pageId = CurrentPage.Id;
+        var newIds = new List<string>();
+        var idMap = new Dictionary<string, string>(StringComparer.Ordinal);
+        var groupMap = new Dictionary<string, string>(StringComparer.Ordinal);
+
+        var clones = _clipboard.Select(n =>
+        {
+            var c = n.Clone();
+            c.Id = Guid.NewGuid().ToString("N")[..10];
+            idMap[n.Id] = c.Id;
+            c.X += offset;
+            c.Y += offset;
+            if (c.IsConnector) { c.EndX += offset; c.EndY += offset; }
+            if (!string.IsNullOrEmpty(c.GroupId))
+            {
+                if (!groupMap.TryGetValue(c.GroupId, out var ng))
+                    groupMap[c.GroupId] = ng = Guid.NewGuid().ToString("N")[..8];
+                c.GroupId = ng;
+            }
+            newIds.Add(c.Id);
+            return c;
+        }).ToList();
+
+        foreach (var c in clones)
+        {
+            if (c.ParentId is not null && idMap.TryGetValue(c.ParentId, out var np)) c.ParentId = np;
+            if (c.SourceNodeId is not null && idMap.TryGetValue(c.SourceNodeId, out var ns)) c.SourceNodeId = ns;
+            if (c.TargetNodeId is not null && idMap.TryGetValue(c.TargetNodeId, out var nt)) c.TargetNodeId = nt;
+        }
+
+        _session.ExecuteMutation("Paste Layers", doc =>
+        {
+            doc.Pages.FirstOrDefault(p => p.Id == pageId)?.Nodes.AddRange(clones.Select(x => x.Clone()));
+        });
+        CanvasControl.SelectedIds.Clear();
+        foreach (var id in newIds) CanvasControl.SelectedIds.Add(id);
+        RefreshLayersAndInspector();
+        CanvasControl.InvalidateVisual();
+        StatusText = $"Pasted {clones.Count} layer{(clones.Count == 1 ? "" : "s")}";
+    }
+
+    public void NudgeSelected(double dx, double dy)
+    {
+        if (CanvasControl is null || CanvasControl.SelectedIds.Count == 0) return;
+        var ids = CanvasControl.SelectedIds.ToHashSet(StringComparer.Ordinal);
+        var pageId = CurrentPage.Id;
+        _session.ExecuteMutation("Nudge Layers", doc =>
+        {
+            var p = doc.Pages.FirstOrDefault(x => x.Id == pageId);
+            if (p is null) return;
+            foreach (var n in p.Nodes.Where(x => ids.Contains(x.Id) && !x.IsLocked))
+            {
+                n.X += dx;
+                n.Y += dy;
+                if (n.IsConnector && n.SourceNodeId is null) { n.EndX += dx; n.EndY += dy; }
+            }
+        });
+    }
+
+    // Z-Order & Flip
+    [RelayCommand] public void BringForward() => ReorderSelected(+1, false);
+    [RelayCommand] public void BringToFront() => ReorderSelected(+1, true);
+    [RelayCommand] public void SendBackward() => ReorderSelected(-1, false);
+    [RelayCommand] public void SendToBack() => ReorderSelected(-1, true);
+
+    private void ReorderSelected(int dir, bool extreme)
+    {
+        if (CanvasControl is null || CanvasControl.SelectedIds.Count == 0) return;
+        var ids = CanvasControl.SelectedIds.ToHashSet(StringComparer.Ordinal);
+        var pageId = CurrentPage.Id;
+        _session.ExecuteMutation(dir > 0 ? "Bring Forward" : "Send Backward", doc =>
+        {
+            var p = doc.Pages.FirstOrDefault(x => x.Id == pageId);
+            if (p is null || p.Nodes.Count < 2) return;
+            if (extreme)
+            {
+                var moved = p.Nodes.Where(n => ids.Contains(n.Id)).ToList();
+                var rest = p.Nodes.Where(n => !ids.Contains(n.Id)).ToList();
+                p.Nodes.Clear();
+                if (dir > 0) { p.Nodes.AddRange(rest); p.Nodes.AddRange(moved); }
+                else { p.Nodes.AddRange(moved); p.Nodes.AddRange(rest); }
+            }
+            else if (dir > 0)
+            {
+                for (var i = p.Nodes.Count - 2; i >= 0; i--)
+                {
+                    if (ids.Contains(p.Nodes[i].Id) && !ids.Contains(p.Nodes[i + 1].Id))
+                        (p.Nodes[i], p.Nodes[i + 1]) = (p.Nodes[i + 1], p.Nodes[i]);
+                }
+            }
+            else
+            {
+                for (var i = 1; i < p.Nodes.Count; i++)
+                {
+                    if (ids.Contains(p.Nodes[i].Id) && !ids.Contains(p.Nodes[i - 1].Id))
+                        (p.Nodes[i], p.Nodes[i - 1]) = (p.Nodes[i - 1], p.Nodes[i]);
+                }
+            }
+        });
+    }
+
+    [RelayCommand] public void FlipHorizontal() => FlipSelected(horizontal: true);
+    [RelayCommand] public void FlipVertical() => FlipSelected(horizontal: false);
+
+    private void FlipSelected(bool horizontal)
+    {
+        if (CanvasControl is null || CanvasControl.SelectedIds.Count == 0) return;
+        var ids = CanvasControl.SelectedIds.ToHashSet(StringComparer.Ordinal);
+        var pageId = CurrentPage.Id;
+        _session.ExecuteMutation(horizontal ? "Flip Horizontal" : "Flip Vertical", doc =>
+        {
+            var p = doc.Pages.FirstOrDefault(x => x.Id == pageId);
+            var nodes = p?.Nodes.Where(n => ids.Contains(n.Id) && !n.IsLocked && !n.IsConnector).ToList();
+            if (nodes is null || nodes.Count == 0) return;
+            var minX = nodes.Min(n => n.X); var maxX = nodes.Max(n => n.X + n.Width);
+            var minY = nodes.Min(n => n.Y); var maxY = nodes.Max(n => n.Y + n.Height);
+            foreach (var n in nodes)
+            {
+                if (horizontal)
+                {
+                    n.X = Math.Round(maxX - (n.X - minX) - n.Width);
+                    if (n.Kind == DesignNodeKind.Path && n.Points.Count > 0)
+                        n.Points = n.Points.Select(pt => new DesignPoint(n.Width - pt.X, pt.Y)).ToList();
+                    n.Rotation = -n.Rotation;
+                }
+                else
+                {
+                    n.Y = Math.Round(maxY - (n.Y - minY) - n.Height);
+                    if (n.Kind == DesignNodeKind.Path && n.Points.Count > 0)
+                        n.Points = n.Points.Select(pt => new DesignPoint(pt.X, n.Height - pt.Y)).ToList();
+                    n.Rotation = -n.Rotation;
+                }
+            }
+        });
     }
 
     [RelayCommand] public void GroupSelected()
@@ -423,7 +881,7 @@ public sealed partial class DesignViewModel : ObservableObject, ISessionCommandC
         _session.ExecuteMutation($"Align {mode}", doc =>
         {
             var p = doc.Pages.FirstOrDefault(x => x.Id == pageId);
-            var nodes = p?.Nodes.Where(x => ids.Contains(x.Id) && !x.IsConnector).ToList();
+            var nodes = p?.Nodes.Where(x => ids.Contains(x.Id) && !x.IsConnector && !x.IsLocked).ToList();
             if (nodes is null || nodes.Count < 2) return;
             switch (mode)
             {
@@ -432,12 +890,25 @@ public sealed partial class DesignViewModel : ObservableObject, ISessionCommandC
                 case "Right": { var max = nodes.Max(n => n.X + n.Width); foreach (var n in nodes) n.X = max - n.Width; break; }
                 case "Top": { var min = nodes.Min(n => n.Y); foreach (var n in nodes) n.Y = min; break; }
                 case "Middle": { var cy = (nodes.Min(n => n.Y) + nodes.Max(n => n.Y + n.Height)) / 2; foreach (var n in nodes) n.Y = Math.Round(cy - n.Height / 2); break; }
-                case "DistributeH":
+                case "Bottom": { var max = nodes.Max(n => n.Y + n.Height); foreach (var n in nodes) n.Y = max - n.Height; break; }
+                case "DistributeH" when nodes.Count >= 3:
                 {
                     var ordered = nodes.OrderBy(n => n.X).ToList();
-                    var span = ordered[^1].X - ordered[0].X;
-                    for (var i = 1; i < ordered.Count - 1; i++)
-                        ordered[i].X = Math.Round(ordered[0].X + span * i / (ordered.Count - 1));
+                    var totalW = ordered.Sum(n => n.Width);
+                    var span = (ordered[^1].X + ordered[^1].Width) - ordered[0].X;
+                    var gap = (span - totalW) / (ordered.Count - 1);
+                    var curX = ordered[0].X;
+                    foreach (var n in ordered) { n.X = Math.Round(curX); curX += n.Width + gap; }
+                    break;
+                }
+                case "DistributeV" when nodes.Count >= 3:
+                {
+                    var ordered = nodes.OrderBy(n => n.Y).ToList();
+                    var totalH = ordered.Sum(n => n.Height);
+                    var span = (ordered[^1].Y + ordered[^1].Height) - ordered[0].Y;
+                    var gap = (span - totalH) / (ordered.Count - 1);
+                    var curY = ordered[0].Y;
+                    foreach (var n in ordered) { n.Y = Math.Round(curY); curY += n.Height + gap; }
                     break;
                 }
             }
@@ -454,16 +925,33 @@ public sealed partial class DesignViewModel : ObservableObject, ISessionCommandC
         {
             var p = doc.Pages.FirstOrDefault(x => x.Id == pageId);
             if (p is null) return;
+            var idMap = new Dictionary<string, string>(StringComparer.Ordinal);
+            var groupMap = new Dictionary<string, string>(StringComparer.Ordinal);
             var clones = p.Nodes.Where(n => ids.Contains(n.Id)).Select(n =>
             {
                 var c = n.Clone();
                 c.Id = Guid.NewGuid().ToString("N")[..10];
+                idMap[n.Id] = c.Id;
                 c.Name += " Copy";
                 c.X += 24;
                 c.Y += 24;
+                if (c.IsConnector) { c.EndX += 24; c.EndY += 24; }
+                if (!string.IsNullOrEmpty(c.GroupId))
+                {
+                    if (!groupMap.TryGetValue(c.GroupId, out var ng))
+                        groupMap[c.GroupId] = ng = Guid.NewGuid().ToString("N")[..8];
+                    c.GroupId = ng;
+                }
                 newIds.Add(c.Id);
                 return c;
             }).ToList();
+
+            foreach (var c in clones)
+            {
+                if (c.ParentId is not null && idMap.TryGetValue(c.ParentId, out var np)) c.ParentId = np;
+                if (c.SourceNodeId is not null && idMap.TryGetValue(c.SourceNodeId, out var ns)) c.SourceNodeId = ns;
+                if (c.TargetNodeId is not null && idMap.TryGetValue(c.TargetNodeId, out var nt)) c.TargetNodeId = nt;
+            }
             p.Nodes.AddRange(clones);
         });
         CanvasControl.SelectedIds.Clear();
@@ -477,12 +965,18 @@ public sealed partial class DesignViewModel : ObservableObject, ISessionCommandC
         if (CanvasControl is null || CanvasControl.SelectedIds.Count == 0) return;
         var ids = CanvasControl.SelectedIds.ToHashSet(StringComparer.Ordinal);
         var pageId = CurrentPage.Id;
+        var unlockedIds = CurrentPage.Nodes.Where(n => ids.Contains(n.Id) && !n.IsLocked).Select(n => n.Id).ToHashSet(StringComparer.Ordinal);
+        if (unlockedIds.Count == 0)
+        {
+            StatusText = "Selected layer(s) are locked — unlock first to delete";
+            return;
+        }
         _session.ExecuteMutation("Delete Layers", doc =>
         {
             var p = doc.Pages.FirstOrDefault(x => x.Id == pageId);
-            p?.Nodes.RemoveAll(n => ids.Contains(n.Id) || (n.IsConnector && (ids.Contains(n.SourceNodeId ?? "") || ids.Contains(n.TargetNodeId ?? ""))));
+            p?.Nodes.RemoveAll(n => unlockedIds.Contains(n.Id) || (n.IsConnector && (unlockedIds.Contains(n.SourceNodeId ?? "") || unlockedIds.Contains(n.TargetNodeId ?? ""))));
         });
-        CanvasControl.SelectedIds.Clear();
+        foreach (var id in unlockedIds) CanvasControl.SelectedIds.Remove(id);
         RefreshLayersAndInspector();
         CanvasControl.InvalidateVisual();
     }
@@ -522,7 +1016,9 @@ public sealed partial class DesignViewModel : ObservableObject, ISessionCommandC
         _session.ExecuteMutation("Edit Text", doc =>
         {
             var n = doc.Pages.FirstOrDefault(p => p.Id == pageId)?.Nodes.FirstOrDefault(x => x.Id == nodeId);
-            if (n is not null) n.Text = newText;
+            if (n is null) return;
+            if (n.IsFrame) n.Name = string.IsNullOrWhiteSpace(newText) ? n.Name : newText.Trim();
+            else n.Text = newText;
         });
     }
 
@@ -532,6 +1028,7 @@ public sealed partial class DesignViewModel : ObservableObject, ISessionCommandC
     [RelayCommand] public void ZoomIn() => CanvasControl?.SetZoomCentered((CanvasControl?.Zoom ?? 1.0) * 1.2);
     [RelayCommand] public void ZoomOut() => CanvasControl?.SetZoomCentered((CanvasControl?.Zoom ?? 1.0) / 1.2);
     [RelayCommand] public void ZoomFit() => CanvasControl?.ZoomToFit();
+    [RelayCommand] public void ZoomSelection() => CanvasControl?.ZoomToSelection();
     [RelayCommand] public void Undo() => _session.Undo();
     [RelayCommand] public void Redo() => _session.Redo();
 
@@ -550,25 +1047,58 @@ public sealed partial class DesignViewModel : ObservableObject, ISessionCommandC
         StatusText = $"Saved {_session.Title}";
     }
 
-    [RelayCommand] public async Task ExportSvgAsync()
+    [RelayCommand] public async Task ExportSvgAsync() => await ExportSvgInternalAsync(false);
+    [RelayCommand] public async Task ExportTransparentSvgAsync() => await ExportSvgInternalAsync(true);
+
+    private async Task ExportSvgInternalAsync(bool transparent)
     {
         var suggested = Path.ChangeExtension(_session.Title, ".svg");
         var dest = await _fileDialogService.ShowSaveFileAsync(suggested, ".svg");
         if (string.IsNullOrWhiteSpace(dest)) return;
-        await File.WriteAllTextAsync(dest, DesignSerializer.ExportSvg(CurrentPage));
-        StatusText = $"Exported SVG: {Path.GetFileName(dest)}";
+        await File.WriteAllTextAsync(dest, DesignSerializer.ExportSvg(CurrentPage, transparent));
+        StatusText = $"Exported {(transparent ? "transparent " : "")}SVG: {Path.GetFileName(dest)}";
     }
 
-    [RelayCommand] public async Task ExportPngAsync()
+    [RelayCommand] public async Task ExportPngScaleAsync(string? scaleText)
+    {
+        var scale = double.TryParse(scaleText, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var s) ? s : 2.0;
+        var suggested = Path.ChangeExtension(_session.Title, ".png");
+        var dest = await _fileDialogService.ShowSaveFileAsync(suggested, ".png");
+        if (string.IsNullOrWhiteSpace(dest)) return;
+        var bytes = DesignSerializer.RenderPageToPng(CurrentPage, scale: scale);
+        await File.WriteAllBytesAsync(dest, bytes);
+        StatusText = $"Exported {scale:0.#}× PNG: {Path.GetFileName(dest)}";
+        if (_openFileInShell is not null) await _openFileInShell(dest);
+    }
+
+    [RelayCommand] public async Task ExportTransparentPngAsync()
     {
         var suggested = Path.ChangeExtension(_session.Title, ".png");
         var dest = await _fileDialogService.ShowSaveFileAsync(suggested, ".png");
         if (string.IsNullOrWhiteSpace(dest)) return;
-        var bytes = DesignSerializer.RenderPageToPng(CurrentPage, scale: 2.0);
+        var bytes = DesignSerializer.RenderPageToPng(CurrentPage, scale: 2.0, transparentBackground: true);
         await File.WriteAllBytesAsync(dest, bytes);
-        StatusText = $"Exported 2× Retina PNG: {Path.GetFileName(dest)}";
+        StatusText = $"Exported Transparent 2× PNG: {Path.GetFileName(dest)}";
         if (_openFileInShell is not null) await _openFileInShell(dest);
     }
+
+    [RelayCommand] public async Task ExportSelectionPngAsync()
+    {
+        if (CanvasControl is null || CanvasControl.SelectedIds.Count == 0)
+        {
+            StatusText = "Select one or more layers first to export selection";
+            return;
+        }
+        var suggested = Path.ChangeExtension(_session.Title + "_selection", ".png");
+        var dest = await _fileDialogService.ShowSaveFileAsync(suggested, ".png");
+        if (string.IsNullOrWhiteSpace(dest)) return;
+        var bytes = DesignSerializer.RenderNodesToPng(CurrentPage, CanvasControl.SelectedIds, scale: 2.0, transparentBackground: true);
+        await File.WriteAllBytesAsync(dest, bytes);
+        StatusText = $"Exported Selection PNG: {Path.GetFileName(dest)}";
+        if (_openFileInShell is not null) await _openFileInShell(dest);
+    }
+
+    [RelayCommand] public async Task ExportPngAsync() => await ExportPngScaleAsync("2");
 
     [RelayCommand] public async Task ExportPdfAsync()
     {
@@ -586,6 +1116,22 @@ public sealed partial class DesignViewModel : ObservableObject, ISessionCommandC
             ZoomText = $"{Math.Round(CanvasControl.Zoom * 100)}%";
     }
 
+    private void UpdateDevCode()
+    {
+        var sel = GetPrimarySelected();
+        if (sel is null)
+        {
+            DevCssCode = "/* Select any layer to inspect production CSS, Tailwind, or SVG */";
+            return;
+        }
+        DevCssCode = DevCodeMode switch
+        {
+            "Tailwind" => DesignCssGenerator.GenerateTailwind(sel),
+            "SVG" => DesignCssGenerator.GenerateSvgSnippet(sel),
+            _ => DesignCssGenerator.GenerateCss(sel)
+        };
+    }
+
     public void RefreshLayersAndInspector()
     {
         var selIds = CanvasControl?.SelectedIds ?? new HashSet<string>(StringComparer.Ordinal);
@@ -593,11 +1139,22 @@ public sealed partial class DesignViewModel : ObservableObject, ISessionCommandC
         foreach (var node in CurrentPage.Nodes.AsEnumerable().Reverse())
             Layers.Add(new LayerRowViewModel(node, selIds.Contains(node.Id)));
 
+        MasterComponents.Clear();
+        foreach (var master in CurrentPage.Nodes.Where(n => n.IsComponentMaster))
+            MasterComponents.Add(new ComponentEntry(master.Id, master.Name));
+        HasMasterComponents = MasterComponents.Count > 0;
+
+        Comments.Clear();
+        var cIdx = 1;
+        foreach (var c in CurrentPage.Comments)
+            Comments.Add(new CommentRowViewModel(c.Id, cIdx++, c.Author, c.Text, c.IsResolved, c.X, c.Y));
+
         var sel = GetPrimarySelected();
         HasSelection = sel is not null;
         IsMultiSelected = selIds.Count > 1;
         IsFrameSelected = sel?.IsFrame == true;
         IsConnectorSelected = sel?.IsConnector == true;
+        IsComponentMasterSelected = sel?.IsComponentMaster == true;
 
         _syncingInspector = true;
         try
@@ -615,24 +1172,26 @@ public sealed partial class DesignViewModel : ObservableObject, ISessionCommandC
                 SelOpacity = Math.Round(sel.Opacity * 100);
                 SelFillHex = sel.FillHex;
                 SelGradientEndHex = sel.GradientEndHex ?? string.Empty;
+                SelGradientAngle = sel.GradientAngle;
                 SelStrokeHex = sel.StrokeHex;
                 SelStrokeWidth = sel.StrokeWidth;
                 SelStrokeDash = sel.StrokeDash;
                 SelHasShadow = sel.HasShadow;
+                SelFontFamily = sel.FontFamily;
                 SelFontSize = sel.FontSize;
                 SelBold = sel.Bold;
+                SelItalic = sel.Italic;
+                SelTextColorHex = sel.TextColorHex;
                 SelTextAlign = sel.TextAlign;
                 SelAutoLayout = sel.AutoLayout.ToString();
+                SelLayoutAlign = sel.LayoutAlign;
                 SelLayoutGap = sel.LayoutGap;
                 SelLayoutPadding = sel.LayoutPadding;
                 SelRouting = sel.Routing.ToString();
+                SelStartArrow = sel.StartArrow.ToString();
                 SelEndArrow = sel.EndArrow.ToString();
-                DevCssCode = DesignCssGenerator.GenerateCss(sel);
             }
-            else
-            {
-                DevCssCode = "/* Select any layer to inspect production CSS */";
-            }
+            UpdateDevCode();
         }
         finally
         {
@@ -657,6 +1216,9 @@ public sealed partial class DesignViewModel : ObservableObject, ISessionCommandC
         foreach (var p in _session.Model.Pages) PageNames.Add(p.Name);
         if (ActivePageIndex >= _session.Model.Pages.Count)
             ActivePageIndex = Math.Max(0, _session.Model.Pages.Count - 1);
+        CanDeletePage = _session.Model.Pages.Count > 1;
+        PageRenameText = CurrentPage.Name;
+        PageBgHex = CurrentPage.BackgroundHex;
 
         if (CanvasControl is not null)
         {
@@ -671,6 +1233,7 @@ public sealed partial class DesignViewModel : ObservableObject, ISessionCommandC
     public IReadOnlyList<SuiteCommand> GetContextualCommands() =>
     [
         new("design.mermaid", "Import Mermaid Diagram to Canvas", "Design", null, _ => { OpenMermaidModal(); return Task.CompletedTask; }),
+        new("design.mermaidExport", "Export Canvas Diagram to Mermaid Code", "Design", null, _ => { ExportMermaidFromCanvas(); return Task.CompletedTask; }),
         new("design.arrangeLR", "Auto-Arrange Diagram (Left → Right)", "Design", null, _ => { AutoArrangeLeftRight(); return Task.CompletedTask; }),
         new("design.arrangeTD", "Auto-Arrange Diagram (Top → Down)", "Design", null, _ => { AutoArrangeTopDown(); return Task.CompletedTask; }),
         new("design.exportSvg", "Export Design as SVG...", "Design", null, _ => ExportSvgAsync()),

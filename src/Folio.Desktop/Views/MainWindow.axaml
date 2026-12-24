@@ -912,7 +912,7 @@
           </StackPanel>
 
           <TextBlock Grid.Column="2"
-                     Text="Folio v9.1 · .NET 10"
+                     Text="Folio v10.0 · .NET 10"
                      FontSize="11"
                      VerticalAlignment="Center"
                      Foreground="{DynamicResource FolioTextMuted}" />

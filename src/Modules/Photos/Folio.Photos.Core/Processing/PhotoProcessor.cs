@@ -143,16 +143,18 @@ public static class PhotoProcessor
                     canvas.DrawRect(0, 0, outW, outH, vigPaint);
                 }
 
+                canvas.Flush();
+
+                // Apply color grading (HSL + Split Tone) BEFORE markups so annotations retain true colors
+                if (adjustments.HasPixelPass)
+                    ApplyHslAndSplitTonePass(result, adjustments);
+
                 if (markups is { Count: > 0 })
                 {
                     canvas.ResetMatrix();
-                    DrawMarkups(canvas, outW, outH, markups);
+                    DrawMarkups(canvas, result, outW, outH, markups);
+                    canvas.Flush();
                 }
-
-                canvas.Flush();
-
-                if (adjustments.HasPixelPass)
-                    ApplyHslAndSplitTonePass(result, adjustments);
             }
             finally
             {
@@ -256,7 +258,7 @@ public static class PhotoProcessor
                     RgbToHsl(r, g, b, out var hue, out var sat, out var lum);
                     if (sat > 0.03f)
                     {
-                        float dSat = 0f, dLum = 0f;
+                        float dSat = 0f, dLum = 0f, dHue = 0f;
                         for (var c = 0; c < 8; c++)
                         {
                             var ch = mixer.GetChannel(c);
@@ -268,10 +270,12 @@ public static class PhotoProcessor
                             {
                                 dSat += ch.Saturation * weight;
                                 dLum += ch.Luminance * weight;
+                                dHue += ch.Hue * weight;
                             }
                         }
-                        if (MathF.Abs(dSat) > 0.001f || MathF.Abs(dLum) > 0.001f)
+                        if (MathF.Abs(dSat) > 0.001f || MathF.Abs(dLum) > 0.001f || MathF.Abs(dHue) > 0.05f)
                         {
+                            hue = (hue + dHue + 360f) % 360f;
                             sat = Math.Clamp(sat * (1f + dSat), 0f, 1f);
                             lum = Math.Clamp(lum + dLum * 0.25f, 0f, 1f);
                             HslToRgb(hue, sat, lum, out r, out g, out b);
@@ -331,7 +335,7 @@ public static class PhotoProcessor
         return p;
     }
 
-    private static void DrawMarkups(SKCanvas canvas, int w, int h, IReadOnlyList<PhotoMarkupItem> markups)
+    private static void DrawMarkups(SKCanvas canvas, SKBitmap surfaceBitmap, int w, int h, IReadOnlyList<PhotoMarkupItem> markups)
     {
         var scale = MathF.Max(1f, MathF.Min(w, h) / 720f);
         using var font = new SKFont(SKTypeface.Default, 18f * scale);
@@ -344,6 +348,45 @@ public static class PhotoProcessor
 
             switch (item.Kind)
             {
+                case PhotoMarkupKind.BlurBox:
+                {
+                    canvas.Flush();
+                    var normRect = PhotoCropRect.FromPoints(item.X1, item.Y1, item.X2, item.Y2);
+                    if (normRect.IsValid)
+                    {
+                        var rx = Math.Clamp((int)Math.Round(normRect.X * w), 0, Math.Max(0, w - 1));
+                        var ry = Math.Clamp((int)Math.Round(normRect.Y * h), 0, Math.Max(0, h - 1));
+                        var rw = Math.Clamp((int)Math.Round(normRect.Width * w), 1, Math.Max(1, w - rx));
+                        var rh = Math.Clamp((int)Math.Round(normRect.Height * h), 1, Math.Max(1, h - ry));
+                        var blockSize = Math.Max(10, Math.Min(rw, rh) / 10);
+                        using var region = Crop(surfaceBitmap, normRect);
+                        using var tiny = Resize(region, Math.Max(2, rw / blockSize), Math.Max(2, rh / blockSize));
+                        using var tinyImg = SKImage.FromBitmap(tiny);
+                        canvas.DrawImage(tinyImg, new SKRect(rx, ry, rx + rw, ry + rh), new SKSamplingOptions(SKFilterMode.Nearest));
+                    }
+                    break;
+                }
+                case PhotoMarkupKind.Highlighter:
+                {
+                    var sw = MathF.Max(12f, item.StrokeWidth * 4.5f * scale);
+                    using var paint = new SKPaint
+                    {
+                        Color = color.WithAlpha(110),
+                        StrokeWidth = sw,
+                        Style = SKPaintStyle.Stroke,
+                        StrokeCap = SKStrokeCap.Round,
+                        IsAntialias = true
+                    };
+                    canvas.DrawLine(p1, p2, paint);
+                    break;
+                }
+                case PhotoMarkupKind.Ellipse:
+                {
+                    var rect = SKRect.Create(MathF.Min(p1.X, p2.X), MathF.Min(p1.Y, p2.Y), MathF.Abs(p2.X - p1.X), MathF.Abs(p2.Y - p1.Y));
+                    using var paint = new SKPaint { Color = color, StrokeWidth = MathF.Max(2f, item.StrokeWidth * scale), Style = SKPaintStyle.Stroke, IsAntialias = true };
+                    canvas.DrawOval(rect, paint);
+                    break;
+                }
                 case PhotoMarkupKind.Arrow:
                 {
                     var sw = MathF.Max(2f, item.StrokeWidth * scale);
@@ -650,7 +693,32 @@ public static class PhotoProcessor
         return new PhotoHistogram(Norm(rBins), Norm(gBins), Norm(bBins), Norm(lBins));
     }
 
-    public static void EncodeToFile(SKBitmap bitmap, string destinationPath, int quality = 92)
+    public static byte[] EncodeToPngBytes(SKBitmap bitmap)
+    {
+        using var img = SKImage.FromBitmap(bitmap);
+        using var data = img.Encode(SKEncodedImageFormat.Png, 100)
+            ?? throw new InvalidOperationException("Failed to encode PNG bytes.");
+        return data.ToArray();
+    }
+
+    public static SKBitmap? LoadBitmapFromBytes(byte[] bytes)
+    {
+        if (bytes is null || bytes.Length < 8) return null;
+        using var ms = new MemoryStream(bytes);
+        using var codec = SKCodec.Create(ms);
+        if (codec is null) return null;
+        var info = new SKImageInfo(codec.Info.Width, codec.Info.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
+        var bmp = new SKBitmap(info);
+        var res = codec.GetPixels(info, bmp.GetPixels());
+        if (res is not (SKCodecResult.Success or SKCodecResult.IncompleteInput))
+        {
+            bmp.Dispose();
+            return null;
+        }
+        return bmp;
+    }
+
+    public static void EncodeToFile(SKBitmap bitmap, string destinationPath, int quality = 92, bool stripExif = true, string? sourceExifFilePath = null)
     {
         var fullDest = Path.GetFullPath(destinationPath);
         var dir = Path.GetDirectoryName(fullDest) ?? ".";
@@ -685,7 +753,8 @@ public static class PhotoProcessor
                     toEncode = new SKBitmap(new SKImageInfo(bitmap.Width, bitmap.Height, SKColorType.Bgra8888, SKAlphaType.Opaque));
                     using var c = new SKCanvas(toEncode);
                     c.Clear(SKColors.White);
-                    c.DrawBitmap(bitmap, 0, 0, new SKSamplingOptions(SKFilterMode.Nearest));
+                    using var srcImg = SKImage.FromBitmap(bitmap);
+                    c.DrawImage(srcImg, 0, 0, new SKSamplingOptions(SKFilterMode.Nearest));
                     disposeTemp = true;
                 }
 
@@ -694,8 +763,36 @@ public static class PhotoProcessor
                     using var img = SKImage.FromBitmap(toEncode);
                     using var data = img.Encode(fmt, Math.Clamp(quality, 10, 100))
                         ?? throw new InvalidOperationException($"Failed to encode image as {fmt}.");
-                    using var fs = File.Create(tempPath);
-                    data.SaveTo(fs);
+                    if (!stripExif && fmt == SKEncodedImageFormat.Jpeg &&
+                        !string.IsNullOrWhiteSpace(sourceExifFilePath) && File.Exists(sourceExifFilePath))
+                    {
+                        var app1 = ExtractJpegExifApp1Segment(sourceExifFilePath);
+                        if (app1 is { Length: > 4 })
+                        {
+                            var encoded = data.ToArray();
+                            if (encoded.Length > 2 && encoded[0] == 0xFF && encoded[1] == 0xD8)
+                            {
+                                using var fs = File.Create(tempPath);
+                                fs.Write(encoded, 0, 2);
+                                fs.Write(app1, 0, app1.Length);
+                                fs.Write(encoded, 2, encoded.Length - 2);
+                            }
+                            else
+                            {
+                                File.WriteAllBytes(tempPath, encoded);
+                            }
+                        }
+                        else
+                        {
+                            using var fs = File.Create(tempPath);
+                            data.SaveTo(fs);
+                        }
+                    }
+                    else
+                    {
+                        using var fs = File.Create(tempPath);
+                        data.SaveTo(fs);
+                    }
                 }
                 finally
                 {
@@ -713,6 +810,34 @@ public static class PhotoProcessor
             }
             throw;
         }
+    }
+
+    private static byte[]? ExtractJpegExifApp1Segment(string jpegPath)
+    {
+        try
+        {
+            var bytes = File.ReadAllBytes(jpegPath);
+            if (bytes.Length < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8) return null;
+            var pos = 2;
+            while (pos + 4 < bytes.Length && bytes[pos] == 0xFF)
+            {
+                var marker = bytes[pos + 1];
+                if (marker == 0xDA) break; // SOS
+                var segLen = (bytes[pos + 2] << 8) | bytes[pos + 3];
+                if (segLen < 2 || pos + 2 + segLen > bytes.Length) break;
+                if (marker == 0xE1 && segLen >= 8 &&
+                    bytes[pos + 4] == (byte)'E' && bytes[pos + 5] == (byte)'x' &&
+                    bytes[pos + 6] == (byte)'i' && bytes[pos + 7] == (byte)'f')
+                {
+                    var seg = new byte[2 + segLen];
+                    Buffer.BlockCopy(bytes, pos, seg, 0, seg.Length);
+                    return seg;
+                }
+                pos += 2 + segLen;
+            }
+        }
+        catch { /* ignore */ }
+        return null;
     }
 
     private static void WriteBmp32(SKBitmap bitmap, string path)

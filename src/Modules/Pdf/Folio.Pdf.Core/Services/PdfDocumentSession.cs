@@ -201,7 +201,11 @@ public sealed class PdfDocumentSession : IDocumentSession
     {
         var loaded = await _loader.LoadAsync(otherFilePath, cancellationToken);
         var stamped = loaded.Pages
-            .Select(p => p with { SourceFilePath = loaded.FilePath, PageId = Guid.NewGuid().ToString("N") })
+            .Select(p =>
+            {
+                var newId = Guid.NewGuid().ToString("N");
+                return p with { SourceFilePath = loaded.FilePath, PageId = newId, Id = newId };
+            })
             .ToList();
 
         var clamped = Math.Clamp(insertIndex, 0, Model.Pages.Count);
@@ -220,6 +224,27 @@ public sealed class PdfDocumentSession : IDocumentSession
         var page = Model.Pages.FirstOrDefault(p => p.Id == pageId);
         if (page is null) return;
         ExecuteEdit(new AddAnnotationCommand(page, annotation), notifyPages: false, annotationPageId: pageId);
+    }
+
+    public void AddAnnotationsBatch(string description, IReadOnlyList<(string PageId, PdfAnnotation Annotation)> items)
+    {
+        if (items.Count == 0) return;
+        ExecuteEdit(new AddBatchAnnotationsCommand(description, Model, items), notifyPages: false);
+        foreach (var pid in items.Select(i => i.PageId).Distinct(StringComparer.Ordinal))
+            AnnotationsChanged?.Invoke(this, pid);
+    }
+
+    public void AddBookmark(string title, int oneBasedPageNumber, int level = 0)
+    {
+        if (string.IsNullOrWhiteSpace(title)) return;
+        var item = new PdfBookmarkItem(title.Trim(), Math.Clamp(oneBasedPageNumber, 1, Math.Max(1, PageCount)), Math.Clamp(level, 0, 3));
+        ExecuteEdit(new AddBookmarkCommand(Model, item), notifyPages: true);
+    }
+
+    public void RemoveBookmark(PdfBookmarkItem item)
+    {
+        if (!Model.Bookmarks.Contains(item)) return;
+        ExecuteEdit(new RemoveBookmarkCommand(Model, item), notifyPages: true);
     }
 
     public void RemoveAnnotation(string pageId, PdfAnnotation annotation)
@@ -271,43 +296,145 @@ public sealed class PdfDocumentSession : IDocumentSession
     public async Task ExportPageAsPngAsync(int logicalPageIndex, string destinationPath, int dpi = 150, CancellationToken cancellationToken = default)
     {
         var pageInfo = Model.Pages[logicalPageIndex];
-        var redactions = pageInfo.Annotations.OfType<RedactionAnnotation>().ToList();
         var rendered = await RenderPageAsync(logicalPageIndex, dpi, RenderPriority.VisibleViewport, cancellationToken);
         await Task.Run(() =>
         {
-            var pixels = redactions.Count > 0 ? (byte[])rendered.BgraPixels.Clone() : rendered.BgraPixels;
-            foreach (var redaction in redactions)
-            {
-                var x0 = Math.Clamp((int)Math.Floor(redaction.Rect.X * rendered.Width), 0, rendered.Width);
-                var y0 = Math.Clamp((int)Math.Floor(redaction.Rect.Y * rendered.Height), 0, rendered.Height);
-                var x1 = Math.Clamp((int)Math.Ceiling(redaction.Rect.Right * rendered.Width), 0, rendered.Width);
-                var y1 = Math.Clamp((int)Math.Ceiling(redaction.Rect.Bottom * rendered.Height), 0, rendered.Height);
-                for (var y = y0; y < y1; y++)
-                {
-                    var rowStart = y * rendered.Stride;
-                    for (var x = x0; x < x1; x++)
-                    {
-                        var idx = rowStart + x * 4;
-                        pixels[idx] = 0;
-                        pixels[idx + 1] = 0;
-                        pixels[idx + 2] = 0;
-                        pixels[idx + 3] = 255;
-                    }
-                }
-            }
-
             var info = new SKImageInfo(rendered.Width, rendered.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
             using var bmp = new SKBitmap(info);
             var dst = bmp.GetPixelSpan();
             var rowBytes = Math.Min(bmp.RowBytes, rendered.Stride);
             for (var y = 0; y < rendered.Height; y++)
-                pixels.AsSpan(y * rendered.Stride, rowBytes).CopyTo(dst.Slice(y * bmp.RowBytes, rowBytes));
-            using var img = SKImage.FromBitmap(bmp);
-            using var data = img.Encode(SKEncodedImageFormat.Png, 100);
-            var fullDest = Path.GetFullPath(destinationPath);
-            Directory.CreateDirectory(Path.GetDirectoryName(fullDest) ?? ".");
-            using var fs = File.Create(fullDest);
-            data.SaveTo(fs);
+                rendered.BgraPixels.AsSpan(y * rendered.Stride, rowBytes).CopyTo(dst.Slice(y * bmp.RowBytes, rowBytes));
+
+            // Composite annotations, watermark & redactions onto exported PNG
+            using (var canvas = new SKCanvas(bmp))
+            {
+                float w = rendered.Width, h = rendered.Height;
+                var scale = (float)(dpi / 72.0);
+                if (Model.Watermark is { } wm && !string.IsNullOrWhiteSpace(wm.Text))
+                {
+                    canvas.Save();
+                    canvas.Translate(w / 2f, h / 2f);
+                    canvas.RotateDegrees((float)wm.AngleDegrees);
+                    var col = SKColor.TryParse(wm.ColorHex, out var wc) ? wc : new SKColor(100, 116, 139);
+                    using var wf = new SKFont(SKTypeface.Default, (float)(wm.FontSize * scale)) { Embolden = true };
+                    using var wp = new SKPaint { Color = col.WithAlpha((byte)Math.Clamp((int)(wm.Opacity * 255), 10, 255)), IsAntialias = true };
+                    canvas.DrawText(wm.Text, 0, (float)(wm.FontSize * scale * 0.35), SKTextAlign.Center, wf, wp);
+                    canvas.Restore();
+                }
+
+                foreach (var ann in pageInfo.Annotations)
+                {
+                    switch (ann)
+                    {
+                        case HighlightAnnotation hl:
+                        {
+                            var col = (SKColor.TryParse(hl.ColorHex, out var c) ? c : new SKColor(250, 204, 21)).WithAlpha((byte)Math.Clamp((int)(hl.Opacity * 255), 30, 220));
+                            using var p = new SKPaint { Color = col, Style = SKPaintStyle.Fill };
+                            canvas.DrawRect((float)(hl.Rect.X * w), (float)(hl.Rect.Y * h), (float)(hl.Rect.Width * w), (float)(hl.Rect.Height * h), p);
+                            break;
+                        }
+                        case WhiteoutAnnotation wo:
+                        {
+                            var col = SKColor.TryParse(wo.FillHex, out var c) ? c : SKColors.White;
+                            using var p = new SKPaint { Color = col, Style = SKPaintStyle.Fill };
+                            canvas.DrawRect((float)(wo.Rect.X * w), (float)(wo.Rect.Y * h), (float)(wo.Rect.Width * w), (float)(wo.Rect.Height * h), p);
+                            break;
+                        }
+                        case RectAnnotation rc:
+                        {
+                            var col = SKColor.TryParse(rc.StrokeHex, out var c) ? c : SKColors.Red;
+                            using var p = new SKPaint { Color = col, Style = SKPaintStyle.Stroke, StrokeWidth = (float)(rc.StrokeWidth * scale), IsAntialias = true };
+                            canvas.DrawRect((float)(rc.Rect.X * w), (float)(rc.Rect.Y * h), (float)(rc.Rect.Width * w), (float)(rc.Rect.Height * h), p);
+                            break;
+                        }
+                        case EllipseAnnotation el:
+                        {
+                            var col = SKColor.TryParse(el.StrokeHex, out var c) ? c : SKColors.Blue;
+                            using var p = new SKPaint { Color = col, Style = SKPaintStyle.Stroke, StrokeWidth = (float)(el.StrokeWidth * scale), IsAntialias = true };
+                            canvas.DrawOval(new SKRect((float)(el.Rect.X * w), (float)(el.Rect.Y * h), (float)(el.Rect.Right * w), (float)(el.Rect.Bottom * h)), p);
+                            break;
+                        }
+                        case InkAnnotation ink when ink.Points.Count >= 2:
+                        {
+                            var col = SKColor.TryParse(ink.StrokeHex, out var c) ? c : SKColors.Blue;
+                            using var p = new SKPaint { Color = col, Style = SKPaintStyle.Stroke, StrokeWidth = (float)(ink.StrokeWidth * scale), IsAntialias = true, StrokeCap = SKStrokeCap.Round };
+                            using var pb = new SKPathBuilder();
+                            pb.MoveTo((float)(ink.Points[0].X * w), (float)(ink.Points[0].Y * h));
+                            for (var i = 1; i < ink.Points.Count; i++)
+                                pb.LineTo((float)(ink.Points[i].X * w), (float)(ink.Points[i].Y * h));
+                            using var path = pb.Detach();
+                            canvas.DrawPath(path, p);
+                            break;
+                        }
+                        case ArrowAnnotation arr:
+                        {
+                            var col = SKColor.TryParse(arr.StrokeHex, out var c) ? c : SKColors.Red;
+                            using var p = new SKPaint { Color = col, Style = SKPaintStyle.Stroke, StrokeWidth = (float)(arr.StrokeWidth * scale), IsAntialias = true, StrokeCap = SKStrokeCap.Round };
+                            canvas.DrawLine((float)(arr.Start.X * w), (float)(arr.Start.Y * h), (float)(arr.End.X * w), (float)(arr.End.Y * h), p);
+                            break;
+                        }
+                        case TextAnnotation txt:
+                        {
+                            var col = SKColor.TryParse(txt.ColorHex, out var c) ? c : SKColors.Black;
+                            using var tf = new SKFont(SKTypeface.Default, (float)(txt.FontSize * scale));
+                            using var tp = new SKPaint { Color = col, IsAntialias = true };
+                            canvas.DrawText(txt.Text, (float)(txt.X * w), (float)(txt.Y * h + txt.FontSize * scale), SKTextAlign.Left, tf, tp);
+                            break;
+                        }
+                        case StampAnnotation st:
+                        {
+                            var col = SKColor.TryParse(st.ColorHex, out var c) ? c : SKColors.Red;
+                            using var sf = new SKFont(SKTypeface.Default, 14f * scale) { Embolden = true };
+                            using var sp = new SKPaint { Color = col, IsAntialias = true };
+                            canvas.DrawText(st.Label, (float)(st.X * w), (float)(st.Y * h + 14f * scale), SKTextAlign.Left, sf, sp);
+                            break;
+                        }
+                        case ImageStampAnnotation imgSt when imgSt.ImageBytes.Length > 0:
+                        {
+                            using var sImg = SKImage.FromEncodedData(imgSt.ImageBytes);
+                            if (sImg is not null)
+                                canvas.DrawImage(sImg, new SKRect((float)(imgSt.Rect.X * w), (float)(imgSt.Rect.Y * h), (float)(imgSt.Rect.Right * w), (float)(imgSt.Rect.Bottom * h)), SKSamplingOptions.Default, null);
+                            break;
+                        }
+                        case RedactionAnnotation red:
+                        {
+                            using var rp = new SKPaint { Color = SKColors.Black, Style = SKPaintStyle.Fill };
+                            canvas.DrawRect((float)(red.Rect.X * w), (float)(red.Rect.Y * h), (float)(red.Rect.Width * w), (float)(red.Rect.Height * h), rp);
+                            break;
+                        }
+                    }
+                }
+            }
+
+            SKBitmap exportBmp = bmp;
+            SKBitmap? croppedBmp = null;
+            if (pageInfo.CropBox is { } cb && cb.Width > 0.02 && cb.Height > 0.02)
+            {
+                var cx = Math.Clamp((int)Math.Round(cb.X * bmp.Width), 0, bmp.Width - 1);
+                var cy = Math.Clamp((int)Math.Round(cb.Y * bmp.Height), 0, bmp.Height - 1);
+                var cw = Math.Clamp((int)Math.Round(cb.Width * bmp.Width), 1, bmp.Width - cx);
+                var ch = Math.Clamp((int)Math.Round(cb.Height * bmp.Height), 1, bmp.Height - cy);
+                croppedBmp = new SKBitmap(cw, ch, SKColorType.Bgra8888, SKAlphaType.Premul);
+                using var srcImg = SKImage.FromBitmap(bmp);
+                using var cc = new SKCanvas(croppedBmp);
+                cc.DrawImage(srcImg, new SKRect(cx, cy, cx + cw, cy + ch), new SKRect(0, 0, cw, ch), SKSamplingOptions.Default, null);
+                exportBmp = croppedBmp;
+            }
+
+            try
+            {
+                using var img = SKImage.FromBitmap(exportBmp);
+                using var data = img.Encode(SKEncodedImageFormat.Png, 100);
+                var fullDest = Path.GetFullPath(destinationPath);
+                Directory.CreateDirectory(Path.GetDirectoryName(fullDest) ?? ".");
+                using var fs = File.Create(fullDest);
+                data.SaveTo(fs);
+            }
+            finally
+            {
+                croppedBmp?.Dispose();
+            }
         }, cancellationToken);
     }
 

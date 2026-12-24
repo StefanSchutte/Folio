@@ -6,8 +6,22 @@ public enum ArchiveKind
 {
     Zip,
     Tar,
-    TarGz
+    TarGz,
+    Gzip,
+    Vault
 }
+
+public enum ExtractConflictPolicy
+{
+    Overwrite,
+    Skip,
+    AutoSubfolder
+}
+
+public sealed record ArchiveContentMatch(
+    string EntryFullName,
+    int LineNumber,
+    string LinePreview);
 
 public sealed record ArchiveEntryInfo(
     string FullName,

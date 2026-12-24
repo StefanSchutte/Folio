@@ -15,13 +15,18 @@ public partial class PresenterWindow : Window
 {
     private readonly SlideDeckModel _deck;
     private readonly Stopwatch _elapsed = Stopwatch.StartNew();
+    private readonly Stopwatch _slideStopwatch = Stopwatch.StartNew();
     private readonly DispatcherTimer _timer;
+    private DispatcherTimer? _morphTimer;
+    private SlidePage? _previousSlide;
     private int _index;
     private int _revealStep;
     private bool _laserMode;
     private bool _penMode;
     private string _jumpBuffer = string.Empty;
     private Polyline? _activeInk;
+
+    public event Action<double[]>? RehearsalTimingsRecorded;
 
     public PresenterWindow() : this(new SlideDeckModel(), 0) { }
 
@@ -37,8 +42,32 @@ public partial class PresenterWindow : Window
             TimerText.Text = string.Create(CultureInfo.InvariantCulture, $"{(int)e.TotalMinutes:D2}:{e.Seconds:D2}");
         };
         _timer.Start();
-        Closed += (_, _) => _timer.Stop();
+        Closed += (_, _) =>
+        {
+            StopMorph();
+            _timer.Stop();
+            RecordCurrentSlideElapsed();
+            RehearsalTimingsRecorded?.Invoke(_deck.Slides.Select(s => s.RehearsedSeconds).ToArray());
+        };
         ShowCurrent(animate: false, direction: 1);
+    }
+
+    private void RecordCurrentSlideElapsed()
+    {
+        if (_index >= 0 && _index < _deck.Slides.Count)
+        {
+            _deck.Slides[_index].RehearsedSeconds += _slideStopwatch.Elapsed.TotalSeconds;
+        }
+        _slideStopwatch.Restart();
+    }
+
+    private void StopMorph()
+    {
+        if (_morphTimer is not null)
+        {
+            _morphTimer.Stop();
+            _morphTimer = null;
+        }
     }
 
     private void ClearInk()
@@ -57,8 +86,10 @@ public partial class PresenterWindow : Window
     private void ShowCurrent(bool animate = true, int direction = 1, bool resetReveal = true)
     {
         if (_deck.Slides.Count == 0) { Close(); return; }
+        StopMorph();
         ClearInk();
         var slide = _deck.Slides[_index];
+        var fromSlide = _previousSlide;
         if (resetReveal)
             _revealStep = 0;
 
@@ -68,7 +99,33 @@ public partial class PresenterWindow : Window
             : null;
         SlideCanvas.MaxRevealStep = _revealStep;
 
-        if (animate && _deck.Transition != SlideTransitionKind.None)
+        if (animate && _deck.Transition == SlideTransitionKind.Morph && fromSlide is not null && !ReferenceEquals(fromSlide, slide))
+        {
+            SlideHost.Opacity = 1.0;
+            SlideHost.RenderTransform = TransformOperations.Identity;
+            var sw = Stopwatch.StartNew();
+            const double morphDurationMs = 340.0;
+            SlideCanvas.Slide = SlideMorphInterpolator.Interpolate(fromSlide, slide, 0.0);
+            SlideCanvas.RenderVersion++;
+            _morphTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
+            _morphTimer.Tick += (_, _) =>
+            {
+                var t = Math.Clamp(sw.Elapsed.TotalMilliseconds / morphDurationMs, 0.0, 1.0);
+                if (t >= 1.0)
+                {
+                    StopMorph();
+                    SlideCanvas.Slide = slide;
+                    SlideCanvas.RenderVersion++;
+                }
+                else
+                {
+                    SlideCanvas.Slide = SlideMorphInterpolator.Interpolate(fromSlide, slide, t);
+                    SlideCanvas.RenderVersion++;
+                }
+            };
+            _morphTimer.Start();
+        }
+        else if (animate && _deck.Transition != SlideTransitionKind.None)
         {
             SlideHost.Opacity = 0.0;
             SlideHost.RenderTransform = _deck.Transition switch
@@ -90,6 +147,7 @@ public partial class PresenterWindow : Window
             SlideHost.RenderTransform = TransformOperations.Identity;
             SlideCanvas.Slide = slide;
         }
+        _previousSlide = slide;
 
         NextSlidePreview.Slide = _index + 1 < _deck.Slides.Count ? _deck.Slides[_index + 1] : null;
         NotesText.Text = string.IsNullOrWhiteSpace(slide.Notes)
@@ -114,6 +172,7 @@ public partial class PresenterWindow : Window
         }
         if (_index < _deck.Slides.Count - 1)
         {
+            RecordCurrentSlideElapsed();
             _index++;
             ShowCurrent(animate: true, direction: 1, resetReveal: true);
         }
@@ -130,6 +189,7 @@ public partial class PresenterWindow : Window
         }
         if (_index > 0)
         {
+            RecordCurrentSlideElapsed();
             _index--;
             _revealStep = MaxAnimationOrder(_deck.Slides[_index]);
             ShowCurrent(animate: true, direction: -1, resetReveal: false);
@@ -165,6 +225,7 @@ public partial class PresenterWindow : Window
         {
             if (int.TryParse(_jumpBuffer, NumberStyles.Integer, CultureInfo.InvariantCulture, out var target) && target >= 1)
             {
+                RecordCurrentSlideElapsed();
                 _index = Math.Clamp(target - 1, 0, _deck.Slides.Count - 1);
                 ShowCurrent(animate: true, direction: 1, resetReveal: true);
             }

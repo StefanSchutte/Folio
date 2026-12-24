@@ -29,6 +29,25 @@ public partial class DocView : UserControl
     private void OnEditorKeyDown(object? sender, KeyEventArgs e)
     {
         var ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Meta);
+
+        // Smart Enter list continuation (- , * , - [ ] , 1. )
+        if (e.Key == Key.Enter && !ctrl && !e.KeyModifiers.HasFlag(KeyModifiers.Shift))
+        {
+            if (TryHandleSmartListEnter())
+            {
+                e.Handled = true;
+                return;
+            }
+        }
+
+        // Smart Tab / Shift+Tab 2-space indent/outdent on current line
+        if (e.Key == Key.Tab && !ctrl)
+        {
+            HandleSmartIndent(outdent: e.KeyModifiers.HasFlag(KeyModifiers.Shift));
+            e.Handled = true;
+            return;
+        }
+
         if (!ctrl) return;
 
         if (e.Key == Key.B)
@@ -55,6 +74,62 @@ public partial class DocView : UserControl
         {
             ViewModel.Redo();
             e.Handled = true;
+        }
+    }
+
+    private bool TryHandleSmartListEnter()
+    {
+        var text = EditorBox.Text ?? string.Empty;
+        var caret = Math.Clamp(EditorBox.CaretIndex, 0, text.Length);
+        var lineStart = caret == 0 ? 0 : text.LastIndexOf('\n', caret - 1) + 1;
+        var currentLine = text[lineStart..caret].TrimEnd('\r');
+
+        var m = Regex.Match(currentLine, @"^(\s*)(- \[[ xX]\] |- |\* |(\d+)\. )(.*)$");
+        if (!m.Success) return false;
+
+        var indent = m.Groups[1].Value;
+        var marker = m.Groups[2].Value;
+        var body = m.Groups[4].Value;
+
+        // Pressing Enter on an empty list item exits the list cleanly
+        if (string.IsNullOrWhiteSpace(body))
+        {
+            EditorBox.Text = text[..lineStart] + text[caret..];
+            EditorBox.CaretIndex = lineStart;
+            return true;
+        }
+
+        var nextMarker = marker.StartsWith("- [", StringComparison.Ordinal)
+            ? "- [ ] "
+            : m.Groups[3].Success && int.TryParse(m.Groups[3].Value, out var num)
+                ? $"{num + 1}. "
+                : marker;
+
+        var insert = "\n" + indent + nextMarker;
+        EditorBox.Text = text.Insert(caret, insert);
+        EditorBox.CaretIndex = caret + insert.Length;
+        return true;
+    }
+
+    private void HandleSmartIndent(bool outdent)
+    {
+        var text = EditorBox.Text ?? string.Empty;
+        var caret = Math.Clamp(EditorBox.CaretIndex, 0, text.Length);
+        var lineStart = caret == 0 ? 0 : text.LastIndexOf('\n', caret - 1) + 1;
+        if (!outdent)
+        {
+            EditorBox.Text = text.Insert(lineStart, "  ");
+            EditorBox.CaretIndex = caret + 2;
+        }
+        else
+        {
+            var remove = text.Length >= lineStart + 2 && text[lineStart] == ' ' && text[lineStart + 1] == ' ' ? 2
+                : text.Length > lineStart && text[lineStart] is ' ' or '\t' ? 1 : 0;
+            if (remove > 0)
+            {
+                EditorBox.Text = text.Remove(lineStart, remove);
+                EditorBox.CaretIndex = Math.Max(lineStart, caret - remove);
+            }
         }
     }
 

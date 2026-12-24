@@ -2,6 +2,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:Folio.Pdf.UI.ViewModels"
              xmlns:models="using:Folio.Pdf.Core.Models"
+             xmlns:services="using:Folio.Pdf.Core.Services"
              xmlns:uiControls="using:Folio.UI.Controls"
              xmlns:pdfControls="using:Folio.Pdf.UI.Controls"
              x:Name="Root"
@@ -555,30 +556,40 @@
             </ListBox.ItemTemplate>
           </ListBox>
 
-          <!-- Outline / Bookmarks List -->
-          <Grid Grid.Row="2" IsVisible="{Binding ShowOutlineTab}" Margin="8">
-            <TextBlock Text="No bookmarks found in this PDF."
-                       IsVisible="{Binding NoBookmarks}"
-                       FontSize="11.5" TextWrapping="Wrap" Margin="8,16"
-                       Foreground="{DynamicResource FolioTextMuted}" />
-            <ScrollViewer IsVisible="{Binding HasBookmarks}" VerticalScrollBarVisibility="Auto">
-              <ItemsControl ItemsSource="{Binding Bookmarks}">
-                <ItemsControl.ItemTemplate>
-                  <DataTemplate x:DataType="models:PdfBookmarkItem">
-                    <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
-                            Padding="6,5" Click="OnBookmarkClicked" Tag="{Binding PageNumber}">
-                      <Grid ColumnDefinitions="Auto,*,Auto" Margin="0">
-                        <Border Grid.Column="0" Width="{Binding Indent}" />
-                        <TextBlock Grid.Column="1" Text="{Binding Title}" FontSize="11.5" TextTrimming="CharacterEllipsis"
-                                   Foreground="{DynamicResource FolioTextPrimary}" />
-                        <TextBlock Grid.Column="2" Text="{Binding PageNumber}" FontSize="10.5" Margin="6,0,0,0"
-                                   Foreground="{DynamicResource FolioTextMuted}" />
+          <!-- Outline / Bookmarks Editor -->
+          <Grid Grid.Row="2" IsVisible="{Binding ShowOutlineTab}" RowDefinitions="Auto,*" Margin="8" RowSpacing="6">
+            <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="4">
+              <TextBox Grid.Column="0" Classes="compact" Text="{Binding NewBookmarkTitle}" FontSize="11" Watermark="Bookmark title…" />
+              <Button Grid.Column="1" Classes="toolbar" Command="{Binding AddBookmarkForCurrentPageCommand}" Content="+p" FontSize="10.5" MinHeight="24" Padding="6,2" ToolTip.Tip="Bookmark Current Page" />
+            </Grid>
+            <Panel Grid.Row="1">
+              <TextBlock Text="No bookmarks yet — add one above for the current page."
+                         IsVisible="{Binding NoBookmarks}"
+                         FontSize="11" TextWrapping="Wrap" Margin="6,10"
+                         Foreground="{DynamicResource FolioTextMuted}" />
+              <ScrollViewer IsVisible="{Binding HasBookmarks}" VerticalScrollBarVisibility="Auto">
+                <ItemsControl ItemsSource="{Binding Bookmarks}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="models:PdfBookmarkItem">
+                      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="2">
+                        <Button Grid.Column="0" Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                                Padding="5,4" Click="OnBookmarkClicked" Tag="{Binding PageNumber}">
+                          <Grid ColumnDefinitions="Auto,*,Auto">
+                            <Border Grid.Column="0" Width="{Binding Indent}" />
+                            <TextBlock Grid.Column="1" Text="{Binding Title}" FontSize="11" TextTrimming="CharacterEllipsis"
+                                       Foreground="{DynamicResource FolioTextPrimary}" />
+                            <TextBlock Grid.Column="2" Text="{Binding PageNumber}" FontSize="10" Margin="4,0,0,0"
+                                       Foreground="{DynamicResource FolioTextMuted}" />
+                          </Grid>
+                        </Button>
+                        <Button Grid.Column="1" Classes="toolbar" Content="×" FontSize="10" Width="18" MinHeight="20" Padding="0"
+                                Click="OnDeleteBookmarkClicked" Tag="{Binding}" ToolTip.Tip="Delete Bookmark" />
                       </Grid>
-                    </Button>
-                  </DataTemplate>
-                </ItemsControl.ItemTemplate>
-              </ItemsControl>
-            </ScrollViewer>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
+            </Panel>
           </Grid>
 
           <!-- Annotations / Notes Summary List -->
@@ -674,6 +685,8 @@
                       Watermark="{Binding Watermark}"
                       PageNumberFooter="{Binding PageNumberFooter}"
                       BatesFooter="{Binding BatesFooter}"
+                      HeaderPreviewText="{Binding HeaderPreviewText}"
+                      CustomFooterPreviewText="{Binding CustomFooterPreviewText}"
                       SelectedTextRects="{Binding SelectedTextRects}"
                       PageWidthPoints="{Binding WidthPoints}"
                       PageHeightPoints="{Binding HeightPoints}"
@@ -862,6 +875,38 @@
               <Button Classes="primary" Content="Select Folders &amp; Run…" Command="{Binding RunBatchPipelineCommand}" Padding="12,5" FontSize="12" />
             </StackPanel>
           </StackPanel>
+        </Border>
+
+        <!-- Preflight & Compliance Inspector Drawer -->
+        <Border IsVisible="{Binding IsPreflightOpen}" HorizontalAlignment="Right" VerticalAlignment="Top"
+                Margin="0,16,18,0" Width="410" MaxHeight="480" Padding="16" CornerRadius="10"
+                Background="{DynamicResource FolioChromeBg}" BorderBrush="{DynamicResource FolioTabBorderBrush}"
+                BorderThickness="1" BoxShadow="0 18 48 0 #80000000">
+          <Grid RowDefinitions="Auto,Auto,*" RowSpacing="8">
+            <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
+              <TextBlock Grid.Column="0" Text="Preflight &amp; Compliance Inspector" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource FolioTextPrimary}" />
+              <Button Grid.Column="1" Classes="toolbar" Width="24" Padding="0" Command="{Binding ClosePreflightCommand}">
+                <uiControls:FolioIcon Data="{StaticResource IconClose}" Size="11" />
+              </Button>
+            </Grid>
+            <TextBlock Grid.Row="1" Text="{Binding PreflightSummary}" FontSize="11" Foreground="#2DD4BF" TextWrapping="Wrap" />
+            <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+              <ItemsControl ItemsSource="{Binding PreflightChecks}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="services:PdfPreflightCheck">
+                    <Border Background="{DynamicResource FolioSurfaceBg}" BorderBrush="{DynamicResource FolioBorderSubtleBrush}"
+                            BorderThickness="1" CornerRadius="6" Padding="10,7" Margin="0,0,0,6">
+                      <Grid ColumnDefinitions="50,74,*" ColumnSpacing="8">
+                        <TextBlock Grid.Column="0" Text="{Binding Status}" FontSize="10" FontWeight="Bold" Foreground="#F59E0B" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" Text="{Binding Category}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource FolioTextPrimary}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="2" Text="{Binding Message}" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource FolioTextSecondary}" />
+                      </Grid>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </ScrollViewer>
+          </Grid>
         </Border>
       </Grid>
     </Grid>

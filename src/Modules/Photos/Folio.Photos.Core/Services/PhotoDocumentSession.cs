@@ -352,6 +352,26 @@ public sealed class PhotoDocumentSession : IDocumentSession
             () => { _markups = before.ToList(); RebuildRendered(); }));
     }
 
+    public void RemoveMarkupById(string id)
+    {
+        if (string.IsNullOrWhiteSpace(id) || !_markups.Any(m => string.Equals(m.Id, id, StringComparison.Ordinal))) return;
+        var before = _markups.ToList();
+        var after = _markups.Where(m => !string.Equals(m.Id, id, StringComparison.Ordinal)).ToList();
+        ExecuteEdit(new DelegatePhotoCommand(
+            "Delete Markup",
+            () => { _markups = after.ToList(); RebuildRendered(); },
+            () => { _markups = before.ToList(); RebuildRendered(); }));
+    }
+
+    public byte[] ExportRenderedPngBytes()
+    {
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            return PhotoProcessor.EncodeToPngBytes(_rendered);
+        }
+    }
+
     public void ClearMarkups()
     {
         if (_markups.Count == 0) return;
@@ -455,25 +475,30 @@ public sealed class PhotoDocumentSession : IDocumentSession
     }
 
     public Task SaveAsAsync(string destinationPath, CancellationToken cancellationToken = default)
-        => SaveAsAsync(destinationPath, quality: 92, cancellationToken);
+        => SaveAsAsync(destinationPath, quality: 92, stripExif: true, cancellationToken);
 
     public Task SaveAsAsync(string destinationPath, int quality, CancellationToken cancellationToken = default)
+        => SaveAsAsync(destinationPath, quality, stripExif: true, cancellationToken);
+
+    public Task SaveAsAsync(string destinationPath, int quality, bool stripExif, CancellationToken cancellationToken = default)
     {
         return Task.Run(() =>
         {
             var fullDest = Path.GetFullPath(destinationPath);
             SKBitmap snapshot;
             int savedVersion;
+            string? srcPath;
             lock (_gate)
             {
                 ObjectDisposedException.ThrowIf(_disposed, this);
                 snapshot = PhotoProcessor.CloneBitmap(_rendered);
                 savedVersion = _mutationVersion;
+                srcPath = _filePath;
             }
 
             try
             {
-                PhotoProcessor.EncodeToFile(snapshot, fullDest, quality);
+                PhotoProcessor.EncodeToFile(snapshot, fullDest, quality, stripExif, srcPath);
                 var len = new FileInfo(fullDest).Length;
                 lock (_gate)
                 {
@@ -492,23 +517,28 @@ public sealed class PhotoDocumentSession : IDocumentSession
     }
 
     public Task ExportCopyAsync(string destinationPath, CancellationToken cancellationToken = default)
-        => ExportCopyAsync(destinationPath, quality: 92, cancellationToken);
+        => ExportCopyAsync(destinationPath, quality: 92, stripExif: true, cancellationToken);
 
     public Task ExportCopyAsync(string destinationPath, int quality, CancellationToken cancellationToken = default)
+        => ExportCopyAsync(destinationPath, quality, stripExif: true, cancellationToken);
+
+    public Task ExportCopyAsync(string destinationPath, int quality, bool stripExif, CancellationToken cancellationToken = default)
     {
         return Task.Run(() =>
         {
             var fullDest = Path.GetFullPath(destinationPath);
             SKBitmap snapshot;
+            string? srcPath;
             lock (_gate)
             {
                 ObjectDisposedException.ThrowIf(_disposed, this);
                 snapshot = PhotoProcessor.CloneBitmap(_rendered);
+                srcPath = _filePath;
             }
 
             try
             {
-                PhotoProcessor.EncodeToFile(snapshot, fullDest, quality);
+                PhotoProcessor.EncodeToFile(snapshot, fullDest, quality, stripExif, srcPath);
             }
             finally
             {

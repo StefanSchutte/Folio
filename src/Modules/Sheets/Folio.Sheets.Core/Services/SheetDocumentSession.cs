@@ -146,6 +146,8 @@ public sealed class SheetDocumentSession : IDocumentSession
         copy.MergedRanges.AddRange(Model.MergedRanges);
         copy.DataValidations.AddRange(Model.DataValidations);
         copy.ConditionalFormats.AddRange(Model.ConditionalFormats);
+        foreach (var (addr, note) in Model.GetAllNotes()) copy.SetNote(addr, note);
+        foreach (var (name, refA1) in Model.NamedRanges) copy.SetNamedRange(name, refA1);
         _sheets.Insert(_activeSheetIndex + 1, copy);
         _activeSheetIndex++;
         _mutationVersion++;
@@ -242,6 +244,48 @@ public sealed class SheetDocumentSession : IDocumentSession
     public void SortColumn(int column, bool ascending)
         => ExecuteSnapshotCommand(ascending ? "Sort Ascending" : "Sort Descending", m => m.SortByColumn(column, ascending));
 
+    public void SortMultiColumn(int primaryCol, bool primaryAsc, int? secondaryCol, bool secondaryAsc)
+        => ExecuteSnapshotCommand("Multi-Column Sort", m => m.SortByColumns(primaryCol, primaryAsc, secondaryCol, secondaryAsc));
+
+    public int FormatAsTable(CellRange range, bool addTotalRow = true)
+    {
+        var styled = 0;
+        ExecuteSnapshotCommand("Format as Table", m => styled = SheetDataTools.FormatAsTable(m, range, addTotalRow));
+        return styled;
+    }
+
+    public (bool Converged, double Solution, double FinalValue, int Iterations) RunGoalSeek(CellAddress formulaCell, double target, CellAddress changingCell)
+    {
+        (bool Converged, double Solution, double FinalValue, int Iterations) res = default;
+        var beforeRaw = Model.GetRaw(changingCell);
+        res = SheetDataTools.GoalSeek(Model, formulaCell, target, changingCell);
+        if (res.Converged)
+        {
+            var afterRaw = Model.GetRaw(changingCell);
+            Model.SetCell(changingCell, beforeRaw);
+            SetCell(changingCell, afterRaw);
+        }
+        return res;
+    }
+
+    public void SetNamedRange(string name, string referenceA1)
+    {
+        var model = Model;
+        var hadPrev = model.NamedRanges.TryGetValue(name, out var prev);
+        ExecuteSheetCommand($"Name Range '{name}'",
+            () => model.SetNamedRange(name, referenceA1),
+            () => { if (hadPrev && prev is not null) model.SetNamedRange(name, prev); else model.RemoveNamedRange(name); });
+    }
+
+    public void SetCellNote(CellAddress address, string? note)
+    {
+        var model = Model;
+        var prev = model.GetNote(address);
+        ExecuteSheetCommand($"Edit Note {address.ToA1()}",
+            () => model.SetNote(address, note),
+            () => model.SetNote(address, prev));
+    }
+
     public void InsertRow(int atRow) => ExecuteSnapshotCommand("Insert Row", m => m.InsertRow(atRow));
     public void DeleteRow(int atRow) => ExecuteSnapshotCommand("Delete Row", m => m.DeleteRow(atRow));
     public void InsertColumn(int atCol) => ExecuteSnapshotCommand("Insert Column", m => m.InsertColumn(atCol));
@@ -327,6 +371,7 @@ public sealed class SheetDocumentSession : IDocumentSession
     public bool Undo()
     {
         if (!CommandHistory.Undo()) return false;
+        RecalculateSiblingSheets();
         _mutationVersion--;
         CellsChanged?.Invoke(this, EventArgs.Empty);
         StateChanged?.Invoke(this, EventArgs.Empty);
@@ -336,6 +381,7 @@ public sealed class SheetDocumentSession : IDocumentSession
     public bool Redo()
     {
         if (!CommandHistory.Redo()) return false;
+        RecalculateSiblingSheets();
         _mutationVersion++;
         CellsChanged?.Invoke(this, EventArgs.Empty);
         StateChanged?.Invoke(this, EventArgs.Empty);
@@ -360,6 +406,8 @@ public sealed class SheetDocumentSession : IDocumentSession
             copy.MergedRanges.AddRange(s.MergedRanges);
             copy.DataValidations.AddRange(s.DataValidations);
             copy.ConditionalFormats.AddRange(s.ConditionalFormats);
+            foreach (var (addr, note) in s.GetAllNotes()) copy.SetNote(addr, note);
+            foreach (var (name, refA1) in s.NamedRanges) copy.SetNamedRange(name, refA1);
             return copy;
         }).ToList();
 
@@ -375,12 +423,29 @@ public sealed class SheetDocumentSession : IDocumentSession
 
     public Task ExportPdfAsync(string destinationPath, CancellationToken cancellationToken = default)
     {
-        var snap = Model.CreateSnapshot();
-        var copy = new SheetModel { Name = Model.Name };
-        copy.LoadBulk(snap.Cells, snap.Styles);
-        copy.MergedRanges.AddRange(Model.MergedRanges);
-        copy.ConditionalFormats.AddRange(Model.ConditionalFormats);
-        return Task.Run(() => SheetToPdfConverter.ExportModelToPdf(copy, destinationPath, cancellationToken), cancellationToken);
+        var allCopies = _sheets.Select(s =>
+        {
+            var sn = s.CreateSnapshot();
+            var c = new SheetModel { Name = s.Name };
+            c.LoadBulk(sn.Cells, sn.Styles);
+            c.MergedRanges.AddRange(s.MergedRanges);
+            c.ConditionalFormats.AddRange(s.ConditionalFormats);
+            foreach (var (addr, note) in s.GetAllNotes()) c.SetNote(addr, note);
+            foreach (var (name, refA1) in s.NamedRanges) c.SetNamedRange(name, refA1);
+            return c;
+        }).ToList();
+
+        foreach (var c in allCopies)
+        {
+            c.ExternalSheetLookup = (sheetName, addr) =>
+            {
+                var target = allCopies.FirstOrDefault(x => string.Equals(x.Name, sheetName, StringComparison.OrdinalIgnoreCase));
+                return target is not null ? target.GetValue(addr) : CellValue.FromError("#REF!");
+            };
+        }
+        var activeCopy = allCopies[_activeSheetIndex];
+        activeCopy.RecalculateAll();
+        return Task.Run(() => SheetToPdfConverter.ExportModelToPdf(activeCopy, destinationPath, cancellationToken), cancellationToken);
     }
 
     public async Task<PrintableDocument?> PrepareForPrintAsync(CancellationToken cancellationToken = default)

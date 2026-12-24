@@ -37,6 +37,12 @@ public sealed class PhotoCanvasControl : Control, ICustomHitTest
     public static readonly StyledProperty<string> MarkupColorHexProperty =
         AvaloniaProperty.Register<PhotoCanvasControl, string>(nameof(MarkupColorHex), "#EF4444");
 
+    public static readonly StyledProperty<IReadOnlyList<PhotoMarkupItem>?> MarkupsProperty =
+        AvaloniaProperty.Register<PhotoCanvasControl, IReadOnlyList<PhotoMarkupItem>?>(nameof(Markups));
+
+    public static readonly StyledProperty<string?> SelectedMarkupIdProperty =
+        AvaloniaProperty.Register<PhotoCanvasControl, string?>(nameof(SelectedMarkupId));
+
     private static readonly IBrush CheckerA = new SolidColorBrush(Color.Parse("#1C2029"));
     private static readonly IBrush CheckerB = new SolidColorBrush(Color.Parse("#252A36"));
     private static readonly IBrush DimMask = new SolidColorBrush(Color.Parse("#99000000"));
@@ -64,7 +70,7 @@ public sealed class PhotoCanvasControl : Control, ICustomHitTest
 
     static PhotoCanvasControl()
     {
-        AffectsRender<PhotoCanvasControl>(ImageProperty, ZoomProperty, IsCropModeProperty, CropRectProperty, CropAspectRatioProperty, IsCompareModeProperty, OriginalImageProperty, ActiveMarkupToolProperty, MarkupColorHexProperty);
+        AffectsRender<PhotoCanvasControl>(ImageProperty, ZoomProperty, IsCropModeProperty, CropRectProperty, CropAspectRatioProperty, IsCompareModeProperty, OriginalImageProperty, ActiveMarkupToolProperty, MarkupColorHexProperty, MarkupsProperty, SelectedMarkupIdProperty);
         ImageProperty.Changed.AddClassHandler<PhotoCanvasControl>((c, e) =>
         {
             if (e.OldValue is Bitmap oldBmp && e.NewValue is Bitmap newBmp &&
@@ -146,9 +152,22 @@ public sealed class PhotoCanvasControl : Control, ICustomHitTest
         set => SetValue(MarkupColorHexProperty, value);
     }
 
+    public IReadOnlyList<PhotoMarkupItem>? Markups
+    {
+        get => GetValue(MarkupsProperty);
+        set => SetValue(MarkupsProperty, value);
+    }
+
+    public string? SelectedMarkupId
+    {
+        get => GetValue(SelectedMarkupIdProperty);
+        set => SetValue(SelectedMarkupIdProperty, value);
+    }
+
     public event EventHandler<double>? ZoomChangedByUser;
     public event EventHandler<PhotoCropRect>? CropRectChanged;
     public event EventHandler<(PhotoMarkupKind Kind, double X1, double Y1, double X2, double Y2)>? MarkupDrawn;
+    public event EventHandler<string?>? MarkupSelected;
 
     public bool HitTest(Point point) => new Rect(Bounds.Size).Contains(point);
 
@@ -284,16 +303,43 @@ public sealed class PhotoCanvasControl : Control, ICustomHitTest
                 context.DrawRectangle(Brushes.White, null, new Rect(hp.X - hs / 2, hp.Y - hs / 2, hs, hs));
         }
 
+        if (!string.IsNullOrEmpty(SelectedMarkupId) && Markups is { Count: > 0 } mList)
+        {
+            var sel = mList.FirstOrDefault(m => string.Equals(m.Id, SelectedMarkupId, StringComparison.Ordinal));
+            if (sel is not null && sel.Kind != PhotoMarkupKind.Watermark)
+            {
+                var mx1 = dest.X + Math.Min(sel.X1, sel.X2) * dest.Width;
+                var my1 = dest.Y + Math.Min(sel.Y1, sel.Y2) * dest.Height;
+                var mw = Math.Max(26, Math.Abs(sel.X2 - sel.X1) * dest.Width);
+                var mh = Math.Max(26, Math.Abs(sel.Y2 - sel.Y1) * dest.Height);
+                if (sel.Kind is PhotoMarkupKind.StepBadge or PhotoMarkupKind.Text)
+                {
+                    mx1 = dest.X + sel.X1 * dest.Width - 18;
+                    my1 = dest.Y + sel.Y1 * dest.Height - 18;
+                    mw = Math.Max(36, sel.Kind == PhotoMarkupKind.Text ? 110 : 36);
+                    mh = 36;
+                }
+                context.DrawRectangle(null, new Pen(new SolidColorBrush(Color.Parse("#2DD4BF")), 1.8, new DashStyle([4, 2], 0)), new Rect(mx1 - 4, my1 - 4, mw + 8, mh + 8), 4, 4);
+            }
+        }
+
         if (_isDraggingMarkup)
         {
             var col = Color.TryParse(MarkupColorHex, out var mc) ? mc : Color.Parse("#EF4444");
             var pen = new Pen(new SolidColorBrush(col), 2.4, lineCap: PenLineCap.Round);
             var p1 = new Point(dest.X + _markupStartNorm.X * dest.Width, dest.Y + _markupStartNorm.Y * dest.Height);
             var p2 = new Point(dest.X + _markupCurrentNorm.X * dest.Width, dest.Y + _markupCurrentNorm.Y * dest.Height);
+            var box = new Rect(Math.Min(p1.X, p2.X), Math.Min(p1.Y, p2.Y), Math.Abs(p2.X - p1.X), Math.Abs(p2.Y - p1.Y));
             if (string.Equals(ActiveMarkupTool, "Arrow", StringComparison.OrdinalIgnoreCase))
                 context.DrawLine(pen, p1, p2);
+            else if (string.Equals(ActiveMarkupTool, "Highlighter", StringComparison.OrdinalIgnoreCase))
+                context.DrawLine(new Pen(new SolidColorBrush(Color.FromArgb(115, col.R, col.G, col.B)), 14, lineCap: PenLineCap.Round), p1, p2);
+            else if (string.Equals(ActiveMarkupTool, "Ellipse", StringComparison.OrdinalIgnoreCase))
+                context.DrawEllipse(null, pen, box.Center, box.Width / 2, box.Height / 2);
+            else if (string.Equals(ActiveMarkupTool, "BlurBox", StringComparison.OrdinalIgnoreCase))
+                context.DrawRectangle(new SolidColorBrush(Color.FromArgb(80, 148, 163, 184)), new Pen(Brushes.White, 1.4, new DashStyle([4, 3], 0)), box, 3, 3);
             else if (string.Equals(ActiveMarkupTool, "Rectangle", StringComparison.OrdinalIgnoreCase))
-                context.DrawRectangle(null, pen, new Rect(Math.Min(p1.X, p2.X), Math.Min(p1.Y, p2.Y), Math.Abs(p2.X - p1.X), Math.Abs(p2.Y - p1.Y)), 4, 4);
+                context.DrawRectangle(null, pen, box, 4, 4);
         }
     }
 
@@ -382,6 +428,43 @@ public sealed class PhotoCanvasControl : Control, ICustomHitTest
             }
         }
 
+        // Click-to-select an existing markup item when not in crop/draw tool mode
+        if (Markups is { Count: > 0 } existingMarkups)
+        {
+            var dest = GetImageRect();
+            if (dest.Width > 0 && dest.Height > 0 && dest.Contains(pos))
+            {
+                var nx = (pos.X - dest.X) / dest.Width;
+                var ny = (pos.Y - dest.Y) / dest.Height;
+                string? hitId = null;
+                for (var i = existingMarkups.Count - 1; i >= 0; i--)
+                {
+                    var m = existingMarkups[i];
+                    if (m.Kind == PhotoMarkupKind.Watermark) continue;
+                    var minX = Math.Min(m.X1, m.X2) - 0.025;
+                    var maxX = Math.Max(m.X1, m.X2) + 0.025;
+                    var minY = Math.Min(m.Y1, m.Y2) - 0.025;
+                    var maxY = Math.Max(m.Y1, m.Y2) + 0.025;
+                    if (nx >= minX && nx <= maxX && ny >= minY && ny <= maxY)
+                    {
+                        hitId = m.Id;
+                        break;
+                    }
+                }
+                if (hitId != SelectedMarkupId)
+                {
+                    SelectedMarkupId = hitId;
+                    MarkupSelected?.Invoke(this, hitId);
+                    InvalidateVisual();
+                }
+                if (hitId is not null)
+                {
+                    e.Handled = true;
+                    return;
+                }
+            }
+        }
+
         _isPanning = true;
         _panStartPointer = pos;
         _panStartOffset = _panOffset;
@@ -463,6 +546,37 @@ public sealed class PhotoCanvasControl : Control, ICustomHitTest
                     case CropDragMode.W: l = nx; break;
                 }
                 rect = PhotoCropRect.FromPoints(l, t, r, b);
+
+                // Enforce locked aspect ratio across all 8 handles
+                if (CropAspectRatio is { } ratio && ratio > 0 && Image is not null)
+                {
+                    var imgAspect = Image.PixelSize.Width / (double)Image.PixelSize.Height;
+                    var normRatio = ratio / imgAspect; // normW / normH
+                    double w = rect.Width, h = rect.Height;
+                    if (_cropDragMode is CropDragMode.N or CropDragMode.S)
+                    {
+                        w = Math.Clamp(h * normRatio, 0.02, 1.0);
+                        h = w / normRatio;
+                        var cx = (_cropStartRect.X + _cropStartRect.Width / 2.0);
+                        var x = Math.Clamp(cx - w / 2.0, 0, Math.Max(0, 1.0 - w));
+                        var y = _cropDragMode == CropDragMode.N ? Math.Clamp(b - h, 0, Math.Max(0, 1.0 - h)) : t;
+                        rect = new PhotoCropRect(x, y, w, h);
+                    }
+                    else
+                    {
+                        h = Math.Clamp(w / normRatio, 0.02, 1.0);
+                        w = Math.Clamp(h * normRatio, 0.02, 1.0);
+                        var x = _cropDragMode is CropDragMode.NW or CropDragMode.W or CropDragMode.SW
+                            ? Math.Clamp(r - w, 0, Math.Max(0, 1.0 - w))
+                            : Math.Clamp(l, 0, Math.Max(0, 1.0 - w));
+                        var y = _cropDragMode is CropDragMode.NW or CropDragMode.NE
+                            ? Math.Clamp(b - h, 0, Math.Max(0, 1.0 - h))
+                            : _cropDragMode is CropDragMode.E or CropDragMode.W
+                                ? Math.Clamp(_cropStartRect.Y + (_cropStartRect.Height - h) / 2.0, 0, Math.Max(0, 1.0 - h))
+                                : Math.Clamp(t, 0, Math.Max(0, 1.0 - h));
+                        rect = new PhotoCropRect(x, y, w, h);
+                    }
+                }
             }
 
             CropRect = rect;
@@ -494,9 +608,14 @@ public sealed class PhotoCanvasControl : Control, ICustomHitTest
             var dist = double.Hypot(_markupCurrentNorm.X - _markupStartNorm.X, _markupCurrentNorm.Y - _markupStartNorm.Y);
             if (dist > 0.015)
             {
-                var kind = string.Equals(ActiveMarkupTool, "Rectangle", StringComparison.OrdinalIgnoreCase)
-                    ? PhotoMarkupKind.Rectangle
-                    : PhotoMarkupKind.Arrow;
+                var kind = ActiveMarkupTool.ToLowerInvariant() switch
+                {
+                    "rectangle" => PhotoMarkupKind.Rectangle,
+                    "ellipse" => PhotoMarkupKind.Ellipse,
+                    "highlighter" => PhotoMarkupKind.Highlighter,
+                    "blurbox" => PhotoMarkupKind.BlurBox,
+                    _ => PhotoMarkupKind.Arrow
+                };
                 MarkupDrawn?.Invoke(this, (kind, _markupStartNorm.X, _markupStartNorm.Y, _markupCurrentNorm.X, _markupCurrentNorm.Y));
             }
             return;

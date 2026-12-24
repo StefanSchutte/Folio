@@ -56,6 +56,8 @@ public sealed class DocDocumentSession : IDocumentSession
     private string? _filePath;
     private string _content;
     private string _savedContent;
+    private UpdateDocContentCommand? _lastTypingCommand;
+    private DateTime _lastTypingUtc;
 
     public DocDocumentSession(string content, string? filePath = null, string defaultTitle = "Untitled.md")
     {
@@ -89,16 +91,49 @@ public sealed class DocDocumentSession : IDocumentSession
         var prev = _content;
         if (recordUndo)
         {
-            CommandHistory.Execute(new UpdateDocContentCommand(this, prev, nextContent));
+            var now = DateTime.UtcNow;
+            var isSmallEdit = Math.Abs(nextContent.Length - prev.Length) <= 16 &&
+                              !ContainsNewlineDelta(prev, nextContent);
+            if (isSmallEdit &&
+                _lastTypingCommand is not null &&
+                (now - _lastTypingUtc).TotalMilliseconds <= 900 &&
+                CommandHistory.CanUndo &&
+                !CommandHistory.CanRedo &&
+                string.Equals(_lastTypingCommand.After, prev, StringComparison.Ordinal))
+            {
+                _lastTypingCommand.After = nextContent;
+                _lastTypingUtc = now;
+                ApplyContentInternal(nextContent);
+            }
+            else
+            {
+                var cmd = new UpdateDocContentCommand(this, prev, nextContent);
+                _lastTypingCommand = isSmallEdit ? cmd : null;
+                _lastTypingUtc = now;
+                CommandHistory.Execute(cmd);
+            }
         }
         else
         {
+            _lastTypingCommand = null;
             ApplyContentInternal(nextContent);
         }
     }
 
-    public bool Undo() => CommandHistory.Undo();
-    public bool Redo() => CommandHistory.Redo();
+    private static bool ContainsNewlineDelta(string prev, string next)
+        => prev.Count(c => c == '\n') != next.Count(c => c == '\n');
+
+    public bool Undo()
+    {
+        _lastTypingCommand = null;
+        return CommandHistory.Undo();
+    }
+
+    public bool Redo()
+    {
+        _lastTypingCommand = null;
+        return CommandHistory.Redo();
+    }
 
     private void ApplyContentInternal(string nextContent)
     {
@@ -109,8 +144,9 @@ public sealed class DocDocumentSession : IDocumentSession
 
     private sealed class UpdateDocContentCommand(DocDocumentSession session, string before, string after) : IUndoableCommand
     {
+        public string After { get; set; } = after;
         public string Description => "Edit Markdown";
-        public void Execute() => session.ApplyContentInternal(after);
+        public void Execute() => session.ApplyContentInternal(After);
         public void Undo() => session.ApplyContentInternal(before);
     }
 

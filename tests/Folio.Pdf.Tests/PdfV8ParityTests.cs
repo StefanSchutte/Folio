@@ -64,6 +64,50 @@ public sealed class PdfV8ParityTests : IDisposable
         Assert.Equal(2, preflightSealed.PageCount);
     }
 
+    [Fact]
+    public async Task V10_DuplicatePageUniqueId_BookmarkOutlinesRoundTrip_And_BatchAnnotationSingleUndo()
+    {
+        Directory.CreateDirectory(_tempDir);
+        var srcPdf = Path.Combine(_tempDir, "src.pdf");
+        using (var doc = new PdfDocument())
+        {
+            doc.AddPage();
+            doc.AddPage();
+            doc.Save(srcPdf);
+        }
+
+        var loader = new PdfDocumentLoader();
+        var model = await loader.LoadAsync(srcPdf);
+        var dupCmd = new Folio.Pdf.Core.Commands.DuplicatePageCommand(model, 0);
+        dupCmd.Execute();
+        Assert.Equal(3, model.Pages.Count);
+        Assert.NotEqual(model.Pages[0].Id, model.Pages[1].Id);
+
+        // Batch annotations single undo
+        var batch = new Folio.Pdf.Core.Commands.AddBatchAnnotationsCommand(
+            "Batch HL",
+            model,
+            [
+                (model.Pages[0].Id, new HighlightAnnotation("h1", new NormalizedRect(0.1, 0.1, 0.2, 0.05))),
+                (model.Pages[0].Id, new HighlightAnnotation("h2", new NormalizedRect(0.1, 0.2, 0.2, 0.05)))
+            ]);
+        batch.Execute();
+        Assert.Equal(2, model.Pages[0].Annotations.Count);
+        batch.Undo();
+        Assert.Empty(model.Pages[0].Annotations);
+
+        // Bookmark persistence through save
+        model.Bookmarks.Add(new PdfBookmarkItem("Executive Summary", 1, 0));
+        model.Bookmarks.Add(new PdfBookmarkItem("Appendix A", 3, 1));
+        var outPdf = Path.Combine(_tempDir, "bookmarked.pdf");
+        var writer = new Folio.Pdf.Core.IO.PdfDocumentWriter(new Folio.Pdf.Core.Rendering.PdfRenderScheduler(new Folio.Pdf.Core.Rendering.PdfiumPageRenderer()));
+        await writer.SaveAsync(model, outPdf);
+
+        var reloaded = await loader.LoadAsync(outPdf);
+        Assert.Contains(reloaded.Bookmarks, b => b.Title == "Executive Summary" && b.PageNumber == 1);
+        Assert.Contains(reloaded.Bookmarks, b => b.Title == "Appendix A" && b.PageNumber == 3);
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_tempDir))

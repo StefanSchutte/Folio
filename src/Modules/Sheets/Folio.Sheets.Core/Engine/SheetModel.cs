@@ -391,6 +391,9 @@ public sealed class SheetModel
             var newRow = addr.Row;
             var newCol = addr.Column;
 
+            if (rowDelta < 0 && addr.Row == atRow) return "#REF!";
+            if (colDelta < 0 && addr.Column == atCol) return "#REF!";
+
             if (rowDelta > 0 && addr.Row >= atRow) newRow += rowDelta;
             else if (rowDelta < 0 && addr.Row > atRow) newRow = Math.Max(0, addr.Row + rowDelta);
 
@@ -400,6 +403,68 @@ public sealed class SheetModel
             return string.Create(System.Globalization.CultureInfo.InvariantCulture,
                 $"{colAbs}{CellAddress.ColumnToLetters(newCol)}{rowAbs}{newRow + 1}");
         });
+    }
+
+    public void SortByColumns(int primaryColumn, bool primaryAscending, int? secondaryColumn, bool secondaryAscending, bool hasHeader = true)
+    {
+        var (maxRow, maxCol) = GetUsedBounds();
+        var startRow = hasHeader ? 1 : 0;
+        if (maxRow <= startRow) return;
+
+        var rows = new List<int>();
+        for (var r = startRow; r <= maxRow; r++)
+        {
+            var hasData = false;
+            for (var c = 0; c <= maxCol; c++)
+                if (!string.IsNullOrEmpty(GetRaw(new CellAddress(r, c)))) { hasData = true; break; }
+            if (hasData) rows.Add(r);
+        }
+
+        int CompareVals(int rA, int rB, int col, bool asc)
+        {
+            var a = GetValue(new CellAddress(rA, col));
+            var b = GetValue(new CellAddress(rB, col));
+            int cmp = (a.IsNumber && b.IsNumber)
+                ? a.Number.CompareTo(b.Number)
+                : string.Compare(a.FormatDisplay(), b.FormatDisplay(), StringComparison.OrdinalIgnoreCase);
+            return asc ? cmp : -cmp;
+        }
+
+        rows.Sort((a, b) =>
+        {
+            var primary = CompareVals(a, b, primaryColumn, primaryAscending);
+            if (primary != 0 || secondaryColumn is null) return primary;
+            return CompareVals(a, b, secondaryColumn.Value, secondaryAscending);
+        });
+
+        var newCells = new List<KeyValuePair<CellAddress, string>>();
+        var newStyles = new Dictionary<CellAddress, CellStyle>();
+        for (var r = 0; r < startRow; r++)
+        {
+            for (var c = 0; c <= maxCol; c++)
+            {
+                var orig = new CellAddress(r, c);
+                var raw = GetRaw(orig);
+                if (!string.IsNullOrEmpty(raw)) newCells.Add(new(orig, raw));
+                var st = GetStyle(orig);
+                if (!st.IsDefault) newStyles[orig] = st;
+            }
+        }
+        for (var i = 0; i < rows.Count; i++)
+        {
+            var srcR = rows[i];
+            var dstR = startRow + i;
+            for (var c = 0; c <= maxCol; c++)
+            {
+                var src = new CellAddress(srcR, c);
+                var dst = new CellAddress(dstR, c);
+                var raw = GetRaw(src);
+                if (!string.IsNullOrEmpty(raw)) newCells.Add(new(dst, raw));
+                var st = GetStyle(src);
+                if (!st.IsDefault) newStyles[dst] = st;
+            }
+        }
+        LoadBulk(newCells, newStyles);
     }
 
     public IReadOnlySet<CellAddress> SetCell(CellAddress address, string? rawInput)
@@ -423,7 +488,7 @@ public sealed class SheetModel
             {
                 try
                 {
-                    var ast = FormulaParser.Parse(trimmed);
+                    var ast = FormulaParser.Parse(ExpandNamedRanges(trimmed));
                     _asts[address] = ast;
                     _parseErrors.Remove(address);
                     _graph.SetPrecedents(address, FormulaParser.CollectReferences(ast));

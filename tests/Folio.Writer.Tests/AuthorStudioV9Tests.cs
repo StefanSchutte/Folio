@@ -180,6 +180,60 @@ public sealed class AuthorStudioV9Tests : IDisposable
         Assert.Contains(book.ActiveScenes, s => s.Content.Contains("New closing paragraph", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void V10_InlineMarkdownCompile_ProseOffsets_CharacterMatrix_SnapshotDiff_And_SingleRevisionAccept()
+    {
+        Directory.CreateDirectory(_tempDir);
+        var book = BookProject.CreateSampleNovel();
+        var s1 = book.ActiveScenes.First();
+        var snap = book.TakeSnapshot(s1.Id, "Before Bold Edit")!;
+        s1.Content = "## Midnight Tide\n\nMara checked the **brass astrolabe** and *whispered quietly*.\n\n> Never trust an Admiralty chart.";
+
+        // Snapshot diff compare
+        var diff = book.CompareSnapshotWithCurrent(s1.Id, snap.Id);
+        Assert.Contains(diff, d => d.Kind is "Changed" or "Added" or "Removed");
+
+        // Character x Scene Appearance Matrix
+        var matrix = book.BuildCharacterAppearanceMatrix();
+        Assert.Contains(matrix, r => r.CharacterName == "Mara Lin" && r.TotalAppearances >= 1 && r.Cells.Any(c => c.IsPov));
+
+        // Prose Diagnostics exact span offsets
+        var prose = ProseDiagnosticsEngine.AnalyzeScene(s1);
+        var adv = prose.Issues.FirstOrDefault(i => i.Kind == ProseIssueKind.Adverb);
+        Assert.NotNull(adv);
+        Assert.True(adv!.StartOffset >= 0 && adv.Length > 0);
+        Assert.Equal(adv.Excerpt, s1.Content.Substring(adv.StartOffset, adv.Length));
+
+        // Inline Markdown -> EPUB 3.0 & Print PDF with granular typography
+        book.Compile.BodyFont = "Palatino";
+        book.Compile.BodyFontSizePt = 11.5;
+        book.Compile.LineSpacing = 1.55;
+        book.Compile.InsideGutterPt = 60;
+        var epubPath = Path.Combine(_tempDir, "v10_inline.epub");
+        BookCompileEngine.CompileToEpub(book, epubPath);
+        using (var zip = ZipFile.OpenRead(epubPath))
+        {
+            using var ch1Reader = new StreamReader(zip.GetEntry("OEBPS/ch01.xhtml")!.Open());
+            var xhtml = ch1Reader.ReadToEnd();
+            Assert.Contains("<strong>brass astrolabe</strong>", xhtml, StringComparison.Ordinal);
+            Assert.Contains("<em>whispered quietly</em>", xhtml, StringComparison.Ordinal);
+            Assert.Contains("<blockquote>", xhtml, StringComparison.Ordinal);
+            Assert.Contains("<h2 class=\"subhead\">Midnight Tide</h2>", xhtml, StringComparison.Ordinal);
+        }
+
+        var pdfPath = Path.Combine(_tempDir, "v10_inline.pdf");
+        BookCompileEngine.CompileToPrintPdf(book, pdfPath);
+        Assert.True(File.Exists(pdfPath) && new FileInfo(pdfPath).Length > 2500);
+
+        // Writer Document Mode per-revision AcceptFirstRevision / RejectFirstRevision
+        var block = WriterBlock.Create(WriterBlockKind.Paragraph, "Hello world");
+        block.UpdateTextPreservingRuns("Hello brave world", trackChanges: true, author: "Editor");
+        Assert.True(block.HasRevisions);
+        Assert.True(block.AcceptFirstRevision());
+        Assert.False(block.HasRevisions);
+        Assert.Equal("Hello brave world", block.Text);
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_tempDir)) Directory.Delete(_tempDir, true);

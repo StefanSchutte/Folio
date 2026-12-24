@@ -806,6 +806,7 @@ public sealed class SheetGridControl : Control, ICustomHitTest
             var val = model.GetValue(addr);
             var style = model.GetStyle(addr);
             var hasValidation = model.GetValidationOptions(addr) is { Count: > 0 };
+            var hasNote = !string.IsNullOrEmpty(model.GetNote(addr));
 
             IBrush? condFill = null;
             IBrush? condText = null;
@@ -847,7 +848,7 @@ public sealed class SheetGridControl : Control, ICustomHitTest
                 }
             }
 
-            if (val.Kind == CellValueKind.Empty && style.FillColorHex is null && condFill is null && style.BorderStyle is null && !isMergedAnchor && !hasValidation)
+            if (val.Kind == CellValueKind.Empty && style.FillColorHex is null && condFill is null && style.BorderStyle is null && !isMergedAnchor && !hasValidation && !hasNote)
                 return;
 
             var cw = mergeW;
@@ -877,6 +878,20 @@ public sealed class SheetGridControl : Control, ICustomHitTest
             {
                 var chev = new FormattedText("▾", CultureInfo.InvariantCulture, FlowDirection.LeftToRight, typeface, 10, accent);
                 context.DrawText(chev, new Point(x + cw - 14, y + (mergeH - chev.Height) / 2.0));
+            }
+
+            // Excel-style red Note corner triangle indicator
+            if (hasNote)
+            {
+                var tri = new StreamGeometry();
+                using (var gc = tri.Open())
+                {
+                    gc.BeginFigure(new Point(x + cw - 7, y + 1), true);
+                    gc.LineTo(new Point(x + cw - 1, y + 1));
+                    gc.LineTo(new Point(x + cw - 1, y + 7));
+                    gc.EndFigure(true);
+                }
+                context.DrawGeometry(new SolidColorBrush(Color.FromRgb(239, 68, 68)), null, tri);
             }
 
             if (val.Kind == CellValueKind.Empty) return;

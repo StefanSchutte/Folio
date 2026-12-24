@@ -58,6 +58,62 @@ public sealed class SheetsV8ParityTests : IDisposable
         Assert.True(loaded.NamedRanges.ContainsKey("TaxRate"));
     }
 
+    [Fact]
+    public async Task V10_SetCellNamedRange_FsheetNotesPersistence_DeletedRowRef_MultiSort_And_CurrencyXlsx_Work()
+    {
+        Directory.CreateDirectory(_tempDir);
+        var session = Folio.Sheets.Core.Services.SheetDocumentModule.CreateNew(withSampleBudget: false);
+        session.SetCell(new CellAddress(0, 0), "Region");
+        session.SetCell(new CellAddress(0, 1), "Sales");
+        session.SetCell(new CellAddress(1, 0), "EU");
+        session.SetCell(new CellAddress(1, 1), "200");
+        session.SetCell(new CellAddress(2, 0), "EU");
+        session.SetCell(new CellAddress(2, 1), "100");
+        session.SetCell(new CellAddress(3, 0), "US");
+        session.SetCell(new CellAddress(3, 1), "50");
+
+        // Named range works immediately via single SetCell + persists through SaveAsAsync (.fsheet) & DuplicateActiveSheet
+        session.SetNamedRange("EuTop", "B2");
+        session.SetCell(new CellAddress(4, 1), "=EuTop*2");
+        Assert.Equal(400.0, session.Model.GetValue(new CellAddress(4, 1)).Number, precision: 4);
+        session.SetCellNote(new CellAddress(1, 0), "Q4 verified");
+        session.UpdateStyle([new CellAddress(1, 1)], s => s with { NumberFormat = "currency_eur", DecimalPlaces = 3 });
+        Assert.Equal("€200.000", session.Model.GetFormattedValue(new CellAddress(1, 1)));
+
+        var fsheetPath = Path.Combine(_tempDir, "v10.fsheet");
+        await session.SaveAsAsync(fsheetPath);
+        var reloaded = SheetSerializer.LoadWorkbook(fsheetPath)[0];
+        Assert.Equal("Q4 verified", reloaded.GetNote(new CellAddress(1, 0)));
+        Assert.True(reloaded.NamedRanges.ContainsKey("EuTop"));
+
+        // Duplicate sheet preserves notes & named ranges
+        session.DuplicateActiveSheet();
+        Assert.Equal("Q4 verified", session.Model.GetNote(new CellAddress(1, 0)));
+        Assert.True(session.Model.NamedRanges.ContainsKey("EuTop"));
+
+        // Currency + decimals round-trip in .xlsx
+        var xlsxPath = Path.Combine(_tempDir, "v10_eur.xlsx");
+        await session.SaveAsAsync(xlsxPath);
+        var loadedXlsx = SheetSerializer.LoadWorkbook(xlsxPath)[0];
+        Assert.Equal("currency_eur", loadedXlsx.GetStyle(new CellAddress(1, 1)).NumberFormat);
+        Assert.Equal(3, loadedXlsx.GetStyle(new CellAddress(1, 1)).DecimalPlaces);
+
+        // Multi-column sort & #REF! on deleted referenced row
+        var m = new SheetModel();
+        m.SetCell(new CellAddress(0, 0), "Dept"); m.SetCell(new CellAddress(0, 1), "Val");
+        m.SetCell(new CellAddress(1, 0), "B");    m.SetCell(new CellAddress(1, 1), "20");
+        m.SetCell(new CellAddress(2, 0), "A");    m.SetCell(new CellAddress(2, 1), "30");
+        m.SetCell(new CellAddress(3, 0), "A");    m.SetCell(new CellAddress(3, 1), "10");
+        m.SortByColumns(0, true, 1, true);
+        Assert.Equal("A", m.GetRaw(new CellAddress(1, 0)));
+        Assert.Equal("10", m.GetRaw(new CellAddress(1, 1)));
+        Assert.Equal("30", m.GetRaw(new CellAddress(2, 1)));
+
+        m.SetCell(new CellAddress(4, 1), "=B2+1");
+        m.DeleteRow(1);
+        Assert.Contains("#REF!", m.GetRaw(new CellAddress(3, 1)), StringComparison.Ordinal);
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_tempDir))

@@ -94,7 +94,7 @@ public static class DesignSerializer
         return (minX - margin, minY - margin, Math.Max(200, (maxX - minX) + margin * 2), Math.Max(200, (maxY - minY) + margin * 2));
     }
 
-    public static string ExportSvg(DesignPage page)
+    public static string ExportSvg(DesignPage page, bool transparentBackground = false)
     {
         var inv = CultureInfo.InvariantCulture;
         var (minX, minY, width, height) = GetPageBounds(page);
@@ -105,13 +105,19 @@ public static class DesignSerializer
 
         foreach (var n in page.Nodes.Where(x => x.IsVisible && !string.IsNullOrWhiteSpace(x.GradientEndHex)))
         {
-            sb.AppendLine(inv, $"    <linearGradient id=\"grad_{n.Id}\" x1=\"0%\" y1=\"0%\" x2=\"100%\" y2=\"100%\">");
+            var rad = n.GradientAngle * Math.PI / 180.0;
+            var x1 = Math.Round(50 - Math.Cos(rad) * 50, 1);
+            var y1 = Math.Round(50 - Math.Sin(rad) * 50, 1);
+            var x2 = Math.Round(50 + Math.Cos(rad) * 50, 1);
+            var y2 = Math.Round(50 + Math.Sin(rad) * 50, 1);
+            sb.AppendLine(inv, $"    <linearGradient id=\"grad_{n.Id}\" x1=\"{x1:0.#}%\" y1=\"{y1:0.#}%\" x2=\"{x2:0.#}%\" y2=\"{y2:0.#}%\">");
             sb.AppendLine(inv, $"      <stop offset=\"0%\" stop-color=\"{Esc(n.FillHex)}\" />");
             sb.AppendLine(inv, $"      <stop offset=\"100%\" stop-color=\"{Esc(n.GradientEndHex!)}\" />");
             sb.AppendLine("    </linearGradient>");
         }
         sb.AppendLine("  </defs>");
-        sb.AppendLine(inv, $"  <rect x=\"{minX:0.##}\" y=\"{minY:0.##}\" width=\"{width:0.##}\" height=\"{height:0.##}\" fill=\"{Esc(page.BackgroundHex)}\" />");
+        if (!transparentBackground)
+            sb.AppendLine(inv, $"  <rect x=\"{minX:0.##}\" y=\"{minY:0.##}\" width=\"{width:0.##}\" height=\"{height:0.##}\" fill=\"{Esc(page.BackgroundHex)}\" />");
 
         foreach (var node in page.Nodes.Where(n => n.IsVisible))
         {
@@ -158,6 +164,21 @@ public static class DesignSerializer
             case DesignNodeKind.Ellipse:
                 sb.AppendLine(inv, $"    <ellipse cx=\"{n.X + n.Width / 2:0.##}\" cy=\"{n.Y + n.Height / 2:0.##}\" rx=\"{n.Width / 2:0.##}\" ry=\"{n.Height / 2:0.##}\" fill=\"{fill}\" stroke=\"{stroke}\" stroke-width=\"{n.StrokeWidth:0.##}\"{dash} />");
                 break;
+            case DesignNodeKind.Document:
+            {
+                var waveH = Math.Min(14, n.Height * 0.16);
+                var right = n.X + n.Width;
+                var bot = n.Y + n.Height;
+                var midX = n.X + n.Width / 2.0;
+                sb.AppendLine(inv, $"    <path d=\"M {n.X:0.##} {n.Y:0.##} L {right:0.##} {n.Y:0.##} L {right:0.##} {bot - waveH:0.##} Q {n.X + n.Width * 0.75:0.##} {bot - waveH * 2.2:0.##} {midX:0.##} {bot - waveH:0.##} Q {n.X + n.Width * 0.25:0.##} {bot + waveH * 0.3:0.##} {n.X:0.##} {bot - waveH:0.##} Z\" fill=\"{fill}\" stroke=\"{stroke}\" stroke-width=\"{n.StrokeWidth:0.##}\"{dash} />");
+                break;
+            }
+            case DesignNodeKind.Cloud:
+            {
+                var x = n.X; var y = n.Y; var w = n.Width; var h = n.Height;
+                sb.AppendLine(inv, $"    <path d=\"M {x + w * 0.22:0.##} {y + h * 0.88:0.##} C {x + w * 0.04:0.##} {y + h * 0.88:0.##} {x + w * 0.02:0.##} {y + h * 0.44:0.##} {x + w * 0.20:0.##} {y + h * 0.42:0.##} C {x + w * 0.22:0.##} {y + h * 0.10:0.##} {x + w * 0.62:0.##} {y + h * 0.06:0.##} {x + w * 0.70:0.##} {y + h * 0.34:0.##} C {x + w * 0.96:0.##} {y + h * 0.32:0.##} {x + w * 0.98:0.##} {y + h * 0.88:0.##} {x + w * 0.78:0.##} {y + h * 0.88:0.##} Z\" fill=\"{fill}\" stroke=\"{stroke}\" stroke-width=\"{n.StrokeWidth:0.##}\"{dash} />");
+                break;
+            }
             case DesignNodeKind.Diamond:
                 sb.AppendLine(inv, $"    <polygon points=\"{n.X + n.Width / 2:0.##},{n.Y:0.##} {n.X + n.Width:0.##},{n.Y + n.Height / 2:0.##} {n.X + n.Width / 2:0.##},{n.Y + n.Height:0.##} {n.X:0.##},{n.Y + n.Height / 2:0.##}\" fill=\"{fill}\" stroke=\"{stroke}\" stroke-width=\"{n.StrokeWidth:0.##}\"{dash} />");
                 break;
@@ -197,8 +218,13 @@ public static class DesignSerializer
                 break;
             default:
             {
-                var rx = n.Kind == DesignNodeKind.Pill ? n.Height / 2.0 : (n.Kind == DesignNodeKind.Cloud ? 24 : n.CornerRadius);
+                var rx = n.Kind == DesignNodeKind.Pill ? n.Height / 2.0 : n.CornerRadius;
                 sb.AppendLine(inv, $"    <rect x=\"{n.X:0.##}\" y=\"{n.Y:0.##}\" width=\"{n.Width:0.##}\" height=\"{n.Height:0.##}\" rx=\"{rx:0.##}\" ry=\"{rx:0.##}\" fill=\"{fill}\" stroke=\"{stroke}\" stroke-width=\"{n.StrokeWidth:0.##}\"{dash} />");
+                if (n.Kind == DesignNodeKind.StickyNote)
+                {
+                    const double fold = 14;
+                    sb.AppendLine(inv, $"    <polygon points=\"{n.X + n.Width - fold:0.##},{n.Y + n.Height:0.##} {n.X + n.Width:0.##},{n.Y + n.Height - fold:0.##} {n.X + n.Width - fold:0.##},{n.Y + n.Height - fold:0.##}\" fill=\"rgba(0,0,0,0.22)\" />");
+                }
                 if (n.Kind == DesignNodeKind.Frame)
                 {
                     sb.AppendLine(inv, $"    <text x=\"{n.X + 4:0.##}\" y=\"{n.Y - 8:0.##}\" fill=\"#94A3B8\" font-family=\"{Esc(n.FontFamily)}, sans-serif\" font-size=\"12\" font-weight=\"600\">{Esc(n.Name)}</text>");
@@ -270,6 +296,13 @@ public static class DesignSerializer
         if (style == ArrowHeadStyle.Circle)
         {
             sb.AppendLine(inv, $"    <circle cx=\"{tip.X:0.##}\" cy=\"{tip.Y:0.##}\" r=\"4.5\" fill=\"{color}\" />");
+        }
+        else if (style == ArrowHeadStyle.Diamond)
+        {
+            var back = new DesignPoint(tip.X - len * 1.45 * Math.Cos(angle), tip.Y - len * 1.45 * Math.Sin(angle));
+            var mid1 = new DesignPoint(tip.X - len * 0.72 * Math.Cos(angle - spread), tip.Y - len * 0.72 * Math.Sin(angle - spread));
+            var mid2 = new DesignPoint(tip.X - len * 0.72 * Math.Cos(angle + spread), tip.Y - len * 0.72 * Math.Sin(angle + spread));
+            sb.AppendLine(inv, $"    <polygon points=\"{tip.X:0.##},{tip.Y:0.##} {mid1.X:0.##},{mid1.Y:0.##} {back.X:0.##},{back.Y:0.##} {mid2.X:0.##},{mid2.Y:0.##}\" fill=\"{color}\" />");
         }
         else if (style == ArrowHeadStyle.FilledArrow)
         {
@@ -384,7 +417,7 @@ public static class DesignSerializer
         return docModel;
     }
 
-    public static byte[] RenderPageToPng(DesignPage page, double scale = 2.0, DesignNode? clipFrame = null)
+    public static byte[] RenderPageToPng(DesignPage page, double scale = 2.0, DesignNode? clipFrame = null, bool transparentBackground = false)
     {
         var (minX, minY, width, height) = clipFrame is not null
             ? (clipFrame.X, clipFrame.Y, Math.Max(100, clipFrame.Width), Math.Max(100, clipFrame.Height))
@@ -397,7 +430,7 @@ public static class DesignSerializer
 
         using var bmp = new SKBitmap(new SKImageInfo(pxW, pxH, SKColorType.Bgra8888, SKAlphaType.Premul));
         using var canvas = new SKCanvas(bmp);
-        canvas.Clear(ParseSkColor(clipFrame?.FillHex ?? page.BackgroundHex, new SKColor(15, 18, 24)));
+        canvas.Clear(transparentBackground ? SKColors.Transparent : ParseSkColor(clipFrame?.FillHex ?? page.BackgroundHex, new SKColor(15, 18, 24)));
         canvas.Scale((float)actualScale);
         canvas.Translate((float)-minX, (float)-minY);
 
@@ -411,6 +444,17 @@ public static class DesignSerializer
         using var img = SKImage.FromBitmap(bmp);
         using var data = img.Encode(SKEncodedImageFormat.Png, 100);
         return data.ToArray();
+    }
+
+    public static byte[] RenderNodesToPng(DesignPage page, IEnumerable<string> nodeIds, double scale = 2.0, bool transparentBackground = true)
+    {
+        var idSet = nodeIds.ToHashSet(StringComparer.Ordinal);
+        var selected = page.Nodes.Where(n => n.IsVisible && idSet.Contains(n.Id)).ToList();
+        if (selected.Count == 0)
+            return RenderPageToPng(page, scale, null, transparentBackground);
+
+        var tempPage = new DesignPage { Name = page.Name, BackgroundHex = page.BackgroundHex, Nodes = selected };
+        return RenderPageToPng(tempPage, scale, null, transparentBackground);
     }
 
     private static void DrawNodeSkia(SKCanvas canvas, DesignPage page, DesignNode n)
@@ -484,9 +528,12 @@ public static class DesignSerializer
             if (!string.IsNullOrWhiteSpace(n.GradientEndHex))
             {
                 var c2 = ParseSkColor(n.GradientEndHex, c1).WithAlpha(alpha);
+                var rad = n.GradientAngle * Math.PI / 180.0;
+                var dx = (float)(Math.Cos(rad) * rect.Width * 0.5);
+                var dy = (float)(Math.Sin(rad) * rect.Height * 0.5);
                 fillPaint.Shader = SKShader.CreateLinearGradient(
-                    new SKPoint(rect.Left, rect.Top),
-                    new SKPoint(rect.Right, rect.Bottom),
+                    new SKPoint(rect.MidX - dx, rect.MidY - dy),
+                    new SKPoint(rect.MidX + dx, rect.MidY + dy),
                     [c1, c2],
                     SKShaderTileMode.Clamp);
             }
@@ -519,6 +566,47 @@ public static class DesignSerializer
                 if (hasFill) canvas.DrawOval(rect, fillPaint);
                 if (hasStroke) canvas.DrawOval(rect, strokePaint2);
                 break;
+            case DesignNodeKind.Parallelogram:
+            {
+                var skew = Math.Min(22f, rect.Width * 0.16f);
+                using var pb = new SKPathBuilder();
+                pb.MoveTo(rect.Left + skew, rect.Top);
+                pb.LineTo(rect.Right, rect.Top);
+                pb.LineTo(rect.Right - skew, rect.Bottom);
+                pb.LineTo(rect.Left, rect.Bottom);
+                pb.Close();
+                using var p = pb.Detach();
+                if (hasFill) canvas.DrawPath(p, fillPaint);
+                if (hasStroke) canvas.DrawPath(p, strokePaint2);
+                break;
+            }
+            case DesignNodeKind.Document:
+            {
+                var waveH = Math.Min(14f, rect.Height * 0.16f);
+                using var pb = new SKPathBuilder();
+                pb.MoveTo(rect.Left, rect.Top);
+                pb.LineTo(rect.Right, rect.Top);
+                pb.LineTo(rect.Right, rect.Bottom - waveH);
+                pb.QuadTo(rect.Left + rect.Width * 0.75f, rect.Bottom - waveH * 2.2f, rect.MidX, rect.Bottom - waveH);
+                pb.QuadTo(rect.Left + rect.Width * 0.25f, rect.Bottom + waveH * 0.3f, rect.Left, rect.Bottom - waveH);
+                pb.Close();
+                using var p = pb.Detach();
+                if (hasFill) canvas.DrawPath(p, fillPaint);
+                if (hasStroke) canvas.DrawPath(p, strokePaint2);
+                break;
+            }
+            case DesignNodeKind.Cloud:
+            {
+                using var pb = new SKPathBuilder();
+                pb.AddOval(new SKRect(rect.Left + rect.Width * 0.05f, rect.Top + rect.Height * 0.32f, rect.Left + rect.Width * 0.45f, rect.Bottom - rect.Height * 0.05f));
+                pb.AddOval(new SKRect(rect.Left + rect.Width * 0.22f, rect.Top + rect.Height * 0.06f, rect.Left + rect.Width * 0.68f, rect.Bottom - rect.Height * 0.12f));
+                pb.AddOval(new SKRect(rect.Left + rect.Width * 0.52f, rect.Top + rect.Height * 0.22f, rect.Right - rect.Width * 0.04f, rect.Bottom - rect.Height * 0.06f));
+                pb.AddRoundRect(new SKRect(rect.Left + rect.Width * 0.12f, rect.Top + rect.Height * 0.42f, rect.Right - rect.Width * 0.10f, rect.Bottom - rect.Height * 0.04f), 14, 14);
+                using var p = pb.Detach();
+                if (hasFill) canvas.DrawPath(p, fillPaint);
+                if (hasStroke) canvas.DrawPath(p, strokePaint2);
+                break;
+            }
             case DesignNodeKind.Diamond:
             {
                 using var pb = new SKPathBuilder();
@@ -580,6 +668,18 @@ public static class DesignSerializer
                 var rad = n.Kind == DesignNodeKind.Pill ? rect.Height / 2f : (float)n.CornerRadius;
                 if (hasFill) canvas.DrawRoundRect(rect, rad, rad, fillPaint);
                 if (hasStroke) canvas.DrawRoundRect(rect, rad, rad, strokePaint2);
+                if (n.Kind == DesignNodeKind.StickyNote)
+                {
+                    const float fold = 14f;
+                    using var fb = new SKPathBuilder();
+                    fb.MoveTo(rect.Right - fold, rect.Bottom);
+                    fb.LineTo(rect.Right, rect.Bottom - fold);
+                    fb.LineTo(rect.Right - fold, rect.Bottom - fold);
+                    fb.Close();
+                    using var fp = fb.Detach();
+                    using var foldPaint = new SKPaint { Color = new SKColor(0, 0, 0, 55), Style = SKPaintStyle.Fill, IsAntialias = true };
+                    canvas.DrawPath(fp, foldPaint);
+                }
                 if (n.Kind == DesignNodeKind.Frame)
                 {
                     using var lblFont = new SKFont(SKTypeface.Default, 12f) { Embolden = true };
@@ -592,7 +692,12 @@ public static class DesignSerializer
 
         if (!string.IsNullOrWhiteSpace(n.Text) && n.Kind != DesignNodeKind.Frame)
         {
-            using var font = new SKFont(SKTypeface.Default, (float)n.FontSize) { Embolden = n.Bold };
+            var tfStyle = new SKFontStyle(
+                n.Bold ? SKFontStyleWeight.Bold : SKFontStyleWeight.Normal,
+                SKFontStyleWidth.Normal,
+                n.Italic ? SKFontStyleSlant.Italic : SKFontStyleSlant.Upright);
+            using var typeface = SKTypeface.FromFamilyName(n.FontFamily, tfStyle) ?? SKTypeface.Default;
+            using var font = new SKFont(typeface, (float)n.FontSize) { Embolden = n.Bold && typeface == SKTypeface.Default };
             using var txtPaint = new SKPaint { Color = ParseSkColor(n.TextColorHex, SKColors.White).WithAlpha(alpha), IsAntialias = true };
             var align = n.TextAlign switch { "Left" => SKTextAlign.Left, "Right" => SKTextAlign.Right, _ => SKTextAlign.Center };
             var tx = n.TextAlign switch { "Left" => rect.Left + 12, "Right" => rect.Right - 12, _ => rect.MidX };
@@ -618,6 +723,17 @@ public static class DesignSerializer
         {
             using var p = new SKPaint { Color = color, IsAntialias = true };
             canvas.DrawCircle(t, 4.5f, p);
+        }
+        else if (style == ArrowHeadStyle.Diamond)
+        {
+            var back = new SKPoint((float)(tip.X - len * 1.45 * Math.Cos(angle)), (float)(tip.Y - len * 1.45 * Math.Sin(angle)));
+            var mid1 = new SKPoint((float)(tip.X - len * 0.72 * Math.Cos(angle - spread)), (float)(tip.Y - len * 0.72 * Math.Sin(angle - spread)));
+            var mid2 = new SKPoint((float)(tip.X - len * 0.72 * Math.Cos(angle + spread)), (float)(tip.Y - len * 0.72 * Math.Sin(angle + spread)));
+            using var pb = new SKPathBuilder();
+            pb.MoveTo(t); pb.LineTo(mid1); pb.LineTo(back); pb.LineTo(mid2); pb.Close();
+            using var path = pb.Detach();
+            using var p = new SKPaint { Color = color, Style = SKPaintStyle.Fill, IsAntialias = true };
+            canvas.DrawPath(path, p);
         }
         else if (style == ArrowHeadStyle.FilledArrow)
         {

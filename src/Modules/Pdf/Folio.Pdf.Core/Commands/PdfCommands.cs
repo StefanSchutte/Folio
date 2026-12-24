@@ -396,7 +396,8 @@ public sealed class DuplicatePageCommand(PdfDocumentModel model, int sourceIndex
     public void Execute()
     {
         var orig = model.Pages[sourceIndex];
-        _duplicate = orig with { PageId = Guid.NewGuid().ToString("N"), Annotations = orig.Annotations.ToList() };
+        var newId = Guid.NewGuid().ToString("N");
+        _duplicate = orig with { PageId = newId, Id = newId, Annotations = orig.Annotations.ToList() };
         model.Pages.Insert(sourceIndex + 1, _duplicate);
     }
 
@@ -433,5 +434,49 @@ public sealed class UpdateFormFieldCommand(PdfFormFieldInfo formField, string ne
         formField.Value = _prevValue;
         formField.IsChecked = _prevChecked;
         formField.IsModified = _prevModified;
+    }
+}
+
+public sealed class AddBatchAnnotationsCommand(string description, PdfDocumentModel model, IReadOnlyList<(string PageId, PdfAnnotation Annotation)> items) : IUndoableCommand
+{
+    public string Description => description;
+
+    public void Execute()
+    {
+        foreach (var (pageId, ann) in items)
+            model.Pages.FirstOrDefault(p => p.Id == pageId)?.Annotations.Add(ann);
+    }
+
+    public void Undo()
+    {
+        foreach (var (pageId, ann) in items)
+            model.Pages.FirstOrDefault(p => p.Id == pageId)?.Annotations.Remove(ann);
+    }
+}
+
+public sealed class AddBookmarkCommand(PdfDocumentModel model, PdfBookmarkItem item) : IUndoableCommand
+{
+    public string Description => $"Add bookmark \"{item.Title}\"";
+    public void Execute() => model.Bookmarks.Add(item);
+    public void Undo() => model.Bookmarks.Remove(item);
+}
+
+public sealed class RemoveBookmarkCommand(PdfDocumentModel model, PdfBookmarkItem item) : IUndoableCommand
+{
+    private int _index = -1;
+    public string Description => $"Remove bookmark \"{item.Title}\"";
+
+    public void Execute()
+    {
+        _index = model.Bookmarks.IndexOf(item);
+        if (_index >= 0) model.Bookmarks.RemoveAt(_index);
+    }
+
+    public void Undo()
+    {
+        if (_index >= 0 && _index <= model.Bookmarks.Count)
+            model.Bookmarks.Insert(_index, item);
+        else
+            model.Bookmarks.Add(item);
     }
 }

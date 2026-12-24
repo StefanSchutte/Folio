@@ -90,6 +90,86 @@ public static class ThreeWayMerger
         return new ThreeWayMergeResult(string.Join("\n", output), conflicts, autoMerged);
     }
 
+    public sealed record MergeConflictBlock(int Index, string LeftPreview, string RightPreview);
+
+    public static IReadOnlyList<MergeConflictBlock> ParseConflicts(string mergedText)
+    {
+        var lines = SplitLines(mergedText);
+        var list = new List<MergeConflictBlock>();
+        var idx = 0;
+        var i = 0;
+        while (i < lines.Length)
+        {
+            if (lines[i].StartsWith("<<<<<<<", StringComparison.Ordinal))
+            {
+                var sep = -1;
+                var end = -1;
+                for (var k = i + 1; k < lines.Length; k++)
+                {
+                    if (sep < 0 && lines[k].StartsWith("=======", StringComparison.Ordinal)) sep = k;
+                    else if (sep >= 0 && lines[k].StartsWith(">>>>>>>", StringComparison.Ordinal)) { end = k; break; }
+                }
+                if (sep > i && end > sep)
+                {
+                    var leftStr = string.Join(" ↵ ", lines[(i + 1)..sep]);
+                    var rightStr = string.Join(" ↵ ", lines[(sep + 1)..end]);
+                    list.Add(new MergeConflictBlock(idx++, leftStr, rightStr));
+                    i = end + 1;
+                    continue;
+                }
+            }
+            i++;
+        }
+        return list;
+    }
+
+    public static string ResolveConflict(string mergedText, int conflictIndex, string choice)
+    {
+        var lines = SplitLines(mergedText);
+        var output = new List<string>(lines.Length);
+        var current = 0;
+        var i = 0;
+        while (i < lines.Length)
+        {
+            if (lines[i].StartsWith("<<<<<<<", StringComparison.Ordinal))
+            {
+                var sep = -1;
+                var end = -1;
+                for (var k = i + 1; k < lines.Length; k++)
+                {
+                    if (sep < 0 && lines[k].StartsWith("=======", StringComparison.Ordinal)) sep = k;
+                    else if (sep >= 0 && lines[k].StartsWith(">>>>>>>", StringComparison.Ordinal)) { end = k; break; }
+                }
+                if (sep > i && end > sep)
+                {
+                    if (conflictIndex < 0 || current == conflictIndex)
+                    {
+                        var leftSlice = lines[(i + 1)..sep];
+                        var rightSlice = lines[(sep + 1)..end];
+                        if (string.Equals(choice, "Left", StringComparison.OrdinalIgnoreCase))
+                            output.AddRange(leftSlice);
+                        else if (string.Equals(choice, "Right", StringComparison.OrdinalIgnoreCase))
+                            output.AddRange(rightSlice);
+                        else
+                        {
+                            output.AddRange(leftSlice);
+                            output.AddRange(rightSlice);
+                        }
+                    }
+                    else
+                    {
+                        for (var k = i; k <= end; k++) output.Add(lines[k]);
+                    }
+                    current++;
+                    i = end + 1;
+                    continue;
+                }
+            }
+            output.Add(lines[i++]);
+        }
+        return string.Join("\n", output);
+    }
+
     private sealed record BaseEditMap(List<string>[] Insertions, (bool Changed, string? NewText)[] LineReplacements);
 
     private static BaseEditMap BuildBaseMap(string[] baseLines, string[] targetLines)

@@ -71,15 +71,32 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
     [ObservableProperty] private string _customRuleThreshold = "0";
     [ObservableProperty] private string _customRuleText = "Over";
     [ObservableProperty] private int _pivotGroupColumn;
+    [ObservableProperty] private int _pivotValueColumn = 1;
+    [ObservableProperty] private int _secondarySortColumn = 1;
     [ObservableProperty] private string _goalSeekTarget = "1000";
     [ObservableProperty] private string _goalSeekChangingCell = "B2";
     [ObservableProperty] private string _newRangeName = "TaxRate";
     [ObservableProperty] private string _activeCellNote = string.Empty;
-    [ObservableProperty] private string _auditTraceText = string.Empty;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasAuditTrace))]
+    private string _auditTraceText = string.Empty;
 
-    private readonly Dictionary<int, HashSet<string>> _columnFilters = [];
+    private readonly Dictionary<int, Dictionary<int, HashSet<string>>> _sheetColumnFilters = [];
+    private CellRange? _lastCopiedRange;
+    private Dictionary<(int dRow, int dCol), (string Raw, string Formatted)>? _internalClipboard;
     private List<CellAddress> _findMatches = [];
     private int _findIndex = -1;
+
+    private Dictionary<int, HashSet<string>> CurrentSheetFilters
+    {
+        get
+        {
+            var idx = _session.ActiveSheetIndex;
+            if (!_sheetColumnFilters.TryGetValue(idx, out var map))
+                _sheetColumnFilters[idx] = map = [];
+            return map;
+        }
+    }
 
     private static readonly Color[] SeriesColors =
     [
@@ -119,6 +136,8 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
     public bool ShowFormulaSuggestions => FormulaSuggestions.Count > 0;
     public bool HasFormulaHint => !string.IsNullOrEmpty(FormulaHintText);
     public bool HasActiveValidation => ActiveValidationOptions.Count > 0;
+    public bool HasAuditTrace => !string.IsNullOrEmpty(AuditTraceText);
+    public static IReadOnlyList<int> ColumnIndexOptions { get; } = [0, 1, 2, 3, 4, 5, 6, 7];
     public SheetModel Model => _session.Model;
     public string SelectedAddressLabel => _selection.Start == _selection.End
         ? SelectedCell.ToA1()
@@ -302,7 +321,7 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
             var txt = Model.GetFormattedValue(new CellAddress(r, col)).Trim();
             if (!string.IsNullOrEmpty(txt)) seen.Add(txt);
         }
-        _columnFilters.TryGetValue(col, out var allowed);
+        CurrentSheetFilters.TryGetValue(col, out var allowed);
         FilterOptions.Clear();
         foreach (var v in seen)
             FilterOptions.Add(new SheetFilterOptionItem(v, allowed is null || allowed.Contains(v)));
@@ -314,22 +333,23 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
         var col = SelectedCell.Column;
         var chosen = FilterOptions.Where(o => o.IsChecked).Select(o => o.Value).ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (chosen.Count == FilterOptions.Count)
-            _columnFilters.Remove(col);
+            CurrentSheetFilters.Remove(col);
         else
-            _columnFilters[col] = chosen;
+            CurrentSheetFilters[col] = chosen;
         RecomputeHiddenRows();
     }
 
     [RelayCommand]
     public void ClearAllFilters()
     {
-        _columnFilters.Clear();
+        CurrentSheetFilters.Clear();
         RecomputeHiddenRows();
     }
 
     private void RecomputeHiddenRows()
     {
-        if (_columnFilters.Count == 0)
+        var filters = CurrentSheetFilters;
+        if (filters.Count == 0)
         {
             HiddenRows = null;
             IsFilterActive = false;
@@ -340,7 +360,7 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
         var (maxRow, _) = Model.GetUsedBounds();
         for (var r = 1; r <= maxRow; r++)
         {
-            foreach (var (col, allowed) in _columnFilters)
+            foreach (var (col, allowed) in filters)
             {
                 var txt = Model.GetFormattedValue(new CellAddress(r, col)).Trim();
                 if (!string.IsNullOrEmpty(txt) && !allowed.Contains(txt))
@@ -381,7 +401,7 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
             ? parsed
             : PivotAggregation.Sum;
         var groupCol = Math.Max(0, PivotGroupColumn);
-        var valueCol = SelectedCell.Column != groupCol ? SelectedCell.Column : (groupCol == 0 ? 1 : 0);
+        var valueCol = PivotValueColumn >= 0 && PivotValueColumn != groupCol ? PivotValueColumn : (groupCol == 0 ? 1 : 0);
         var pivot = PivotSummaryEngine.BuildPivot(Model, groupCol, valueCol, agg);
         _session.AddSheetModel(pivot);
         OnPropertyChanged(nameof(Model));
@@ -398,6 +418,19 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
 
     public void CommitCellEdit(CellAddress address, string rawInput)
     {
+        // Enforce Data Validation list when defined on cell
+        var allowed = Model.GetValidationOptions(address);
+        if (allowed is { Count: > 0 } && !string.IsNullOrWhiteSpace(rawInput) && !rawInput.TrimStart().StartsWith('='))
+        {
+            if (!allowed.Any(opt => string.Equals(opt, rawInput.Trim(), StringComparison.OrdinalIgnoreCase)))
+            {
+                TelemetryText = $"Invalid value for {address.ToA1()} — allowed: {string.Join(", ", allowed)}";
+                if (address == SelectedCell)
+                    FormulaText = _session.Model.GetRaw(address);
+                return;
+            }
+        }
+
         _session.SetCell(address, rawInput);
         if (address == SelectedCell)
             FormulaText = _session.Model.GetRaw(address);
@@ -461,6 +494,7 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
 
     [RelayCommand] public void SortAsc() => _session.SortColumn(SelectedCell.Column, ascending: true);
     [RelayCommand] public void SortDesc() => _session.SortColumn(SelectedCell.Column, ascending: false);
+    [RelayCommand] public void SortMultiColumn() => _session.SortMultiColumn(SelectedCell.Column, true, SecondarySortColumn, true);
 
     [RelayCommand] public void InsertRow() => _session.InsertRow(SelectedCell.Row);
     [RelayCommand] public void DeleteRow() => _session.DeleteRow(SelectedCell.Row);
@@ -675,6 +709,7 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
         _session.Model.RecalculateAll();
         RenameSheetInput = _session.Model.Name;
         OnPropertyChanged(nameof(Model));
+        RecomputeHiddenRows();
         SelectCell(new CellAddress(0, 0));
     }
 
@@ -691,6 +726,8 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
         var r1 = Math.Max(_selection.Start.Row, _selection.End.Row);
         var c0 = Math.Min(_selection.Start.Column, _selection.End.Column);
         var c1 = Math.Max(_selection.Start.Column, _selection.End.Column);
+        _lastCopiedRange = new CellRange(new CellAddress(r0, c0), new CellAddress(r1, c1));
+        _internalClipboard = new Dictionary<(int, int), (string, string)>();
         var sb = new StringBuilder();
         for (var r = r0; r <= r1; r++)
         {
@@ -698,7 +735,11 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
             for (var c = c0; c <= c1; c++)
             {
                 if (c > c0) sb.Append('\t');
-                sb.Append(Model.GetFormattedValue(new CellAddress(r, c)));
+                var addr = new CellAddress(r, c);
+                var raw = Model.GetRaw(addr);
+                var fmt = Model.GetFormattedValue(addr);
+                _internalClipboard[(r - r0, c - c0)] = (raw, fmt);
+                sb.Append(raw.StartsWith('=') ? raw : fmt);
             }
         }
         return sb.ToString();
@@ -709,6 +750,8 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
         if (string.IsNullOrEmpty(tsv)) return;
         var lines = tsv.Replace("\r\n", "\n", StringComparison.Ordinal).TrimEnd('\n').Split('\n');
         var updates = new Dictionary<CellAddress, string>();
+        var rowShift = _lastCopiedRange is { } cr ? SelectedCell.Row - cr.Start.Row : 0;
+        var colShift = _lastCopiedRange is { } cc ? SelectedCell.Column - cc.Start.Column : 0;
         for (var dr = 0; dr < lines.Length; dr++)
         {
             var cols = lines[dr].Split('\t');
@@ -716,11 +759,36 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
             {
                 var r = SelectedCell.Row + dr;
                 var c = SelectedCell.Column + dc;
-                updates[new CellAddress(r, c)] = cols[dc];
+                var raw = cols[dc];
+                if (raw.StartsWith('=') && _lastCopiedRange.HasValue)
+                    raw = SheetDataTools.ShiftFormulaForFill(raw, rowShift, colShift);
+                updates[new CellAddress(r, c)] = raw;
             }
         }
         if (updates.Count > 0)
             _session.SetCellsBatch("Paste Cells", updates);
+    }
+
+    [RelayCommand]
+    public void PasteSpecialValues()
+    {
+        if (_internalClipboard is null || _internalClipboard.Count == 0) { TelemetryText = "Copy cells first (Ctrl+C)"; return; }
+        var updates = new Dictionary<CellAddress, string>();
+        foreach (var ((dr, dc), (_, fmt)) in _internalClipboard)
+            updates[new CellAddress(SelectedCell.Row + dr, SelectedCell.Column + dc)] = fmt;
+        _session.SetCellsBatch("Paste Values", updates);
+        TelemetryText = $"Pasted {updates.Count} evaluated value(s)";
+    }
+
+    [RelayCommand]
+    public void PasteSpecialTranspose()
+    {
+        if (_internalClipboard is null || _internalClipboard.Count == 0) { TelemetryText = "Copy cells first (Ctrl+C)"; return; }
+        var updates = new Dictionary<CellAddress, string>();
+        foreach (var ((dr, dc), (raw, fmt)) in _internalClipboard)
+            updates[new CellAddress(SelectedCell.Row + dc, SelectedCell.Column + dr)] = raw.StartsWith('=') ? fmt : raw;
+        _session.SetCellsBatch("Paste Transposed", updates);
+        TelemetryText = $"Transposed {updates.Count} cell(s)";
     }
 
     [RelayCommand]
@@ -834,13 +902,12 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
     [RelayCommand]
     public void FormatAsTable()
     {
-        var count = SheetDataTools.FormatAsTable(Model, _selection, addTotalRow: true);
+        var count = _session.FormatAsTable(_selection, addTotalRow: true);
         if (count == 0)
         {
             TelemetryText = "Select a multi-row range (header + data) to Format as Table";
             return;
         }
-        GridVersion++;
         TelemetryText = $"Formatted table with banded rows & Total Row ({count} cells)";
     }
 
@@ -853,8 +920,7 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
             TelemetryText = "Goal Seek: enter numeric target & valid changing cell (e.g. B2)";
             return;
         }
-        var res = SheetDataTools.GoalSeek(Model, SelectedCell, target, changing);
-        GridVersion++;
+        var res = _session.RunGoalSeek(SelectedCell, target, changing);
         TelemetryText = res.Converged
             ? string.Create(CultureInfo.InvariantCulture, $"Goal Seek converged in {res.Iterations} iters: {changing.ToA1()} = {res.Solution:0.####}")
             : $"Goal Seek did not converge on {SelectedCell.ToA1()}";
@@ -864,20 +930,21 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
     public void AddNamedRange()
     {
         if (string.IsNullOrWhiteSpace(NewRangeName)) return;
-        Model.SetNamedRange(NewRangeName.Trim(), SelectedAddressLabel);
-        GridVersion++;
+        _session.SetNamedRange(NewRangeName.Trim(), SelectedAddressLabel);
         TelemetryText = $"Named '{NewRangeName.Trim()}' → {SelectedAddressLabel}";
     }
 
     [RelayCommand]
     public void SaveCellNote()
     {
-        Model.SetNote(SelectedCell, ActiveCellNote);
-        GridVersion++;
+        _session.SetCellNote(SelectedCell, ActiveCellNote);
         TelemetryText = string.IsNullOrWhiteSpace(ActiveCellNote)
             ? $"Cleared note on {SelectedCell.ToA1()}"
             : $"Saved note on {SelectedCell.ToA1()}";
     }
+
+    [RelayCommand]
+    public void ClearAuditTrace() => AuditTraceText = string.Empty;
 
     [RelayCommand]
     public void TraceFormulaAudit()

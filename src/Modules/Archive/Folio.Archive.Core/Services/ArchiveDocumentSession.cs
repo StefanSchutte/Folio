@@ -51,14 +51,17 @@ public sealed class ArchiveDocumentSession : IDocumentSession
         StateChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    public Task<int> ExtractAllAsync(string destinationFolder, CancellationToken ct = default)
-        => Task.Run(() => ArchiveService.ExtractAll(FilePath, destinationFolder), ct);
+    public Task<int> ExtractAllAsync(string destinationFolder, ExtractConflictPolicy policy = ExtractConflictPolicy.Overwrite, CancellationToken ct = default)
+        => Task.Run(() => ArchiveService.ExtractAll(FilePath, destinationFolder, policy), ct);
 
     public Task ExtractEntryAsync(ArchiveEntryInfo entry, string destinationFile, CancellationToken ct = default)
         => Task.Run(() => ArchiveService.ExtractEntryToFile(FilePath, entry.FullName, destinationFile), ct);
 
-    public Task<int> ExtractEntriesAsync(IReadOnlyList<ArchiveEntryInfo> entries, string destinationFolder, CancellationToken ct = default)
-        => Task.Run(() => ArchiveService.ExtractEntries(FilePath, entries, destinationFolder), ct);
+    public Task<int> ExtractEntriesAsync(IReadOnlyList<ArchiveEntryInfo> entries, string destinationFolder, ExtractConflictPolicy policy = ExtractConflictPolicy.Overwrite, CancellationToken ct = default)
+        => Task.Run(() => ArchiveService.ExtractEntries(FilePath, entries, destinationFolder, policy), ct);
+
+    public Task<IReadOnlyList<ArchiveContentMatch>> SearchContentAsync(string query, CancellationToken ct = default)
+        => Task.Run(() => ArchiveService.SearchTextInArchive(FilePath, query), ct);
 
     public Task<string> ExtractEntryForPreviewAsync(ArchiveEntryInfo entry, CancellationToken ct = default)
     {
@@ -119,6 +122,24 @@ public sealed class ArchiveDocumentSession : IDocumentSession
         if (!CanModify) throw new InvalidOperationException("Only .zip archives support adding files.");
         await Task.Run(() => ArchiveService.AddFileToZip(FilePath, sourceFilePath, folderPrefix, level), ct);
         Reload();
+    }
+
+    public async Task AddFolderAsync(string sourceFolderPath, string folderPrefix, CompressionLevel level = CompressionLevel.Optimal, CancellationToken ct = default)
+    {
+        if (!CanModify) throw new InvalidOperationException("Only .zip archives support adding folders.");
+        await Task.Run(() => ArchiveService.AddFolderToZip(FilePath, sourceFolderPath, folderPrefix, level), ct);
+        Reload();
+    }
+
+    public async Task<int> DeleteDuplicateEntriesAsync(CancellationToken ct = default)
+    {
+        if (!CanModify) throw new InvalidOperationException("Only .zip archives support deleting duplicates.");
+        var groups = await Task.Run(() => ArchiveVaultCrypto.FindDuplicateEntries(FilePath), ct);
+        var toDelete = groups.SelectMany(g => g.EntryPaths.Skip(1)).Select(p => (p, false)).ToList();
+        if (toDelete.Count == 0) return 0;
+        await Task.Run(() => ArchiveService.DeleteEntriesFromZip(FilePath, toDelete), ct);
+        Reload();
+        return toDelete.Count;
     }
 
     public async Task CreateFolderAsync(string parentPrefix, string folderName, CancellationToken ct = default)
@@ -190,7 +211,7 @@ public sealed class ArchiveDocumentSession : IDocumentSession
 public sealed class ArchiveDocumentModule : IDocumentModule
 {
     public const string Id = "folio.archive";
-    private static readonly string[] Extensions = [".zip", ".tar", ".tgz", ".gz"];
+    private static readonly string[] Extensions = [".zip", ".tar", ".tgz", ".gz", ".fvault"];
 
     public string ModuleId => Id;
     public string DisplayName => "Archive";

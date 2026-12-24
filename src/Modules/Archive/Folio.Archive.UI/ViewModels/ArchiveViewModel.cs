@@ -23,6 +23,13 @@ public sealed partial class ArchiveViewModel : ObservableObject, ISessionCommand
     private readonly List<ArchiveEntryInfo> _selectedEntries = [];
 
     public static IReadOnlyList<string> CompressionLevelOptions { get; } = ["Optimal", "Smallest", "Fastest", "Store"];
+    public static IReadOnlyList<string> ConflictPolicyOptions { get; } = ["Overwrite", "Skip", "AutoSubfolder"];
+
+    [ObservableProperty]
+    private string _selectedConflictPolicy = "Overwrite";
+
+    [ObservableProperty]
+    private string _contentSearchQuery = string.Empty;
 
     [ObservableProperty]
     private string _currentFolder = string.Empty;
@@ -96,6 +103,12 @@ public sealed partial class ArchiveViewModel : ObservableObject, ISessionCommand
         _session.EntriesChanged += OnEntriesChanged;
         _session.EntryAutoRepacked += OnEntryAutoRepacked;
         try { _zipComment = ArchiveVaultCrypto.ReadZipComment(_session.FilePath); } catch { }
+        if (_session.Kind == ArchiveKind.Vault)
+        {
+            StatusNote = "Encrypted AES-256-GCM Vault (.fvault) — enter your passphrase in Tools → Decrypt to unlock.";
+            PreviewTitle = _session.Title;
+            PreviewText = "This archive is encrypted with AES-256-GCM.\nOpen Tools → Enter Vault Passphrase → Click Decrypt to restore and open the archive.";
+        }
         RefreshView();
     }
 
@@ -471,23 +484,82 @@ public sealed partial class ArchiveViewModel : ObservableObject, ISessionCommand
         }
     }
 
+    private ExtractConflictPolicy ResolveConflictPolicy() => SelectedConflictPolicy switch
+    {
+        "Skip" => ExtractConflictPolicy.Skip,
+        "AutoSubfolder" => ExtractConflictPolicy.AutoSubfolder,
+        _ => ExtractConflictPolicy.Overwrite
+    };
+
+    [RelayCommand]
+    public async Task SearchInsideArchiveAsync()
+    {
+        var q = ContentSearchQuery?.Trim();
+        if (string.IsNullOrWhiteSpace(q)) return;
+        StatusNote = $"Searching inside archive entries for \"{q}\"...";
+        try
+        {
+            var matches = await _session.SearchContentAsync(q);
+            var sb = new StringBuilder();
+            if (matches.Count == 0)
+            {
+                sb.AppendLine(CultureInfo.InvariantCulture, $"No text matches found for \"{q}\".");
+                StatusNote = $"Content search: 0 matches for \"{q}\"";
+            }
+            else
+            {
+                sb.AppendLine(CultureInfo.InvariantCulture, $"Found {matches.Count} match(es) for \"{q}\":");
+                sb.AppendLine();
+                foreach (var m in matches)
+                    sb.AppendLine(CultureInfo.InvariantCulture, $"{m.EntryFullName}:{m.LineNumber}  {m.LinePreview}");
+                StatusNote = string.Create(CultureInfo.InvariantCulture, $"Content search: {matches.Count} match(es) for \"{q}\"");
+            }
+            PreviewTitle = $"Grep: {q}";
+            PreviewText = sb.ToString();
+            IsPreviewOpen = true;
+        }
+        catch (Exception ex) { StatusNote = $"Content search failed: {ex.Message}"; }
+    }
+
+    [RelayCommand]
+    public async Task DeleteDuplicatesAsync()
+    {
+        if (!CanModify) return;
+        try
+        {
+            var removed = await _session.DeleteDuplicateEntriesAsync();
+            StatusNote = removed == 0
+                ? "No duplicate files to remove."
+                : string.Create(CultureInfo.InvariantCulture, $"Removed {removed} duplicate file(s) from archive.");
+        }
+        catch (Exception ex) { StatusNote = $"Delete duplicates failed: {ex.Message}"; }
+    }
+
     public async Task AddDroppedFilesAsync(IReadOnlyList<string> paths)
     {
         if (!CanModify || paths.Count == 0) return;
-        var added = 0;
+        var addedFiles = 0;
+        var addedFolders = 0;
         var lvl = ResolveCompressionLevel();
         foreach (var p in paths)
         {
-            if (!File.Exists(p)) continue;
             try
             {
-                await _session.AddFileAsync(p, CurrentFolder, lvl);
-                added++;
+                if (Directory.Exists(p))
+                {
+                    await _session.AddFolderAsync(p, CurrentFolder, lvl);
+                    addedFolders++;
+                }
+                else if (File.Exists(p))
+                {
+                    await _session.AddFileAsync(p, CurrentFolder, lvl);
+                    addedFiles++;
+                }
             }
             catch { /* continue */ }
         }
-        if (added > 0)
-            StatusNote = string.Create(CultureInfo.InvariantCulture, $"Added {added} dropped file(s) to archive");
+        if (addedFiles > 0 || addedFolders > 0)
+            StatusNote = string.Create(CultureInfo.InvariantCulture, $"Added {addedFiles} file(s) and {addedFolders} folder(s) to archive");
     }
 
     private void RefreshView()
@@ -605,8 +677,8 @@ public sealed partial class ArchiveViewModel : ObservableObject, ISessionCommand
         if (string.IsNullOrWhiteSpace(folder)) return;
         try
         {
-            var count = await _session.ExtractAllAsync(folder);
-            StatusNote = string.Create(CultureInfo.InvariantCulture, $"Extracted {count} files to {folder}");
+            var count = await _session.ExtractAllAsync(folder, ResolveConflictPolicy());
+            StatusNote = string.Create(CultureInfo.InvariantCulture, $"Extracted {count} files ({SelectedConflictPolicy}) to {folder}");
         }
         catch (Exception ex)
         {
@@ -643,8 +715,8 @@ public sealed partial class ArchiveViewModel : ObservableObject, ISessionCommand
         if (string.IsNullOrWhiteSpace(folder)) return;
         try
         {
-            var count = await _session.ExtractEntriesAsync(targets, folder);
-            StatusNote = string.Create(CultureInfo.InvariantCulture, $"Extracted {count} selected file(s) to {folder}");
+            var count = await _session.ExtractEntriesAsync(targets, folder, ResolveConflictPolicy());
+            StatusNote = string.Create(CultureInfo.InvariantCulture, $"Extracted {count} selected file(s) ({SelectedConflictPolicy}) to {folder}");
         }
         catch (Exception ex)
         {

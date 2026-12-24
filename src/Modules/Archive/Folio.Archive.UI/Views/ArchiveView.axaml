@@ -4,7 +4,9 @@
              xmlns:models="using:Folio.Archive.Core.Models"
              xmlns:uiControls="using:Folio.UI.Controls"
              x:Class="Folio.Archive.UI.Views.ArchiveView"
-             x:DataType="vm:ArchiveViewModel">
+             x:DataType="vm:ArchiveViewModel"
+             Focusable="True"
+             KeyDown="OnViewKeyDown">
   <Grid RowDefinitions="40,1,34,1,*,1,28">
     <!-- Row 0: Archive Toolbar -->
     <Border Grid.Row="0" Background="{DynamicResource FolioChromeBg}" Padding="12,0">
@@ -60,15 +62,32 @@
             <TextBlock Text="Tools" FontSize="11" />
             <Button.Flyout>
               <Flyout Placement="BottomEdgeAlignedLeft" FlyoutPresenterClasses="folio-popover">
-                <StackPanel Width="240" Spacing="5">
-                  <TextBlock Text="COMPRESSION LEVEL" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
-                  <ComboBox ItemsSource="{x:Static vm:ArchiveViewModel.CompressionLevelOptions}"
-                            SelectedItem="{Binding SelectedCompressionLevel}" HorizontalAlignment="Stretch" MinHeight="26" FontSize="11" />
+                <StackPanel Width="254" Spacing="5">
+                  <TextBlock Text="COMPRESSION &amp; EXTRACT POLICY" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+                  <Grid ColumnDefinitions="*,*" ColumnSpacing="4">
+                    <ComboBox Grid.Column="0" ItemsSource="{x:Static vm:ArchiveViewModel.CompressionLevelOptions}"
+                              SelectedItem="{Binding SelectedCompressionLevel}" HorizontalAlignment="Stretch" MinHeight="26" FontSize="11" ToolTip.Tip="Compression Level" />
+                    <ComboBox Grid.Column="1" ItemsSource="{x:Static vm:ArchiveViewModel.ConflictPolicyOptions}"
+                              SelectedItem="{Binding SelectedConflictPolicy}" HorizontalAlignment="Stretch" MinHeight="26" FontSize="11" ToolTip.Tip="Extract Conflict Policy" />
+                  </Grid>
+                  <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" Margin="0,2" />
+                  <TextBlock Text="SEARCH INSIDE FILES (GREP)" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
+                    <TextBox Grid.Column="0" Classes="compact" Text="{Binding ContentSearchQuery}" Watermark="Search text inside archive..." HorizontalContentAlignment="Left" />
+                    <Button Grid.Column="1" Classes="toolbar" Content="Grep" Command="{Binding SearchInsideArchiveCommand}" FontSize="10.5" Padding="7,3" />
+                  </Grid>
                   <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" Margin="0,2" />
                   <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding PackFolderCommand}" Content="Pack Folder → .zip / .tar.gz…" FontSize="11.5" />
                   <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding CreateEmptyZipCommand}" Content="Create New Blank .zip…" FontSize="11.5" />
-                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding ConvertArchiveCommand}" CommandParameter=".tar.gz" Content="Convert Archive → .tar.gz…" FontSize="11.5" />
-                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding FindDuplicatesCommand}" Content="Find Duplicate Files (SHA-256)" FontSize="11.5" />
+                  <UniformGrid Columns="3">
+                    <Button Classes="toolbar" Command="{Binding ConvertArchiveCommand}" CommandParameter=".zip" Content="→ .zip" FontSize="10.5" Margin="0,0,2,0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                    <Button Classes="toolbar" Command="{Binding ConvertArchiveCommand}" CommandParameter=".tar" Content="→ .tar" FontSize="10.5" Margin="1,0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                    <Button Classes="toolbar" Command="{Binding ConvertArchiveCommand}" CommandParameter=".tar.gz" Content="→ .tar.gz" FontSize="10.5" Margin="2,0,0,0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  </UniformGrid>
+                  <UniformGrid Columns="2">
+                    <Button Classes="toolbar" Command="{Binding FindDuplicatesCommand}" Content="Find Dupes" FontSize="10.5" Margin="0,0,2,0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                    <Button Classes="toolbar danger" IsEnabled="{Binding CanModify}" Command="{Binding DeleteDuplicatesCommand}" Content="Dedup ZIP" FontSize="10.5" Margin="2,0,0,0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" ToolTip.Tip="Delete Duplicate Entries (Keep First Copy)" />
+                  </UniformGrid>
                   <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" Margin="0,2" />
                   <TextBlock Text="AES-256-GCM ENCRYPTED VAULT (.FVAULT)" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
                   <TextBox Classes="compact" PasswordChar="•" Text="{Binding VaultPassword}" Watermark="Vault passphrase..." HorizontalContentAlignment="Left" />
@@ -77,11 +96,12 @@
                     <Button Classes="toolbar" Content="Decrypt…" Command="{Binding DecryptVaultCommand}" FontSize="11" Margin="2,0,0,0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
                   </UniformGrid>
                   <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" Margin="0,2" />
-                  <TextBlock Text="MULTI-VOLUME SPLIT / REJOIN" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
-                  <UniformGrid Columns="2">
-                    <Button Classes="toolbar" Content="Split (.001)" Command="{Binding SplitArchiveCommand}" FontSize="11" Margin="0,0,2,0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-                    <Button Classes="toolbar" Content="Rejoin…" Command="{Binding RejoinVolumesCommand}" FontSize="11" Margin="2,0,0,0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-                  </UniformGrid>
+                  <TextBlock Text="MULTI-VOLUME SPLIT / REJOIN (MB)" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+                  <Grid ColumnDefinitions="78,*,*" ColumnSpacing="4">
+                    <NumericUpDown Grid.Column="0" Minimum="1" Maximum="4096" Value="{Binding SplitChunkMb}" FormatString="0" MinHeight="26" FontSize="11" ToolTip.Tip="Split Chunk Size in MB" />
+                    <Button Grid.Column="1" Classes="toolbar" Content="Split" Command="{Binding SplitArchiveCommand}" FontSize="11" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                    <Button Grid.Column="2" Classes="toolbar" Content="Rejoin…" Command="{Binding RejoinVolumesCommand}" FontSize="11" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  </Grid>
                   <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" Margin="0,2" IsVisible="{Binding CanModify}" />
                   <TextBlock Text="ZIP ARCHIVE COMMENT" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" IsVisible="{Binding CanModify}" />
                   <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4" IsVisible="{Binding CanModify}">

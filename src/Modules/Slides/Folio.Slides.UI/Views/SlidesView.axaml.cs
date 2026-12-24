@@ -1,9 +1,13 @@
+using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Folio.Slides.Core.Models;
+using Folio.Slides.UI.Controls;
 using Folio.Slides.UI.ViewModels;
 
 namespace Folio.Slides.UI.Views;
@@ -22,6 +26,7 @@ public partial class SlidesView : UserControl
         DetachedFromVisualTree += (_, _) => UnwireVm();
         StageCanvas.ElementSelected += (_, sel) => ViewModel?.SelectElement(sel.Element, sel.Additive);
         StageCanvas.ElementTransformCommitted += (_, t) => ViewModel?.CommitElementTransform(t.Element, t.X, t.Y, t.W, t.H, t.Rotation);
+        StageCanvas.MultiElementsMoved += (_, moves) => ViewModel?.CommitMultiElementMove(moves);
         StageCanvas.ElementEditRequested += OnElementEditRequested;
         StageCanvas.TableCellEditRequested += OnTableCellEditRequested;
     }
@@ -39,12 +44,14 @@ public partial class SlidesView : UserControl
         if (vm is null || ReferenceEquals(_wiredVm, vm)) return;
         _wiredVm = vm;
         _wiredVm.PresentRequested += OnPresentRequested;
+        _wiredVm.ExportSlidesPngRequested += OnExportSlidesPngRequested;
     }
 
     private void UnwireVm()
     {
         if (_wiredVm is null) return;
         _wiredVm.PresentRequested -= OnPresentRequested;
+        _wiredVm.ExportSlidesPngRequested -= OnExportSlidesPngRequested;
         _wiredVm = null;
     }
 
@@ -58,10 +65,30 @@ public partial class SlidesView : UserControl
     private void OnInspectorTextLostFocus(object? sender, RoutedEventArgs e)
         => ViewModel?.CommitInspectorText();
 
+    private void OnSliderCaptureLost(object? sender, PointerCaptureLostEventArgs e)
+        => ViewModel?.CommitSliderEdits();
+
+    private void OnSliderLostFocus(object? sender, RoutedEventArgs e)
+        => ViewModel?.CommitSliderEdits();
+
+    private void StyleInlineTextBoxForActiveSlide()
+    {
+        var isLight = false;
+        var bgHex = ViewModel?.ActiveSlide?.BackgroundHex;
+        if (!string.IsNullOrWhiteSpace(bgHex) && Color.TryParse(bgHex, out var c))
+        {
+            var luma = 0.299 * c.R + 0.587 * c.G + 0.114 * c.B;
+            isLight = luma > 165;
+        }
+        InlineTextBox.Background = new SolidColorBrush(Color.Parse(isLight ? "#F2F8FAFC" : "#EE0F172A"));
+        InlineTextBox.Foreground = new SolidColorBrush(Color.Parse(isLight ? "#0F172A" : "#F8FAFC"));
+    }
+
     private void OnElementEditRequested(object? sender, (SlideElement Element, Rect ScreenRect) args)
     {
         _editingElement = args.Element;
         _editingTableCell = null;
+        StyleInlineTextBoxForActiveSlide();
         Canvas.SetLeft(InlineTextBox, args.ScreenRect.X);
         Canvas.SetTop(InlineTextBox, args.ScreenRect.Y);
         InlineTextBox.Width = Math.Max(140, args.ScreenRect.Width);
@@ -80,6 +107,7 @@ public partial class SlidesView : UserControl
     {
         _editingElement = args.Element;
         _editingTableCell = (args.Row, args.Col);
+        StyleInlineTextBoxForActiveSlide();
         Canvas.SetLeft(InlineTextBox, args.CellRect.X);
         Canvas.SetTop(InlineTextBox, args.CellRect.Y);
         InlineTextBox.Width = Math.Max(90, args.CellRect.Width);
@@ -194,6 +222,40 @@ public partial class SlidesView : UserControl
         };
         snapshot.Slides.AddRange(ViewModel.Deck.Slides.Select(s => s.Clone()));
         var presenter = new PresenterWindow(snapshot, ViewModel.ActiveSlideIndex);
+        var vmRef = ViewModel;
+        presenter.RehearsalTimingsRecorded += timings => Dispatcher.UIThread.Post(() => vmRef.ApplyRehearsalTimings(timings));
         presenter.Show();
+    }
+
+    private void OnExportSlidesPngRequested(object? sender, string basePngPath)
+    {
+        if (ViewModel is null) return;
+        var deck = ViewModel.Deck;
+        var dir = Path.GetDirectoryName(basePngPath) ?? ".";
+        Directory.CreateDirectory(dir);
+        var stem = Path.GetFileNameWithoutExtension(basePngPath);
+
+        for (var i = 0; i < deck.Slides.Count; i++)
+        {
+            var canvas = new SlideCanvasControl
+            {
+                Width = 1920,
+                Height = 1080,
+                Slide = deck.Slides[i],
+                FooterText = deck.FooterText,
+                SlideNumberLabel = deck.ShowSlideNumbers
+                    ? string.Create(CultureInfo.InvariantCulture, $"{i + 1} / {deck.Slides.Count}")
+                    : null,
+                IsInteractive = false
+            };
+            canvas.Measure(new Size(1920, 1080));
+            canvas.Arrange(new Rect(0, 0, 1920, 1080));
+            using var rtb = new RenderTargetBitmap(new PixelSize(1920, 1080), new Vector(96, 96));
+            rtb.Render(canvas);
+            var outPath = deck.Slides.Count == 1
+                ? basePngPath
+                : Path.Combine(dir, string.Create(CultureInfo.InvariantCulture, $"{stem}_{i + 1:D2}.png"));
+            rtb.Save(outPath);
+        }
     }
 }

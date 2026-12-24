@@ -49,7 +49,7 @@ public sealed class SuiteIntegrationTests : IDisposable
         var modules = sp.GetRequiredService<IModuleRegistry>();
         Assert.Equal(8, modules.Modules.Count);
         Assert.Equal(
-            [".bmp", ".csv", ".diff", ".docx", ".fbook", ".fsheet", ".gif", ".gz", ".jpeg", ".jpg", ".md", ".patch", ".pdf", ".png", ".pptx", ".tar", ".tgz", ".txt", ".webp", ".xlsx", ".zip"],
+            [".bmp", ".csv", ".diff", ".docx", ".fbook", ".fsheet", ".fvault", ".gif", ".gz", ".jpeg", ".jpg", ".md", ".patch", ".pdf", ".png", ".pptx", ".tar", ".tgz", ".txt", ".webp", ".xlsx", ".zip"],
             modules.GetAllSupportedExtensions());
         Assert.Equal("PDF", modules.FindById("folio.pdf")!.DisplayName);
         Assert.Equal("Sheets", modules.FindById("folio.sheets")!.DisplayName);

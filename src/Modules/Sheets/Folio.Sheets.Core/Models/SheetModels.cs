@@ -160,6 +160,9 @@ public readonly record struct CellValue
         return fmt switch
         {
             "currency" => "$" + n.ToString(dp.HasValue ? "#,##0" + (dp > 0 ? "." + new string('0', dp.Value) : "") : "#,##0.00", CultureInfo.InvariantCulture),
+            "currency_eur" => "€" + n.ToString(dp.HasValue ? "#,##0" + (dp > 0 ? "." + new string('0', dp.Value) : "") : "#,##0.00", CultureInfo.InvariantCulture),
+            "currency_gbp" => "£" + n.ToString(dp.HasValue ? "#,##0" + (dp > 0 ? "." + new string('0', dp.Value) : "") : "#,##0.00", CultureInfo.InvariantCulture),
+            "currency_jpy" => "¥" + n.ToString(dp.HasValue ? "#,##0" + (dp > 0 ? "." + new string('0', dp.Value) : "") : "#,##0", CultureInfo.InvariantCulture),
             "percent" => (n * 100.0).ToString(dp.HasValue ? "0" + (dp > 0 ? "." + new string('0', dp.Value) : "") : "0.0", CultureInfo.InvariantCulture) + "%",
             "decimal" => n.ToString(dp.HasValue ? "0" + (dp > 0 ? "." + new string('0', dp.Value) : "") : "0.00", CultureInfo.InvariantCulture),
             "comma" => n.ToString(dp.HasValue ? "#,##0" + (dp > 0 ? "." + new string('0', dp.Value) : "") : "#,##0", CultureInfo.InvariantCulture),

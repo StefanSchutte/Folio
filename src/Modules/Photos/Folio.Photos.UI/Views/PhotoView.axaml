@@ -53,8 +53,18 @@
           <Button Classes="toolbar" Command="{Binding AutoEnhanceCommand}" Padding="7,4" ToolTip.Tip="Auto-Enhance Exposure, Contrast &amp; Crispness">
             <TextBlock Text="Auto" FontSize="11.5" FontWeight="SemiBold" />
           </Button>
-          <Button Classes="toolbar" Command="{Binding CaptureScreenCommand}" Padding="7,4" ToolTip.Tip="1-Click Capture Primary Screen into Markup Editor">
+          <Button Classes="toolbar" Padding="7,4" ToolTip.Tip="Capture Primary Screen (Instant or Delayed)">
             <TextBlock Text="Capture" FontSize="11" />
+            <Button.Flyout>
+              <Flyout Placement="BottomEdgeAlignedLeft" FlyoutPresenterClasses="folio-popover">
+                <StackPanel Width="170" Spacing="2">
+                  <TextBlock Text="SCREEN CAPTURE" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Margin="4,0,0,4" Foreground="{DynamicResource FolioTextMuted}" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding CaptureScreenCommand}" Content="Capture Now" FontSize="11.5" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding CaptureScreenDelayedCommand}" CommandParameter="3" Content="Capture in 3 seconds..." FontSize="11.5" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding CaptureScreenDelayedCommand}" CommandParameter="5" Content="Capture in 5 seconds..." FontSize="11.5" />
+                </StackPanel>
+              </Flyout>
+            </Button.Flyout>
           </Button>
           <Button Classes="toolbar" Classes.active="{Binding IsCompareMode}" Command="{Binding ToggleCompareCommand}" Padding="7,4" ToolTip.Tip="Before / After Split Compare">
             <StackPanel Orientation="Horizontal" Spacing="4">
@@ -69,14 +79,22 @@
             </StackPanel>
             <Button.Flyout>
               <Flyout Placement="BottomEdgeAlignedLeft" FlyoutPresenterClasses="folio-popover">
-                <StackPanel Width="230" Spacing="8">
+                <StackPanel Width="244" Spacing="8">
                   <TextBlock Text="SCREENSHOT MARKUP LAYER" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
                   <UniformGrid Columns="2">
                     <Button Classes="toolbar" Content="↗ Arrow" Command="{Binding SetMarkupToolCommand}" CommandParameter="Arrow" FontSize="11" Margin="0,0,2,2" />
                     <Button Classes="toolbar" Content="▭ Callout Box" Command="{Binding SetMarkupToolCommand}" CommandParameter="Rectangle" FontSize="11" Margin="2,0,0,2" />
-                    <Button Classes="toolbar" Content="① Step Badge" Command="{Binding SetMarkupToolCommand}" CommandParameter="StepBadge" FontSize="11" Margin="0,2,2,0" />
-                    <Button Classes="toolbar" Content="T Text Label" Command="{Binding SetMarkupToolCommand}" CommandParameter="Text" FontSize="11" Margin="2,2,0,0" />
+                    <Button Classes="toolbar" Content="◯ Ellipse" Command="{Binding SetMarkupToolCommand}" CommandParameter="Ellipse" FontSize="11" Margin="0,2,2,2" />
+                    <Button Classes="toolbar" Content="🖍 Highlighter" Command="{Binding SetMarkupToolCommand}" CommandParameter="Highlighter" FontSize="11" Margin="2,2,0,2" />
+                    <Button Classes="toolbar" Content="▦ Blur Box" Command="{Binding SetMarkupToolCommand}" CommandParameter="BlurBox" FontSize="11" Margin="0,2,2,2" />
+                    <Button Classes="toolbar" Content="① Step Badge" Command="{Binding SetMarkupToolCommand}" CommandParameter="StepBadge" FontSize="11" Margin="2,2,0,2" />
+                    <Button Classes="toolbar" Content="T Text Label" Command="{Binding SetMarkupToolCommand}" CommandParameter="Text" FontSize="11" Margin="0,2,2,0" />
+                    <Button Classes="toolbar" Content="Done" Command="{Binding SetMarkupToolCommand}" CommandParameter="None" FontSize="11" Margin="2,2,0,0" />
                   </UniformGrid>
+                  <Grid ColumnDefinitions="54,*" ColumnSpacing="6">
+                    <TextBlock Grid.Column="0" Text="Stroke" FontSize="10.5" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
+                    <Slider Grid.Column="1" Minimum="1.5" Maximum="12" Value="{Binding MarkupStrokeWidth}" />
+                  </Grid>
                   <TextBox Classes="compact" Text="{Binding MarkupTextInput}" HorizontalContentAlignment="Left" Watermark="Label text for Text tool..." />
                   <StackPanel Orientation="Horizontal" Spacing="4">
                     <Button Classes="toolbar" Width="20" Height="20" MinHeight="20" Padding="0" Command="{Binding SetMarkupColorCommand}" CommandParameter="#EF4444"><Ellipse Width="11" Height="11" Fill="#EF4444" /></Button>
@@ -84,7 +102,7 @@
                     <Button Classes="toolbar" Width="20" Height="20" MinHeight="20" Padding="0" Command="{Binding SetMarkupColorCommand}" CommandParameter="#10B981"><Ellipse Width="11" Height="11" Fill="#10B981" /></Button>
                     <Button Classes="toolbar" Width="20" Height="20" MinHeight="20" Padding="0" Command="{Binding SetMarkupColorCommand}" CommandParameter="#3B82F6"><Ellipse Width="11" Height="11" Fill="#3B82F6" /></Button>
                     <Button Classes="toolbar" Width="20" Height="20" MinHeight="20" Padding="0" Command="{Binding SetMarkupColorCommand}" CommandParameter="#FFFFFF"><Ellipse Width="11" Height="11" Fill="#FFFFFF" Stroke="#64748B" StrokeThickness="1" /></Button>
-                    <Button Classes="toolbar" Content="Done" Command="{Binding SetMarkupToolCommand}" CommandParameter="None" FontSize="10.5" Padding="6,2" Margin="6,0,0,0" />
+                    <Button Classes="toolbar danger" IsVisible="{Binding HasSelectedMarkup}" Content="Del Sel" Command="{Binding DeleteSelectedMarkupCommand}" FontSize="10" Padding="6,2" Margin="6,0,0,0" ToolTip.Tip="Delete Selected Markup (Del)" />
                   </StackPanel>
                   <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
                   <TextBlock Text="WATERMARK" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
@@ -197,7 +215,9 @@
                                             CropRect="{Binding PendingCrop, Mode=TwoWay}"
                                             CropAspectRatio="{Binding CropAspectRatio}"
                                             ActiveMarkupTool="{Binding ActiveMarkupTool}"
-                                            MarkupColorHex="{Binding MarkupColorHex}" />
+                                            MarkupColorHex="{Binding MarkupColorHex}"
+                                            Markups="{Binding Markups}"
+                                            SelectedMarkupId="{Binding SelectedMarkupId, Mode=TwoWay}" />
 
           <!-- Floating Sibling Navigation (< / >) when viewing a folder image -->
           <Button IsVisible="{Binding CanNavigateSiblings}"
@@ -429,21 +449,24 @@
               <StackPanel Spacing="6">
                 <TextBlock Text="8-CHANNEL HSL MIXER" FontSize="9.5" FontWeight="SemiBold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
                 <ComboBox ItemsSource="{Binding HslChannelNames}" SelectedIndex="{Binding SelectedHslChannel}" FontSize="11" HorizontalAlignment="Stretch" />
-                <Grid ColumnDefinitions="42,*" RowDefinitions="Auto,Auto" ColumnSpacing="6">
-                  <TextBlock Grid.Row="0" Grid.Column="0" Text="Sat" FontSize="10.5" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
-                  <Slider Grid.Row="0" Grid.Column="1" Minimum="-100" Maximum="100" Value="{Binding HslChannelSat}" />
-                  <TextBlock Grid.Row="1" Grid.Column="0" Text="Lum" FontSize="10.5" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
-                  <Slider Grid.Row="1" Grid.Column="1" Minimum="-100" Maximum="100" Value="{Binding HslChannelLum}" />
+                <Grid ColumnDefinitions="42,*" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="6">
+                  <TextBlock Grid.Row="0" Grid.Column="0" Text="Hue" FontSize="10.5" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
+                  <Slider Grid.Row="0" Grid.Column="1" Minimum="-30" Maximum="30" Value="{Binding HslChannelHue}" />
+                  <TextBlock Grid.Row="1" Grid.Column="0" Text="Sat" FontSize="10.5" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
+                  <Slider Grid.Row="1" Grid.Column="1" Minimum="-100" Maximum="100" Value="{Binding HslChannelSat}" />
+                  <TextBlock Grid.Row="2" Grid.Column="0" Text="Lum" FontSize="10.5" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
+                  <Slider Grid.Row="2" Grid.Column="1" Minimum="-100" Maximum="100" Value="{Binding HslChannelLum}" />
                 </Grid>
               </StackPanel>
 
               <!-- Edit Recipes (.fpreset) -->
               <StackPanel Spacing="5">
-                <TextBlock Text="EDIT RECIPES" FontSize="9.5" FontWeight="SemiBold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
-                <UniformGrid Columns="3">
-                  <Button Classes="toolbar" Command="{Binding CopyRecipeCommand}" Content="Copy" FontSize="10.5" Margin="0,0,2,0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-                  <Button Classes="toolbar" Command="{Binding PasteRecipeCommand}" Content="Paste" FontSize="10.5" Margin="2,0,2,0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-                  <Button Classes="toolbar" Command="{Binding SaveRecipePresetCommand}" Content="Save…" FontSize="10.5" Margin="2,0,0,0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                <TextBlock Text="EDIT RECIPES (.FPRESET)" FontSize="9.5" FontWeight="SemiBold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+                <UniformGrid Columns="4">
+                  <Button Classes="toolbar" Command="{Binding CopyRecipeCommand}" Content="Copy" FontSize="10" Margin="0,0,2,0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  <Button Classes="toolbar" Command="{Binding PasteRecipeCommand}" Content="Paste" FontSize="10" Margin="1,0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  <Button Classes="toolbar" Command="{Binding SaveRecipePresetCommand}" Content="Save" FontSize="10" Margin="1,0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  <Button Classes="toolbar" Command="{Binding LoadRecipePresetCommand}" Content="Load" FontSize="10" Margin="2,0,0,0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
                 </UniformGrid>
               </StackPanel>
 

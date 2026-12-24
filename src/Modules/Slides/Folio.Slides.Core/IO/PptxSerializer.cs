@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
 using Folio.Slides.Core.Models;
@@ -29,6 +31,10 @@ public static class PptxSerializer
 
         if (!string.IsNullOrWhiteSpace(doc.PackageProperties.Title))
             deck.Title = doc.PackageProperties.Title;
+        var masterFont = deck.Master.BrandFontFamily;
+        var masterBrand = deck.Master.HeaderBrandText;
+        var masterAccent = deck.Master.AccentHex;
+        var transitionExplicit = false;
         if (!string.IsNullOrWhiteSpace(doc.PackageProperties.Keywords))
         {
             foreach (var token in doc.PackageProperties.Keywords.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
@@ -39,8 +45,23 @@ public static class PptxSerializer
                     deck.ShowSlideNumbers = string.Equals(token[8..], "true", StringComparison.OrdinalIgnoreCase);
                 else if (token.StartsWith("footer=", StringComparison.OrdinalIgnoreCase))
                     deck.FooterText = Uri.UnescapeDataString(token[7..]);
+                else if (token.StartsWith("transition=", StringComparison.OrdinalIgnoreCase) &&
+                         Enum.TryParse<SlideTransitionKind>(token[11..], ignoreCase: true, out var parsedTr))
+                {
+                    deck.Transition = parsedTr;
+                    transitionExplicit = true;
+                }
+                else if (token.StartsWith("masterFont=", StringComparison.OrdinalIgnoreCase))
+                    masterFont = Uri.UnescapeDataString(token[11..]);
+                else if (token.StartsWith("masterBrand=", StringComparison.OrdinalIgnoreCase))
+                    masterBrand = Uri.UnescapeDataString(token[12..]);
+                else if (token.StartsWith("masterAccent=", StringComparison.OrdinalIgnoreCase))
+                    masterAccent = Uri.UnescapeDataString(token[13..]);
             }
         }
+        deck.Master = new SlideMasterSettings(masterFont, masterBrand, deck.FooterText, masterAccent);
+
+        var schemeColors = BuildThemeColorMap(presPart);
 
         long sldW = pres.SlideSize?.Cx?.Value ?? SlideWidthEmu;
         long sldH = pres.SlideSize?.Cy?.Value ?? SlideHeightEmu;
@@ -54,7 +75,7 @@ public static class PptxSerializer
             if (sid.RelationshipId?.Value is not { } rId) continue;
             if (!presPart.TryGetPartById(rId, out var part) || part is not SlidePart slidePart) continue;
 
-            if (!transitionDetected && slidePart.Slide?.GetFirstChild<P.Transition>() is { } tr)
+            if (!transitionExplicit && !transitionDetected && slidePart.Slide?.GetFirstChild<P.Transition>() is { } tr)
             {
                 if (tr.GetFirstChild<P.PushTransition>() is not null) deck.Transition = SlideTransitionKind.Slide;
                 else if (tr.GetFirstChild<P.ZoomTransition>() is not null) deck.Transition = SlideTransitionKind.Zoom;
@@ -63,22 +84,20 @@ public static class PptxSerializer
             }
 
             var page = new SlidePage();
-            var bgHex = slidePart.Slide?.CommonSlideData?.Background?.BackgroundProperties?
-                .GetFirstChild<A.SolidFill>()?.RgbColorModelHex?.Val?.Value;
-            if (!string.IsNullOrWhiteSpace(bgHex) && bgHex.Length == 6)
-                page.BackgroundHex = "#" + bgHex.ToUpperInvariant();
-            else
-                page.BackgroundHex = "#FFFFFF";
+            var bgFill = slidePart.Slide?.CommonSlideData?.Background?.BackgroundProperties?.GetFirstChild<A.SolidFill>();
+            var bgHex = ResolveSolidFillHex(bgFill, schemeColors);
+            page.BackgroundHex = !string.IsNullOrWhiteSpace(bgHex) ? bgHex : "#FFFFFF";
 
             var spTree = slidePart.Slide?.CommonSlideData?.ShapeTree;
             if (spTree is not null)
             {
+                ApplySlideMeta(spTree.NonVisualGroupShapeProperties?.NonVisualDrawingProperties?.Description?.Value, page);
                 foreach (var child in spTree.ChildElements)
                 {
                     switch (child)
                     {
                         case P.Shape sp:
-                            if (ReadShape(sp, sldW, sldH) is { } el) page.Elements.Add(el);
+                            if (ReadShape(sp, sldW, sldH, schemeColors) is { } el) page.Elements.Add(el);
                             break;
                         case P.Picture pic:
                             if (ReadPicture(pic, slidePart, sldW, sldH) is { } imgEl) page.Elements.Add(imgEl);
@@ -138,14 +157,17 @@ public static class PptxSerializer
 
         // Detect Folio native chart round-trip marker
         var descr = gf.NonVisualGraphicFrameProperties?.NonVisualDrawingProperties?.Description?.Value;
+        var (metaOp, metaAnim) = ParseElementMeta(descr);
         if (!string.IsNullOrWhiteSpace(descr) && descr.StartsWith("FolioChart|", StringComparison.Ordinal))
         {
-            var chartTitle = descr["FolioChart|".Length..];
+            var rawPayload = descr["FolioChart|".Length..];
+            var metaIdx = rawPayload.IndexOf("|FolioMeta|", StringComparison.Ordinal);
+            var chartTitle = metaIdx >= 0 ? rawPayload[..metaIdx] : rawPayload;
             var items = new List<SlideChartItem>();
             for (var r = 1; r < rows.Count; r++)
             {
                 var label = rows[r].Count > 0 ? rows[r][0] : $"Item {r}";
-                var val = rows[r].Count > 1 && double.TryParse(rows[r][1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var parsed) ? parsed : 0;
+                var val = rows[r].Count > 1 && double.TryParse(rows[r][1], NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) ? parsed : 0;
                 var hex = rows[r].Count > 2 && rows[r][2].StartsWith('#') ? rows[r][2] : "#2DD4BF";
                 items.Add(new SlideChartItem(label, val, hex));
             }
@@ -158,6 +180,8 @@ public static class PptxSerializer
                 Height = Math.Clamp(h, 0.08, 1.0),
                 Text = chartTitle,
                 FontSize = 13,
+                Opacity = metaOp,
+                AnimationOrder = metaAnim,
                 TextColorHex = "#F8FAFC",
                 FillColorHex = "#1E293B",
                 StrokeColorHex = "#334155",
@@ -173,6 +197,8 @@ public static class PptxSerializer
             Width = Math.Clamp(w, 0.1, 1.0),
             Height = Math.Clamp(h, 0.08, 1.0),
             FontSize = 14,
+            Opacity = metaOp,
+            AnimationOrder = metaAnim,
             TextColorHex = "#F8FAFC",
             FillColorHex = "#1E293B",
             StrokeColorHex = "#475569",
@@ -224,7 +250,7 @@ public static class PptxSerializer
 
         return new P.GraphicFrame(
             new P.NonVisualGraphicFrameProperties(
-                new P.NonVisualDrawingProperties { Id = id, Name = $"Table {id}" },
+                new P.NonVisualDrawingProperties { Id = id, Name = $"Table {id}", Description = BuildElementMeta(el) },
                 new P.NonVisualGraphicFrameDrawingProperties(new A.GraphicFrameLocks { NoGrouping = true }),
                 new P.ApplicationNonVisualDrawingProperties()),
             new P.Transform(new A.Offset { X = x, Y = y }, new A.Extents { Cx = cx, Cy = cy }),
@@ -244,7 +270,9 @@ public static class PptxSerializer
             {
                 doc.PackageProperties.Title = deck.Title;
                 doc.PackageProperties.Creator = "Folio Slides";
-                doc.PackageProperties.Keywords = $"theme={deck.ThemeName};numbers={deck.ShowSlideNumbers};footer={Uri.EscapeDataString(deck.FooterText ?? string.Empty)}";
+                doc.PackageProperties.Keywords = string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"theme={deck.ThemeName};numbers={deck.ShowSlideNumbers};transition={deck.Transition};footer={Uri.EscapeDataString(deck.FooterText ?? string.Empty)};masterFont={Uri.EscapeDataString(deck.Master.BrandFontFamily ?? "Segoe UI")};masterBrand={Uri.EscapeDataString(deck.Master.HeaderBrandText ?? string.Empty)};masterAccent={Uri.EscapeDataString(deck.Master.AccentHex ?? "#2DD4BF")}");
 
                 var presPart = doc.AddPresentationPart();
                 var slideMasterPart = presPart.AddNewPart<SlideMasterPart>("rIdMaster1");
@@ -302,7 +330,7 @@ public static class PptxSerializer
 
                     var spTree = new P.ShapeTree(
                         new P.NonVisualGroupShapeProperties(
-                            new P.NonVisualDrawingProperties { Id = 1U, Name = "" },
+                            new P.NonVisualDrawingProperties { Id = 1U, Name = "", Description = BuildSlideMeta(page) },
                             new P.NonVisualGroupShapeDrawingProperties(),
                             new P.ApplicationNonVisualDrawingProperties()),
                         new P.GroupShapeProperties(new A.TransformGroup()));
@@ -464,7 +492,7 @@ public static class PptxSerializer
 
         return new P.Shape(
             new P.NonVisualShapeProperties(
-                new P.NonVisualDrawingProperties { Id = id, Name = $"{el.Kind}_{id}" },
+                new P.NonVisualDrawingProperties { Id = id, Name = $"{el.Kind}_{id}", Description = BuildElementMeta(el) },
                 new P.NonVisualShapeDrawingProperties { TextBox = el.Kind == SlideElementKind.Text },
                 new P.ApplicationNonVisualDrawingProperties()),
             spPr,
@@ -477,11 +505,14 @@ public static class PptxSerializer
         proxy.Kind = SlideElementKind.Table;
         proxy.TableRows = [["Series", "Value", "Color"]];
         foreach (var item in el.ChartData)
-            proxy.TableRows.Add([item.Label, item.Value.ToString(System.Globalization.CultureInfo.InvariantCulture), item.ColorHex]);
+            proxy.TableRows.Add([item.Label, item.Value.ToString(CultureInfo.InvariantCulture), item.ColorHex]);
         var frame = BuildTableFrame(proxy, id);
         var nvPr = frame.NonVisualGraphicFrameProperties?.NonVisualDrawingProperties;
         if (nvPr is not null)
-            nvPr.Description = $"FolioChart|{el.Text}";
+        {
+            var meta = BuildElementMeta(el);
+            nvPr.Description = string.IsNullOrEmpty(meta) ? $"FolioChart|{el.Text}" : $"FolioChart|{el.Text}|{meta}";
+        }
         return frame;
     }
 
@@ -502,18 +533,22 @@ public static class PptxSerializer
         var cx = Math.Max(12700L, (long)Math.Round(el.Width * SlideWidthEmu));
         var cy = Math.Max(12700L, (long)Math.Round(el.Height * SlideHeightEmu));
 
+        var picXfrm = new A.Transform2D(new A.Offset { X = x, Y = y }, new A.Extents { Cx = cx, Cy = cy });
+        if (Math.Abs(el.RotationDegrees) > 0.01)
+            picXfrm.Rotation = (int)Math.Round(el.RotationDegrees * 60000.0);
+
         return new P.Picture(
             new P.NonVisualPictureProperties(
-                new P.NonVisualDrawingProperties { Id = id, Name = $"Image_{id}" },
+                new P.NonVisualDrawingProperties { Id = id, Name = $"Image_{id}", Description = BuildElementMeta(el) },
                 new P.NonVisualPictureDrawingProperties(new A.PictureLocks { NoChangeAspect = true }),
                 new P.ApplicationNonVisualDrawingProperties()),
             new P.BlipFill(new A.Blip { Embed = rId }, new A.Stretch(new A.FillRectangle())),
             new P.ShapeProperties(
-                new A.Transform2D(new A.Offset { X = x, Y = y }, new A.Extents { Cx = cx, Cy = cy }),
+                picXfrm,
                 new A.PresetGeometry(new A.AdjustValueList()) { Preset = A.ShapeTypeValues.Rectangle }));
     }
 
-    private static SlideElement? ReadShape(P.Shape sp, long sldW, long sldH)
+    private static SlideElement? ReadShape(P.Shape sp, long sldW, long sldH, Dictionary<string, string> schemeColors)
     {
         var xfrm = sp.ShapeProperties?.Transform2D;
         var phType = sp.NonVisualShapeProperties?.ApplicationNonVisualDrawingProperties?.PlaceholderShape?.Type?.Value;
@@ -545,8 +580,9 @@ public static class PptxSerializer
 
         var isTextBox = sp.NonVisualShapeProperties?.NonVisualShapeDrawingProperties?.TextBox?.Value == true;
         var preset = sp.ShapeProperties?.GetFirstChild<A.PresetGeometry>()?.Preset?.Value;
-        var fillHex = sp.ShapeProperties?.GetFirstChild<A.SolidFill>()?.RgbColorModelHex?.Val?.Value;
-        var strokeHex = sp.ShapeProperties?.GetFirstChild<A.Outline>()?.GetFirstChild<A.SolidFill>()?.RgbColorModelHex?.Val?.Value;
+        var fillHex = ResolveSolidFillHex(sp.ShapeProperties?.GetFirstChild<A.SolidFill>(), schemeColors);
+        var strokeHex = ResolveSolidFillHex(sp.ShapeProperties?.GetFirstChild<A.Outline>()?.GetFirstChild<A.SolidFill>(), schemeColors);
+        var (metaOp, metaAnim) = ParseElementMeta(sp.NonVisualShapeProperties?.NonVisualDrawingProperties?.Description?.Value);
 
         var kind = preset == A.ShapeTypeValues.Ellipse ? SlideElementKind.Ellipse
             : preset == A.ShapeTypeValues.Line ? SlideElementKind.Line
@@ -582,8 +618,8 @@ public static class PptxSerializer
                 underline = firstRpr.Underline?.Value is { } u && u != A.TextUnderlineValues.None;
                 if (firstRpr.GetFirstChild<A.LatinFont>()?.Typeface?.Value is { } tf && !string.IsNullOrWhiteSpace(tf))
                     fontFamily = tf;
-                var tc = firstRpr.GetFirstChild<A.SolidFill>()?.RgbColorModelHex?.Val?.Value;
-                if (!string.IsNullOrWhiteSpace(tc) && tc.Length == 6) textHex = "#" + tc.ToUpperInvariant();
+                var tc = ResolveSolidFillHex(firstRpr.GetFirstChild<A.SolidFill>(), schemeColors);
+                if (!string.IsNullOrWhiteSpace(tc)) textHex = tc;
             }
 
             for (var i = 0; i < paras.Count; i++)
@@ -606,10 +642,12 @@ public static class PptxSerializer
             Bold = bold,
             Italic = italic,
             Underline = underline,
+            Opacity = metaOp,
+            AnimationOrder = metaAnim,
             RotationDegrees = rotation,
             TextColorHex = textHex,
-            FillColorHex = !string.IsNullOrWhiteSpace(fillHex) && fillHex.Length == 6 ? "#" + fillHex.ToUpperInvariant() : null,
-            StrokeColorHex = !string.IsNullOrWhiteSpace(strokeHex) && strokeHex.Length == 6 ? "#" + strokeHex.ToUpperInvariant() : null,
+            FillColorHex = fillHex,
+            StrokeColorHex = strokeHex,
             CornerRadius = preset == A.ShapeTypeValues.RoundRectangle ? 10 : 0,
             Alignment = align
         };
@@ -624,6 +662,8 @@ public static class PptxSerializer
         using var s = imgPart.GetStream();
         using var ms = new MemoryStream();
         s.CopyTo(ms);
+        var (metaOp, metaAnim) = ParseElementMeta(pic.NonVisualPictureProperties?.NonVisualDrawingProperties?.Description?.Value);
+        var rotation = xfrm.Rotation?.Value is { } rot ? rot / 60000.0 : 0.0;
         return new SlideElement
         {
             Kind = SlideElementKind.Image,
@@ -631,8 +671,177 @@ public static class PptxSerializer
             Y = (xfrm.Offset.Y?.Value ?? 0) / (double)sldH,
             Width = (xfrm.Extents.Cx?.Value ?? sldW / 3) / (double)sldW,
             Height = (xfrm.Extents.Cy?.Value ?? sldH / 3) / (double)sldH,
+            RotationDegrees = rotation,
+            Opacity = metaOp,
+            AnimationOrder = metaAnim,
             ImageBytes = ms.ToArray()
         };
+    }
+
+    private static Dictionary<string, string> BuildThemeColorMap(PresentationPart presPart)
+    {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["dk1"] = "#000000",
+            ["lt1"] = "#FFFFFF",
+            ["dk2"] = "#1E293B",
+            ["lt2"] = "#F1F5F9",
+            ["accent1"] = "#2DD4BF",
+            ["accent2"] = "#4F8CFF",
+            ["accent3"] = "#A78BFA",
+            ["accent4"] = "#F59E0B",
+            ["accent5"] = "#34D399",
+            ["accent6"] = "#F87171",
+            ["hlink"] = "#38BDF8",
+            ["folHlink"] = "#818CF8"
+        };
+
+        var masterPart = presPart.SlideMasterParts.FirstOrDefault();
+        var cs = masterPart?.ThemePart?.Theme?.ThemeElements?.ColorScheme
+            ?? presPart.ThemePart?.Theme?.ThemeElements?.ColorScheme;
+        if (cs is not null)
+        {
+            TryReadThemeSlot(map, "dk1", cs.Dark1Color);
+            TryReadThemeSlot(map, "lt1", cs.Light1Color);
+            TryReadThemeSlot(map, "dk2", cs.Dark2Color);
+            TryReadThemeSlot(map, "lt2", cs.Light2Color);
+            TryReadThemeSlot(map, "accent1", cs.Accent1Color);
+            TryReadThemeSlot(map, "accent2", cs.Accent2Color);
+            TryReadThemeSlot(map, "accent3", cs.Accent3Color);
+            TryReadThemeSlot(map, "accent4", cs.Accent4Color);
+            TryReadThemeSlot(map, "accent5", cs.Accent5Color);
+            TryReadThemeSlot(map, "accent6", cs.Accent6Color);
+            TryReadThemeSlot(map, "hlink", cs.Hyperlink);
+            TryReadThemeSlot(map, "folHlink", cs.FollowedHyperlinkColor);
+        }
+
+        // Standard ColorMap aliases (bg1/tx1/bg2/tx2)
+        var cm = masterPart?.SlideMaster?.ColorMap;
+        map["bg1"] = MapColorIndex(cm?.Background1?.Value, map, "lt1");
+        map["tx1"] = MapColorIndex(cm?.Text1?.Value, map, "dk1");
+        map["bg2"] = MapColorIndex(cm?.Background2?.Value, map, "lt2");
+        map["tx2"] = MapColorIndex(cm?.Text2?.Value, map, "dk2");
+        return map;
+    }
+
+    private static void TryReadThemeSlot(Dictionary<string, string> map, string key, A.Color2Type? slot)
+    {
+        if (slot is null) return;
+        var val = slot.RgbColorModelHex?.Val?.Value ?? slot.SystemColor?.LastColor?.Value;
+        if (!string.IsNullOrWhiteSpace(val) && val.Length == 6)
+            map[key] = "#" + val.ToUpperInvariant();
+    }
+
+    private static string MapColorIndex(A.ColorSchemeIndexValues? idx, Dictionary<string, string> map, string fallbackKey)
+    {
+        if (idx is not { } v) return map[fallbackKey];
+        var key = v == A.ColorSchemeIndexValues.Dark1 ? "dk1"
+            : v == A.ColorSchemeIndexValues.Light1 ? "lt1"
+            : v == A.ColorSchemeIndexValues.Dark2 ? "dk2"
+            : v == A.ColorSchemeIndexValues.Light2 ? "lt2"
+            : v == A.ColorSchemeIndexValues.Accent1 ? "accent1"
+            : v == A.ColorSchemeIndexValues.Accent2 ? "accent2"
+            : v == A.ColorSchemeIndexValues.Accent3 ? "accent3"
+            : v == A.ColorSchemeIndexValues.Accent4 ? "accent4"
+            : v == A.ColorSchemeIndexValues.Accent5 ? "accent5"
+            : v == A.ColorSchemeIndexValues.Accent6 ? "accent6"
+            : fallbackKey;
+        return map.TryGetValue(key, out var hex) ? hex : map[fallbackKey];
+    }
+
+    private static string? ResolveSolidFillHex(A.SolidFill? fill, Dictionary<string, string> schemeColors)
+    {
+        if (fill is null) return null;
+        var rgb = fill.RgbColorModelHex?.Val?.Value;
+        if (!string.IsNullOrWhiteSpace(rgb) && rgb.Length == 6)
+            return "#" + rgb.ToUpperInvariant();
+        var sys = fill.SystemColor?.LastColor?.Value;
+        if (!string.IsNullOrWhiteSpace(sys) && sys.Length == 6)
+            return "#" + sys.ToUpperInvariant();
+        if (fill.SchemeColor?.Val is { } schVal)
+        {
+            var raw = schVal.InnerText;
+            if (!string.IsNullOrWhiteSpace(raw) && schemeColors.TryGetValue(raw, out var mapped))
+                return mapped;
+            if (schVal.HasValue)
+            {
+                var v = schVal.Value;
+                var key = v == A.SchemeColorValues.Dark1 ? "dk1"
+                    : v == A.SchemeColorValues.Light1 ? "lt1"
+                    : v == A.SchemeColorValues.Dark2 ? "dk2"
+                    : v == A.SchemeColorValues.Light2 ? "lt2"
+                    : v == A.SchemeColorValues.Background1 ? "bg1"
+                    : v == A.SchemeColorValues.Text1 ? "tx1"
+                    : v == A.SchemeColorValues.Background2 ? "bg2"
+                    : v == A.SchemeColorValues.Text2 ? "tx2"
+                    : v == A.SchemeColorValues.Accent1 ? "accent1"
+                    : v == A.SchemeColorValues.Accent2 ? "accent2"
+                    : v == A.SchemeColorValues.Accent3 ? "accent3"
+                    : v == A.SchemeColorValues.Accent4 ? "accent4"
+                    : v == A.SchemeColorValues.Accent5 ? "accent5"
+                    : v == A.SchemeColorValues.Accent6 ? "accent6"
+                    : v == A.SchemeColorValues.Hyperlink ? "hlink"
+                    : v == A.SchemeColorValues.FollowedHyperlink ? "folHlink"
+                    : null;
+                if (key is not null && schemeColors.TryGetValue(key, out var mapped2))
+                    return mapped2;
+            }
+        }
+        return null;
+    }
+
+    private static string? BuildElementMeta(SlideElement el)
+    {
+        if (Math.Abs(el.Opacity - 1.0) < 0.001 && el.AnimationOrder == 0)
+            return null;
+        return string.Create(CultureInfo.InvariantCulture, $"FolioMeta|op={el.Opacity:0.###};anim={el.AnimationOrder}");
+    }
+
+    private static (double Opacity, int AnimationOrder) ParseElementMeta(string? description)
+    {
+        double op = 1.0;
+        int anim = 0;
+        if (string.IsNullOrWhiteSpace(description)) return (op, anim);
+        var idx = description.IndexOf("FolioMeta|", StringComparison.Ordinal);
+        if (idx < 0) return (op, anim);
+        var payload = description[(idx + "FolioMeta|".Length)..];
+        foreach (var part in payload.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (part.StartsWith("op=", StringComparison.OrdinalIgnoreCase) &&
+                double.TryParse(part[3..], NumberStyles.Float, CultureInfo.InvariantCulture, out var parsedOp))
+                op = Math.Clamp(parsedOp, 0.05, 1.0);
+            else if (part.StartsWith("anim=", StringComparison.OrdinalIgnoreCase) &&
+                     int.TryParse(part[5..], NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedAnim))
+                anim = Math.Clamp(parsedAnim, 0, 50);
+        }
+        return (op, anim);
+    }
+
+    private sealed record SlideMetaDto(double RehearsedSeconds, List<SlideComment> Comments);
+
+    private static string? BuildSlideMeta(SlidePage page)
+    {
+        if (page.RehearsedSeconds <= 0.01 && page.Comments.Count == 0)
+            return null;
+        return "FolioSlideMeta:" + JsonSerializer.Serialize(new SlideMetaDto(page.RehearsedSeconds, page.Comments));
+    }
+
+    private static void ApplySlideMeta(string? description, SlidePage page)
+    {
+        if (string.IsNullOrWhiteSpace(description) || !description.StartsWith("FolioSlideMeta:", StringComparison.Ordinal))
+            return;
+        try
+        {
+            var dto = JsonSerializer.Deserialize<SlideMetaDto>(description["FolioSlideMeta:".Length..]);
+            if (dto is null) return;
+            page.RehearsedSeconds = Math.Max(0, dto.RehearsedSeconds);
+            if (dto.Comments is { Count: > 0 })
+            {
+                page.Comments.Clear();
+                page.Comments.AddRange(dto.Comments);
+            }
+        }
+        catch { /* ignore malformed metadata */ }
     }
 
     private static A.Theme BuildMinimalTheme() => new(

@@ -477,6 +477,20 @@
             <Button Classes="toolbar" Command="{Binding SortActiveTableCommand}" Content="Sort" FontSize="10.5" MinHeight="24" Padding="5,2" ToolTip.Tip="Sort Table Rows A→Z" />
             <Button Classes="toolbar" Command="{Binding MergeActiveTableCellsCommand}" Content="Merge" FontSize="10.5" MinHeight="24" Padding="5,2" ToolTip.Tip="Merge First Two Cells of Row" />
             <Button Classes="toolbar" Command="{Binding ToggleTableStripingCommand}" Content="Stripes" FontSize="10.5" MinHeight="24" Padding="5,2" ToolTip.Tip="Toggle Striped Table Rows" />
+            <ComboBox ItemsSource="{x:Static vm:WriterViewModel.TableBorderOptions}" SelectedItem="{Binding SelectedTableBorderPreset}" Width="88" MinHeight="24" Padding="5,2" FontSize="10.5" ToolTip.Tip="Table Border Preset" />
+            <Button Classes="toolbar" Content="Shade" FontSize="10.5" MinHeight="24" Padding="5,2" ToolTip.Tip="Table Header Shading">
+              <Button.Flyout>
+                <Flyout Placement="Bottom">
+                  <StackPanel Orientation="Horizontal" Spacing="5">
+                    <Button Width="22" Height="22" Padding="0" CornerRadius="4" Background="#F1F5F9" BorderBrush="#94A3B8" BorderThickness="1" Command="{Binding SetTableHeaderFillCommand}" CommandParameter="#F1F5F9" />
+                    <Button Width="22" Height="22" Padding="0" CornerRadius="4" Background="#DBEAFE" BorderBrush="#3B82F6" BorderThickness="1" Command="{Binding SetTableHeaderFillCommand}" CommandParameter="#DBEAFE" />
+                    <Button Width="22" Height="22" Padding="0" CornerRadius="4" Background="#D1FAE5" BorderBrush="#10B981" BorderThickness="1" Command="{Binding SetTableHeaderFillCommand}" CommandParameter="#D1FAE5" />
+                    <Button Width="22" Height="22" Padding="0" CornerRadius="4" Background="#FEF3C7" BorderBrush="#F59E0B" BorderThickness="1" Command="{Binding SetTableHeaderFillCommand}" CommandParameter="#FEF3C7" />
+                    <Button Width="22" Height="22" Padding="0" CornerRadius="4" Background="#EDE9FE" BorderBrush="#8B5CF6" BorderThickness="1" Command="{Binding SetTableHeaderFillCommand}" CommandParameter="#EDE9FE" />
+                  </StackPanel>
+                </Flyout>
+              </Button.Flyout>
+            </Button>
           </StackPanel>
 
           <!-- Contextual Image Resize Controls -->
@@ -506,10 +520,14 @@
           </Button>
           <Button Classes="toolbar" Classes.active="{Binding IsTrackChangesEnabled}" Command="{Binding ToggleTrackChangesCommand}"
                   Content="Track" FontSize="11" MinHeight="24" Padding="7,2" ToolTip.Tip="Toggle Track Changes (OOXML Revisions)" />
+          <ComboBox IsVisible="{Binding HasPendingRevisions}" ItemsSource="{x:Static vm:WriterViewModel.MarkupModeOptions}" SelectedItem="{Binding SelectedMarkupMode}" Width="88" MinHeight="24" Padding="5,2" FontSize="10" ToolTip.Tip="Markup Display Mode (All Markup vs Final)" />
+          <Button Classes="toolbar" IsVisible="{Binding HasPendingRevisions}" Command="{Binding JumpToNextRevisionCommand}" Content="Next" FontSize="10" MinHeight="24" Padding="5,2" ToolTip.Tip="Jump to Next Revision" />
+          <Button Classes="toolbar" IsVisible="{Binding HasPendingRevisions}" Command="{Binding AcceptCurrentRevisionCommand}" Content="✓1" FontSize="10" MinHeight="24" Padding="5,2" Foreground="#10B981" ToolTip.Tip="Accept Current Revision" />
+          <Button Classes="toolbar" IsVisible="{Binding HasPendingRevisions}" Command="{Binding RejectCurrentRevisionCommand}" Content="×1" FontSize="10" MinHeight="24" Padding="5,2" Foreground="#EF4444" ToolTip.Tip="Reject Current Revision" />
           <Button Classes="toolbar" IsVisible="{Binding HasPendingRevisions}" Command="{Binding AcceptAllRevisionsCommand}"
-                  Content="Accept" FontSize="10.5" MinHeight="24" Padding="6,2" Foreground="#10B981" ToolTip.Tip="Accept All Tracked Revisions" />
+                  Content="Accept All" FontSize="10" MinHeight="24" Padding="5,2" Foreground="#10B981" ToolTip.Tip="Accept All Tracked Revisions" />
           <Button Classes="toolbar" IsVisible="{Binding HasPendingRevisions}" Command="{Binding RejectAllRevisionsCommand}"
-                  Content="Reject" FontSize="10.5" MinHeight="24" Padding="6,2" Foreground="#EF4444" ToolTip.Tip="Reject All Tracked Revisions" />
+                  Content="Reject All" FontSize="10" MinHeight="24" Padding="5,2" Foreground="#EF4444" ToolTip.Tip="Reject All Tracked Revisions" />
           <Button Classes="toolbar" Classes.active="{Binding IsCommentsOpen}" Command="{Binding ToggleCommentsCommand}" Padding="7,2" MinHeight="24" ToolTip.Tip="Toggle Review Comments Sidebar">
             <StackPanel Orientation="Horizontal" Spacing="4">
               <uiControls:FolioIcon Data="{StaticResource IconComment}" Size="12" />
@@ -629,7 +647,32 @@
                            TextAlignment="Right" />
                 </Border>
 
-                <ItemsControl Grid.Row="1" x:Name="BlocksHost" ItemsSource="{Binding Blocks}">
+                <Panel Grid.Row="1">
+                  <!-- Live 2-Column Newsletter Canvas Preview -->
+                  <Grid IsVisible="{Binding IsTwoColumnLayout}" ColumnDefinitions="*,22,*">
+                    <ItemsControl Grid.Column="0" ItemsSource="{Binding LeftColumnBlocks}">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:WriterBlockViewModel">
+                          <TextBlock Text="{Binding Text}" FontFamily="{Binding AvaloniaFontFamily}" FontSize="{Binding DisplayFontSize}"
+                                     LineHeight="{Binding DisplayLineHeight}" FontWeight="{Binding AvaloniaFontWeight}" FontStyle="{Binding AvaloniaFontStyle}"
+                                     Foreground="{Binding AvaloniaForeground}" TextAlignment="{Binding AvaloniaTextAlignment}"
+                                     TextWrapping="Wrap" Margin="{Binding BlockMargin}" PointerPressed="OnBlockPointerPressed" />
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <Border Grid.Column="1" Width="1" Background="#E2E8F0" HorizontalAlignment="Center" />
+                    <ItemsControl Grid.Column="2" ItemsSource="{Binding RightColumnBlocks}">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:WriterBlockViewModel">
+                          <TextBlock Text="{Binding Text}" FontFamily="{Binding AvaloniaFontFamily}" FontSize="{Binding DisplayFontSize}"
+                                     LineHeight="{Binding DisplayLineHeight}" FontWeight="{Binding AvaloniaFontWeight}" FontStyle="{Binding AvaloniaFontStyle}"
+                                     Foreground="{Binding AvaloniaForeground}" TextAlignment="{Binding AvaloniaTextAlignment}"
+                                     TextWrapping="Wrap" Margin="{Binding BlockMargin}" PointerPressed="OnBlockPointerPressed" />
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </Grid>
+                  <ItemsControl x:Name="BlocksHost" IsVisible="{Binding !IsTwoColumnLayout}" ItemsSource="{Binding Blocks}">
                   <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="vm:WriterBlockViewModel">
                       <Border Classes="block-host"
@@ -732,7 +775,7 @@
                           <!-- Editable Table -->
                           <Border IsVisible="{Binding IsTable}"
                                   BorderBrush="#CBD5E1"
-                                  BorderThickness="1,1,0,0"
+                                  BorderThickness="{Binding TableOuterBorderThickness}"
                                   CornerRadius="2">
                             <ItemsControl ItemsSource="{Binding TableCells}">
                               <ItemsControl.ItemsPanel>
@@ -744,7 +787,7 @@
                                 <DataTemplate x:DataType="vm:WriterTableCellViewModel">
                                   <Border Background="{Binding CellBackground}"
                                           BorderBrush="#CBD5E1"
-                                          BorderThickness="0,0,1,1">
+                                          BorderThickness="{Binding CellBorderThickness}">
                                     <TextBox Classes="writer-cell"
                                              Text="{Binding Value}"
                                              Foreground="{Binding CellForeground}"
@@ -761,6 +804,7 @@
                     </DataTemplate>
                   </ItemsControl.ItemTemplate>
                 </ItemsControl>
+                </Panel>
 
                 <!-- Footnotes Band -->
                 <Border Grid.Row="2" IsVisible="{Binding HasFootnotes}" BorderBrush="#CBD5E1" BorderThickness="0,1,0,0" Padding="0,10,0,0" Margin="0,24,0,0">

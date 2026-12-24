@@ -49,4 +49,24 @@ public partial class ArchiveView : UserControl
         if (ViewModel is not null)
             await ViewModel.OpenSelectedAsync();
     }
+
+    private async void OnViewKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (ViewModel is null || e.Source is TextBox) return;
+        if (e.Key == Key.Back && ViewModel.CanGoUp)
+        {
+            ViewModel.GoUp();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Enter && ViewModel.HasSelection)
+        {
+            await ViewModel.OpenSelectedAsync();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Delete && ViewModel.CanModify && ViewModel.HasSelection)
+        {
+            await ViewModel.DeleteSelectedAsync();
+            e.Handled = true;
+        }
+    }
 }

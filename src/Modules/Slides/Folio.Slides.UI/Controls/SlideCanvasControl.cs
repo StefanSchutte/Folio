@@ -49,6 +49,7 @@ public sealed class SlideCanvasControl : Control, ICustomHitTest
     private DragHandle _dragHandle = DragHandle.None;
     private Point _dragStartPtr;
     private (double X, double Y, double W, double H, double Rot) _dragStartRect;
+    private List<(SlideElement Element, double X, double Y)>? _multiDragStarts;
     private double? _snapLineX;
     private double? _snapLineY;
     private DateTime _lastClickUtc;
@@ -87,6 +88,7 @@ public sealed class SlideCanvasControl : Control, ICustomHitTest
 
     public event EventHandler<(SlideElement? Element, bool Additive)>? ElementSelected;
     public event EventHandler<(SlideElement Element, double X, double Y, double W, double H, double Rotation)>? ElementTransformCommitted;
+    public event EventHandler<IReadOnlyList<(SlideElement Element, double X, double Y)>>? MultiElementsMoved;
     public event EventHandler<(SlideElement Element, Rect ScreenRect)>? ElementEditRequested;
     public event EventHandler<(SlideElement Element, int Row, int Col, Rect CellRect)>? TableCellEditRequested;
 
@@ -355,25 +357,33 @@ public sealed class SlideCanvasControl : Control, ICustomHitTest
         }
 
         var plot = new Rect(r.X + 18 * scale, r.Y + topOffset, Math.Max(10, r.Width - 36 * scale), Math.Max(10, r.Height - topOffset - 28 * scale));
-        var axisPen = new Pen(new SolidColorBrush(Color.FromArgb(80, 148, 163, 184)), Math.Max(0.6, 1.0 * scale));
-        ctx.DrawLine(axisPen, new Point(plot.X, plot.Bottom), new Point(plot.Right, plot.Bottom));
+        var maxPos = Math.Max(0.0, el.ChartData.Max(d => d.Value));
+        var minNeg = Math.Min(0.0, el.ChartData.Min(d => d.Value));
+        var range = Math.Max(1.0, maxPos - minNeg);
+        var usableH = Math.Max(4, plot.Height - 18 * scale);
+        var zeroY = plot.Y + 12 * scale + (maxPos / range) * usableH;
 
-        var maxVal = Math.Max(1.0, el.ChartData.Max(d => Math.Abs(d.Value)));
+        var axisPen = new Pen(new SolidColorBrush(Color.FromArgb(95, 148, 163, 184)), Math.Max(0.6, 1.0 * scale));
+        ctx.DrawLine(axisPen, new Point(plot.X, zeroY), new Point(plot.Right, zeroY));
+
         var slotW = plot.Width / el.ChartData.Count;
         var barW = Math.Max(4, slotW * 0.56);
 
         for (var i = 0; i < el.ChartData.Count; i++)
         {
             var item = el.ChartData[i];
-            var barH = Math.Max(2, (Math.Max(0, item.Value) / maxVal) * Math.Max(4, plot.Height - 18 * scale));
+            var barH = Math.Max(2, (Math.Abs(item.Value) / range) * usableH);
             var bx = plot.X + i * slotW + (slotW - barW) / 2;
-            var by = plot.Bottom - barH;
+            var by = item.Value >= 0 ? zeroY - barH : zeroY;
             ctx.DrawRectangle(new SolidColorBrush(ParseColor(item.ColorHex, Color.Parse("#2DD4BF"))), null, new Rect(bx, by, barW, barH), 3 * scale, 3 * scale);
 
             if (scale >= 0.35)
             {
                 var valFt = new FormattedText(item.Value.ToString("0.#", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture, FlowDirection.LeftToRight, labelTf, Math.Max(4, 10 * scale), fg);
-                ctx.DrawText(valFt, new Point(bx + (barW - valFt.Width) / 2, Math.Max(plot.Y, by - valFt.Height - 2 * scale)));
+                var valY = item.Value >= 0
+                    ? Math.Max(plot.Y, by - valFt.Height - 2 * scale)
+                    : Math.Min(plot.Bottom - valFt.Height, by + barH + 2 * scale);
+                ctx.DrawText(valFt, new Point(bx + (barW - valFt.Width) / 2, valY));
 
                 var lblFt = new FormattedText(item.Label, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, labelTf, Math.Max(4, 10 * scale), fg);
                 ctx.DrawText(lblFt, new Point(plot.X + i * slotW + (slotW - lblFt.Width) / 2, plot.Bottom + 4 * scale));
@@ -471,8 +481,16 @@ public sealed class SlideCanvasControl : Control, ICustomHitTest
         }
 
         var additive = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
-        SelectedElementId = hit?.Id;
-        ElementSelected?.Invoke(this, (hit, additive));
+        var alreadyInMulti = !additive && hit is not null && MultiSelectedIds is { Count: > 1 } ms && ms.Contains(hit.Id);
+        if (!alreadyInMulti)
+        {
+            SelectedElementId = hit?.Id;
+            ElementSelected?.Invoke(this, (hit, additive));
+        }
+        else
+        {
+            SelectedElementId = hit!.Id;
+        }
 
         var now = DateTime.UtcNow;
         var isDouble = hit is not null && hit.Id == _lastClickId && (now - _lastClickUtc).TotalMilliseconds < 380;
@@ -507,6 +525,9 @@ public sealed class SlideCanvasControl : Control, ICustomHitTest
             _dragHandle = DragHandle.Move;
             _dragStartPtr = pos;
             _dragStartRect = (hit.X, hit.Y, hit.Width, hit.Height, hit.RotationDegrees);
+            _multiDragStarts = MultiSelectedIds is { Count: > 1 } mIds && mIds.Contains(hit.Id)
+                ? Slide.Elements.Where(el => mIds.Contains(el.Id)).Select(el => (el, el.X, el.Y)).ToList()
+                : null;
             e.Pointer.Capture(this);
         }
 
@@ -538,6 +559,17 @@ public sealed class SlideCanvasControl : Control, ICustomHitTest
             var rawY = Math.Clamp(_dragStartRect.Y + dy, 0, Math.Max(0, 1.0 - _dragStartRect.H));
             (_dragElement.X, _snapLineX) = ComputeMagneticSnap(rawX, _dragElement.Width, isVerticalAxis: false);
             (_dragElement.Y, _snapLineY) = ComputeMagneticSnap(rawY, _dragElement.Height, isVerticalAxis: true);
+            if (_multiDragStarts is { Count: > 1 })
+            {
+                var appliedDx = _dragElement.X - _dragStartRect.X;
+                var appliedDy = _dragElement.Y - _dragStartRect.Y;
+                foreach (var (mEl, sx, sy) in _multiDragStarts)
+                {
+                    if (ReferenceEquals(mEl, _dragElement)) continue;
+                    mEl.X = Math.Clamp(sx + appliedDx, 0, Math.Max(0, 1.0 - mEl.Width));
+                    mEl.Y = Math.Clamp(sy + appliedDy, 0, Math.Max(0, 1.0 - mEl.Height));
+                }
+            }
         }
         else
         {
@@ -632,6 +664,31 @@ public sealed class SlideCanvasControl : Control, ICustomHitTest
     {
         base.OnPointerReleased(e);
         if (_dragElement is null) return;
+        var multiStarts = _multiDragStarts;
+        _multiDragStarts = null;
+
+        if (multiStarts is { Count: > 1 } && _dragHandle == DragHandle.Move)
+        {
+            var moved = new List<(SlideElement Element, double X, double Y)>(multiStarts.Count);
+            var anyChanged = false;
+            foreach (var (mEl, sx, sy) in multiStarts)
+            {
+                moved.Add((mEl, mEl.X, mEl.Y));
+                if (Math.Abs(mEl.X - sx) > 1e-4 || Math.Abs(mEl.Y - sy) > 1e-4) anyChanged = true;
+                mEl.X = sx;
+                mEl.Y = sy;
+            }
+            _dragElement = null;
+            _dragHandle = DragHandle.None;
+            _snapLineX = null;
+            _snapLineY = null;
+            e.Pointer.Capture(null);
+            InvalidateVisual();
+            if (anyChanged) MultiElementsMoved?.Invoke(this, moved);
+            e.Handled = true;
+            return;
+        }
+
         var el = _dragElement;
         var (nx, ny, nw, nh, nrot) = (el.X, el.Y, el.Width, el.Height, el.RotationDegrees);
         el.X = _dragStartRect.X;

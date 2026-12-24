@@ -110,9 +110,9 @@ public sealed class ArchiveServiceTests : IDisposable
     }
 
     [Fact]
-    public void DetectKind_RejectsPlainGzipFile()
+    public void DetectKind_DetectsPlainGzipFile()
     {
-        Assert.Throws<NotSupportedException>(() => ArchiveService.DetectKind("single.txt.gz"));
+        Assert.Equal(ArchiveKind.Gzip, ArchiveService.DetectKind("single.txt.gz"));
     }
 
     [Fact]

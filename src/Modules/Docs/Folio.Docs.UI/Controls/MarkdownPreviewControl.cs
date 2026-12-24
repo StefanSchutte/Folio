@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
@@ -7,6 +8,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Styling;
+using Avalonia.Threading;
 using Folio.Docs.Core.Models;
 using Folio.Docs.Core.Parsing;
 
@@ -14,9 +16,9 @@ namespace Folio.Docs.UI.Controls;
 
 /// <summary>
 /// Renders a parsed Markdown AST into crisp, theme-aware Avalonia typography controls
-/// with interactive checkboxes, theme-adaptive syntax highlighting, and local images.
+/// with interactive checkboxes, LaTeX math, Mermaid flowchart previews, code copy, and cached local images.
 /// </summary>
-public sealed class MarkdownPreviewControl : StackPanel
+public sealed partial class MarkdownPreviewControl : StackPanel
 {
     public static readonly StyledProperty<string> MarkdownProperty =
         AvaloniaProperty.Register<MarkdownPreviewControl, string>(nameof(Markdown), string.Empty);
@@ -25,13 +27,29 @@ public sealed class MarkdownPreviewControl : StackPanel
         AvaloniaProperty.Register<MarkdownPreviewControl, string?>(nameof(BaseDirectory));
 
     private static readonly FontFamily MonoFont = new("Cascadia Code, Consolas, Menlo, DejaVu Sans Mono, monospace");
-    private readonly List<Bitmap> _loadedImages = [];
+    private static readonly FontFamily MathFont = new("Cambria Math, Georgia, Times New Roman, serif");
+    private readonly Dictionary<string, (DateTime WriteUtc, Bitmap Bitmap)> _imageCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly DispatcherTimer _debounceTimer;
+    private bool _hasRenderedOnce;
+
+    [GeneratedRegex(@"([A-Za-z0-9_]+)(?:\[([^\]]+)\]|\(([^)]+)\)|\{([^}]+)\})?\s*(?:--+>?|==+>?|\.\.+>?)\s*(?:\|([^|]+)\|\s*)?([A-Za-z0-9_]+)(?:\[([^\]]+)\]|\(([^)]+)\)|\{([^}]+)\})?")]
+    private static partial Regex MermaidEdgeRegex();
 
     public MarkdownPreviewControl()
     {
         Spacing = 12;
+        _debounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(110) };
+        _debounceTimer.Tick += (_, _) =>
+        {
+            _debounceTimer.Stop();
+            Rebuild();
+        };
         ActualThemeVariantChanged += (_, _) => Rebuild();
-        DetachedFromVisualTree += (_, _) => DisposeImages();
+        DetachedFromVisualTree += (_, _) =>
+        {
+            _debounceTimer.Stop();
+            DisposeImages();
+        };
     }
 
     public event EventHandler<int>? TaskToggled;
@@ -53,19 +71,49 @@ public sealed class MarkdownPreviewControl : StackPanel
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
-        if (change.Property == MarkdownProperty || change.Property == BaseDirectoryProperty)
+        if (change.Property == BaseDirectoryProperty)
+        {
+            _debounceTimer.Stop();
             Rebuild();
+        }
+        else if (change.Property == MarkdownProperty)
+        {
+            if (!_hasRenderedOnce)
+            {
+                _hasRenderedOnce = true;
+                Rebuild();
+            }
+            else
+            {
+                _debounceTimer.Stop();
+                _debounceTimer.Start();
+            }
+        }
     }
 
     private void DisposeImages()
     {
-        foreach (var bmp in _loadedImages) bmp.Dispose();
-        _loadedImages.Clear();
+        foreach (var entry in _imageCache.Values) entry.Bitmap.Dispose();
+        _imageCache.Clear();
+    }
+
+    private Bitmap? GetCachedImage(string fullPath)
+    {
+        try
+        {
+            var writeUtc = File.GetLastWriteTimeUtc(fullPath);
+            if (_imageCache.TryGetValue(fullPath, out var existing) && existing.WriteUtc == writeUtc)
+                return existing.Bitmap;
+            var bmp = new Bitmap(fullPath);
+            if (_imageCache.TryGetValue(fullPath, out var old)) old.Bitmap.Dispose();
+            _imageCache[fullPath] = (writeUtc, bmp);
+            return bmp;
+        }
+        catch { return null; }
     }
 
     private void Rebuild()
     {
-        DisposeImages();
         Children.Clear();
         var isLight = ActualThemeVariant == ThemeVariant.Light;
         var globalTaskIndex = 0;
@@ -280,20 +328,91 @@ public sealed class MarkdownPreviewControl : StackPanel
                     break;
                 }
 
+                case MathBlock mb:
+                {
+                    var formatted = FormatLatexExpression(mb.Expression);
+                    Children.Add(new Border
+                    {
+                        Background = surface,
+                        BorderBrush = border,
+                        BorderThickness = new Thickness(1),
+                        CornerRadius = new CornerRadius(8),
+                        Padding = new Thickness(18, 14),
+                        Child = new StackPanel
+                        {
+                            Spacing = 4,
+                            Children =
+                            {
+                                new TextBlock
+                                {
+                                    Text = "MATH",
+                                    FontSize = 9,
+                                    FontWeight = FontWeight.Bold,
+                                    LetterSpacing = 0.9,
+                                    Foreground = accent
+                                },
+                                new TextBlock
+                                {
+                                    Text = formatted,
+                                    FontFamily = MathFont,
+                                    FontStyle = FontStyle.Italic,
+                                    FontSize = 17,
+                                    HorizontalAlignment = HorizontalAlignment.Center,
+                                    TextAlignment = TextAlignment.Center,
+                                    TextWrapping = TextWrapping.Wrap,
+                                    Foreground = textPrimary
+                                }
+                            }
+                        }
+                    });
+                    break;
+                }
+
                 case CodeBlock cb:
                 {
-                    var container = new StackPanel { Spacing = 6 };
-                    if (!string.IsNullOrWhiteSpace(cb.Language))
+                    if (string.Equals(cb.Language, "mermaid", StringComparison.OrdinalIgnoreCase) &&
+                        TryBuildMermaidVisual(cb.Code, textPrimary, textMuted, accent, accentSubtle, surface, border) is { } mermaidCard)
                     {
-                        container.Children.Add(new TextBlock
-                        {
-                            Text = cb.Language.ToUpperInvariant(),
-                            FontSize = 9.5,
-                            FontWeight = FontWeight.Bold,
-                            LetterSpacing = 0.8,
-                            Foreground = textMuted
-                        });
+                        Children.Add(mermaidCard);
+                        break;
                     }
+
+                    var container = new StackPanel { Spacing = 6 };
+                    var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+                    header.Children.Add(new TextBlock
+                    {
+                        Text = string.IsNullOrWhiteSpace(cb.Language) ? "CODE" : cb.Language.ToUpperInvariant(),
+                        FontSize = 9.5,
+                        FontWeight = FontWeight.Bold,
+                        LetterSpacing = 0.8,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Foreground = textMuted
+                    });
+                    var copyBtn = new Button
+                    {
+                        Content = "Copy",
+                        FontSize = 10,
+                        Padding = new Thickness(7, 2),
+                        MinHeight = 20,
+                        Cursor = new Cursor(StandardCursorType.Hand)
+                    };
+                    copyBtn.Classes.Add("toolbar");
+                    var codeSnapshot = cb.Code;
+                    copyBtn.Click += async (_, _) =>
+                    {
+                        var top = TopLevel.GetTopLevel(this);
+                        if (top?.Clipboard is not null)
+                        {
+                            await top.Clipboard.SetTextAsync(codeSnapshot);
+                            copyBtn.Content = "Copied ✓";
+                            await Task.Delay(1200);
+                            copyBtn.Content = "Copy";
+                        }
+                    };
+                    Grid.SetColumn(copyBtn, 1);
+                    header.Children.Add(copyBtn);
+                    container.Children.Add(header);
+
                     var codeTb = new TextBlock
                     {
                         FontFamily = MonoFont,
@@ -311,7 +430,7 @@ public sealed class MarkdownPreviewControl : StackPanel
                         BorderBrush = border,
                         BorderThickness = new Thickness(1),
                         CornerRadius = new CornerRadius(8),
-                        Padding = new Thickness(16, 12),
+                        Padding = new Thickness(16, 10, 16, 12),
                         Child = new ScrollViewer
                         {
                             HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
@@ -338,23 +457,17 @@ public sealed class MarkdownPreviewControl : StackPanel
                     var resolved = Path.IsPathRooted(imgBlock.Source)
                         ? imgBlock.Source
                         : (!string.IsNullOrEmpty(BaseDirectory) ? Path.Combine(BaseDirectory, imgBlock.Source) : imgBlock.Source);
-                    if (File.Exists(resolved))
+                    if (File.Exists(resolved) && GetCachedImage(resolved) is { } bmp)
                     {
-                        try
+                        Children.Add(new Border
                         {
-                            var bmp = new Bitmap(resolved);
-                            _loadedImages.Add(bmp);
-                            Children.Add(new Border
-                            {
-                                CornerRadius = new CornerRadius(8),
-                                ClipToBounds = true,
-                                BorderBrush = border,
-                                BorderThickness = new Thickness(1),
-                                Child = new Image { Source = bmp, Stretch = Stretch.Uniform, MaxHeight = 360 }
-                            });
-                            break;
-                        }
-                        catch { /* fall through to caption */ }
+                            CornerRadius = new CornerRadius(8),
+                            ClipToBounds = true,
+                            BorderBrush = border,
+                            BorderThickness = new Thickness(1),
+                            Child = new Image { Source = bmp, Stretch = Stretch.Uniform, MaxHeight = 360 }
+                        });
+                        break;
                     }
                     Children.Add(new Border
                     {
@@ -492,6 +605,37 @@ public sealed class MarkdownPreviewControl : StackPanel
                 case FootnoteRefInline fn:
                     tb.Inlines.Add(new Run($"[{fn.Id}]") { FontSize = Math.Max(9.5, fontSize * 0.72), Foreground = accentBrush, BaselineAlignment = BaselineAlignment.Superscript });
                     break;
+                case HighlightInline hl:
+                    tb.Inlines.Add(new Run($" {hl.Text} ")
+                    {
+                        Background = new SolidColorBrush(Color.FromArgb(115, 251, 191, 36)),
+                        Foreground = primaryBrush,
+                        FontWeight = FontWeight.Medium
+                    });
+                    break;
+                case SuperscriptInline sup:
+                    tb.Inlines.Add(new Run(sup.Text)
+                    {
+                        FontSize = Math.Max(9.5, fontSize * 0.74),
+                        BaselineAlignment = BaselineAlignment.Superscript
+                    });
+                    break;
+                case SubscriptInline sub:
+                    tb.Inlines.Add(new Run(sub.Text)
+                    {
+                        FontSize = Math.Max(9.5, fontSize * 0.74),
+                        BaselineAlignment = BaselineAlignment.Subscript
+                    });
+                    break;
+                case MathInline mi:
+                    tb.Inlines.Add(new Run($" {FormatLatexExpression(mi.Expression)} ")
+                    {
+                        FontFamily = MathFont,
+                        FontStyle = FontStyle.Italic,
+                        Foreground = primaryBrush,
+                        Background = codeBgBrush
+                    });
+                    break;
                 case LinkInline lk:
                 {
                     var linkBtn = new Button
@@ -554,6 +698,145 @@ public sealed class MarkdownPreviewControl : StackPanel
         }
 
         return tb;
+    }
+
+    private static string FormatLatexExpression(string expr)
+    {
+        if (string.IsNullOrWhiteSpace(expr)) return string.Empty;
+        return expr
+            .Replace(@"\alpha", "α", StringComparison.Ordinal)
+            .Replace(@"\beta", "β", StringComparison.Ordinal)
+            .Replace(@"\gamma", "γ", StringComparison.Ordinal)
+            .Replace(@"\delta", "δ", StringComparison.Ordinal)
+            .Replace(@"\Delta", "Δ", StringComparison.Ordinal)
+            .Replace(@"\theta", "θ", StringComparison.Ordinal)
+            .Replace(@"\lambda", "λ", StringComparison.Ordinal)
+            .Replace(@"\mu", "μ", StringComparison.Ordinal)
+            .Replace(@"\pi", "π", StringComparison.Ordinal)
+            .Replace(@"\sigma", "σ", StringComparison.Ordinal)
+            .Replace(@"\Sigma", "Σ", StringComparison.Ordinal)
+            .Replace(@"\omega", "ω", StringComparison.Ordinal)
+            .Replace(@"\Omega", "Ω", StringComparison.Ordinal)
+            .Replace(@"\sum", "∑", StringComparison.Ordinal)
+            .Replace(@"\prod", "∏", StringComparison.Ordinal)
+            .Replace(@"\int", "∫", StringComparison.Ordinal)
+            .Replace(@"\sqrt", "√", StringComparison.Ordinal)
+            .Replace(@"\infty", "∞", StringComparison.Ordinal)
+            .Replace(@"\pm", "±", StringComparison.Ordinal)
+            .Replace(@"\times", "×", StringComparison.Ordinal)
+            .Replace(@"\cdot", "·", StringComparison.Ordinal)
+            .Replace(@"\div", "÷", StringComparison.Ordinal)
+            .Replace(@"\leq", "≤", StringComparison.Ordinal)
+            .Replace(@"\le", "≤", StringComparison.Ordinal)
+            .Replace(@"\geq", "≥", StringComparison.Ordinal)
+            .Replace(@"\ge", "≥", StringComparison.Ordinal)
+            .Replace(@"\neq", "≠", StringComparison.Ordinal)
+            .Replace(@"\ne", "≠", StringComparison.Ordinal)
+            .Replace(@"\approx", "≈", StringComparison.Ordinal)
+            .Replace(@"\rightarrow", "→", StringComparison.Ordinal)
+            .Replace(@"\Rightarrow", "⇒", StringComparison.Ordinal)
+            .Replace(@"\to", "→", StringComparison.Ordinal)
+            .Replace("^2", "²", StringComparison.Ordinal)
+            .Replace("^3", "³", StringComparison.Ordinal)
+            .Replace("^n", "ⁿ", StringComparison.Ordinal)
+            .Replace("_0", "₀", StringComparison.Ordinal)
+            .Replace("_1", "₁", StringComparison.Ordinal)
+            .Replace("_i", "ᵢ", StringComparison.Ordinal);
+    }
+
+    private static Border? TryBuildMermaidVisual(
+        string code,
+        IBrush textPrimary,
+        IBrush textMuted,
+        IBrush accent,
+        IBrush accentSubtle,
+        IBrush surface,
+        IBrush border)
+    {
+        var nodes = new Dictionary<string, string>(StringComparer.Ordinal);
+        var edges = new List<(string From, string To, string Label)>();
+        foreach (var rawLine in (code ?? string.Empty).Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
+        {
+            var line = rawLine.Trim();
+            if (string.IsNullOrEmpty(line) || line.StartsWith("%%", StringComparison.Ordinal) ||
+                line.StartsWith("graph ", StringComparison.OrdinalIgnoreCase) ||
+                line.StartsWith("flowchart ", StringComparison.OrdinalIgnoreCase))
+                continue;
+            var m = MermaidEdgeRegex().Match(line);
+            if (!m.Success) continue;
+            var fromId = m.Groups[1].Value;
+            var fromLabel = !string.IsNullOrEmpty(m.Groups[2].Value) ? m.Groups[2].Value
+                : !string.IsNullOrEmpty(m.Groups[3].Value) ? m.Groups[3].Value
+                : !string.IsNullOrEmpty(m.Groups[4].Value) ? m.Groups[4].Value : fromId;
+            var edgeLabel = m.Groups[5].Value.Trim();
+            var toId = m.Groups[6].Value;
+            var toLabel = !string.IsNullOrEmpty(m.Groups[7].Value) ? m.Groups[7].Value
+                : !string.IsNullOrEmpty(m.Groups[8].Value) ? m.Groups[8].Value
+                : !string.IsNullOrEmpty(m.Groups[9].Value) ? m.Groups[9].Value : toId;
+            if (!nodes.ContainsKey(fromId) || fromLabel != fromId) nodes[fromId] = fromLabel;
+            if (!nodes.ContainsKey(toId) || toLabel != toId) nodes[toId] = toLabel;
+            edges.Add((fromId, toId, edgeLabel));
+        }
+
+        if (edges.Count == 0) return null;
+
+        var flowPanel = new StackPanel { Spacing = 8 };
+        flowPanel.Children.Add(new TextBlock
+        {
+            Text = string.Create(CultureInfo.InvariantCulture, $"MERMAID DIAGRAM · {nodes.Count} NODES · {edges.Count} EDGES"),
+            FontSize = 9.5,
+            FontWeight = FontWeight.Bold,
+            LetterSpacing = 0.8,
+            Foreground = accent
+        });
+
+        foreach (var (fromId, toId, edgeLabel) in edges.Take(20))
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+            row.Children.Add(new Border
+            {
+                Background = accentSubtle,
+                BorderBrush = accent,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(10, 5),
+                Child = new TextBlock { Text = nodes[fromId], FontSize = 12, FontWeight = FontWeight.SemiBold, Foreground = textPrimary }
+            });
+            var arrowText = string.IsNullOrEmpty(edgeLabel) ? "──▶" : $"─ {edgeLabel} ─▶";
+            row.Children.Add(new TextBlock
+            {
+                Text = arrowText,
+                FontSize = 11.5,
+                FontWeight = FontWeight.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center,
+                Foreground = textMuted
+            });
+            row.Children.Add(new Border
+            {
+                Background = surface,
+                BorderBrush = border,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(10, 5),
+                Child = new TextBlock { Text = nodes[toId], FontSize = 12, FontWeight = FontWeight.SemiBold, Foreground = textPrimary }
+            });
+            flowPanel.Children.Add(row);
+        }
+
+        return new Border
+        {
+            Background = surface,
+            BorderBrush = border,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(16, 12),
+            Child = new ScrollViewer
+            {
+                HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
+                VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
+                Content = flowPanel
+            }
+        };
     }
 
     private IBrush FindBrush(string key, IBrush fallback)

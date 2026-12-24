@@ -4,9 +4,9 @@ namespace Folio.Photos.Core.Models;
 /// 8-channel HSL Color Mixer adjustments (Red, Orange, Yellow, Green, Aqua, Blue, Purple, Magenta).
 /// Each channel adjusts saturation (-1..+1) and luminance (-1..+1).
 /// </summary>
-public sealed record PhotoHslChannel(float Saturation = 0f, float Luminance = 0f)
+public sealed record PhotoHslChannel(float Saturation = 0f, float Luminance = 0f, float Hue = 0f)
 {
-    public bool IsNeutral => MathF.Abs(Saturation) < 0.005f && MathF.Abs(Luminance) < 0.005f;
+    public bool IsNeutral => MathF.Abs(Saturation) < 0.005f && MathF.Abs(Luminance) < 0.005f && MathF.Abs(Hue) < 0.1f;
 }
 
 public sealed record PhotoHslMixer(
@@ -136,6 +136,9 @@ public enum PhotoMarkupKind
 {
     Arrow,
     Rectangle,
+    Ellipse,
+    Highlighter,
+    BlurBox,
     Text,
     StepBadge,
     Watermark

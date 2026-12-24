@@ -110,6 +110,51 @@ public sealed class DesignV8Tests : IDisposable
         Assert.Single(session.Model.Pages[0].Nodes);
     }
 
+    [Fact]
+    public async Task V10_MermaidSubgraphAndExport_DevTailwindSvg_ShapesAndComments_Work()
+    {
+        Directory.CreateDirectory(_tempDir);
+        var mermaid = """
+            flowchart LR
+              subgraph Cloud
+                A([Client]) -->|TLS| B[Gateway] --> C[(DB)]
+              end
+            """;
+        var page = MermaidDiagramImporter.ParseToPage(mermaid, "Arch");
+        Assert.Contains(page.Nodes, n => n.IsFrame && n.Name == "Cloud");
+        Assert.Equal(2, page.Nodes.Count(n => n.IsConnector));
+        var exportedMermaid = MermaidDiagramImporter.ExportFromPage(page, leftToRight: true);
+        Assert.Contains("flowchart LR", exportedMermaid, StringComparison.Ordinal);
+        Assert.Contains("subgraph", exportedMermaid, StringComparison.Ordinal);
+        Assert.Contains("-->|TLS|", exportedMermaid, StringComparison.Ordinal);
+
+        // New shapes + Diamond arrow + Comments round-trip
+        var cloud = new DesignNode { Name = "Cluster", Kind = DesignNodeKind.Cloud, X = 10, Y = 10, Width = 180, Height = 90, Text = "K8s" };
+        var doc = new DesignNode { Name = "Spec", Kind = DesignNodeKind.Document, X = 240, Y = 10, Width = 150, Height = 80, Text = "Report" };
+        var conn = new DesignNode { Name = "Edge", Kind = DesignNodeKind.Connector, SourceNodeId = cloud.Id, TargetNodeId = doc.Id, EndArrow = ArrowHeadStyle.Diamond };
+        page.Nodes.AddRange([cloud, doc, conn]);
+        page.Comments.Add(new DesignComment { X = 100, Y = 50, Text = "Check SLA", Author = "Lead" });
+
+        var svg = DesignSerializer.ExportSvg(page, transparentBackground: true);
+        Assert.Contains("<path d=", svg, StringComparison.Ordinal);
+        Assert.DoesNotContain($"fill=\"{page.BackgroundHex}\" />", svg, StringComparison.Ordinal);
+
+        var selPng = DesignSerializer.RenderNodesToPng(page, [cloud.Id, doc.Id], scale: 2.0, transparentBackground: true);
+        Assert.True(selPng.Length > 500);
+
+        var tw = DesignCssGenerator.GenerateTailwind(cloud);
+        Assert.Contains("class=\"", tw, StringComparison.Ordinal);
+        var svgSnippet = DesignCssGenerator.GenerateSvgSnippet(cloud);
+        Assert.Contains("<svg", svgSnippet, StringComparison.Ordinal);
+
+        var model = new DesignDocumentModel { Title = "V10", Pages = [page] };
+        var path = Path.Combine(_tempDir, "v10.fdesign");
+        await DesignSerializer.SaveAsync(model, path);
+        var loaded = await DesignSerializer.LoadAsync(path);
+        Assert.Single(loaded.Pages[0].Comments);
+        Assert.Equal("Check SLA", loaded.Pages[0].Comments[0].Text);
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_tempDir))

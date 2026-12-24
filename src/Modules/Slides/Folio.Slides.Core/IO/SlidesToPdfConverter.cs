@@ -57,129 +57,114 @@ public sealed class SlidesToPdfConverter : IDocumentConverter
                 page.Height = XUnit.FromPoint(pageH);
 
                 using var gfx = XGraphics.FromPdfPage(page);
-                gfx.DrawRectangle(new XSolidBrush(ParseColor(slide.BackgroundHex)), 0, 0, pageW, pageH);
+                RenderSlideToCanvas(gfx, deck, slide, sIdx, pageW, pageH);
+            }
 
-                foreach (var el in slide.Elements)
+            doc.Save(tempPath);
+            File.Move(tempPath, fullDest, overwrite: true);
+        }
+        catch
+        {
+            if (File.Exists(tempPath))
+            {
+                try { File.Delete(tempPath); } catch { /* best-effort */ }
+            }
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Exports 4 slides per A4 landscape page with speaker notes lines for printable handouts.
+    /// </summary>
+    public static void ExportHandoutsToPdf(SlideDeckModel deck, string title, string destinationPath, CancellationToken cancellationToken = default)
+    {
+        SlidesFontResolver.EnsureRegistered();
+
+        var fullDest = Path.GetFullPath(destinationPath);
+        var dir = Path.GetDirectoryName(fullDest) ?? ".";
+        Directory.CreateDirectory(dir);
+        var tempPath = Path.Combine(dir, $".{Path.GetFileName(fullDest)}.{Guid.NewGuid():N}.folio.tmp");
+
+        try
+        {
+            using var doc = new PdfDocument();
+            doc.Info.Title = $"{title} — Handouts";
+            doc.Info.Creator = "Folio Slides";
+
+            const double pageW = 842; // A4 landscape pt
+            const double pageH = 595;
+            const double margin = 32;
+            const double headerH = 26;
+            const double colGap = 24;
+            const double rowGap = 20;
+            var cellW = (pageW - margin * 2 - colGap) / 2.0;
+            var cellH = (pageH - margin * 2 - headerH - rowGap) / 2.0;
+            var slideW = cellW;
+            var slideH = slideW * 9.0 / 16.0;
+            if (slideH > cellH * 0.72)
+            {
+                slideH = cellH * 0.72;
+                slideW = slideH * 16.0 / 9.0;
+            }
+
+            var hdrFont = new XFont("FolioSans", 11, XFontStyleEx.Bold);
+            var subFont = new XFont("FolioSans", 8.5, XFontStyleEx.Regular);
+            var noteFont = new XFont("FolioSans", 8, XFontStyleEx.Regular);
+            var darkBrush = new XSolidBrush(XColor.FromArgb(15, 23, 42));
+            var mutedBrush = new XSolidBrush(XColor.FromArgb(100, 116, 139));
+            var borderPen = new XPen(XColor.FromArgb(203, 213, 225), 0.75);
+            var linePen = new XPen(XColor.FromArgb(226, 232, 240), 0.5);
+
+            var totalPages = Math.Max(1, (int)Math.Ceiling(deck.Slides.Count / 4.0));
+            for (var p = 0; p < totalPages; p++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var page = doc.AddPage();
+                page.Width = XUnit.FromPoint(pageW);
+                page.Height = XUnit.FromPoint(pageH);
+
+                using var gfx = XGraphics.FromPdfPage(page);
+                gfx.DrawRectangle(XBrushes.White, 0, 0, pageW, pageH);
+                gfx.DrawString(title, hdrFont, darkBrush, new XRect(margin, margin - 6, pageW - 140, 18), XStringFormats.CenterLeft);
+                gfx.DrawString(string.Create(CultureInfo.InvariantCulture, $"Handout {p + 1} / {totalPages}"), subFont, mutedBrush, new XRect(pageW - margin - 120, margin - 6, 120, 18), XStringFormats.CenterRight);
+
+                for (var slot = 0; slot < 4; slot++)
                 {
-                    var rx = el.X * pageW;
-                    var ry = el.Y * pageH;
-                    var rw = el.Width * pageW;
-                    var rh = el.Height * pageH;
-                    var rect = new XRect(rx, ry, rw, rh);
-                    var rotState = Math.Abs(el.RotationDegrees) > 0.01 ? gfx.Save() : null;
-                    if (rotState is not null)
-                        gfx.RotateAtTransform(el.RotationDegrees, new XPoint(rx + rw / 2, ry + rh / 2));
+                    var sIdx = p * 4 + slot;
+                    if (sIdx >= deck.Slides.Count) break;
+                    var slide = deck.Slides[sIdx];
+                    var col = slot % 2;
+                    var row = slot / 2;
+                    var cx = margin + col * (cellW + colGap);
+                    var cy = margin + headerH + row * (cellH + rowGap);
 
-                    if (el.Kind == SlideElementKind.Image && el.ImageBytes is { Length: > 0 })
-                    {
-                        try
-                        {
-                            using var ms = new MemoryStream(el.ImageBytes);
-                            using var xImg = XImage.FromStream(ms);
-                            gfx.DrawImage(xImg, rect);
-                        }
-                        catch { /* ignore corrupt bytes */ }
-                        if (rotState is not null) gfx.Restore(rotState);
-                        continue;
-                    }
+                    // Render slide miniature scaled from 960x540
+                    var state = gfx.Save();
+                    gfx.IntersectClip(new XRect(cx, cy, slideW, slideH));
+                    gfx.TranslateTransform(cx, cy);
+                    gfx.ScaleTransform(slideW / 960.0, slideH / 540.0);
+                    RenderSlideToCanvas(gfx, deck, slide, sIdx, 960, 540);
+                    gfx.Restore(state);
+                    gfx.DrawRectangle(borderPen, new XRect(cx, cy, slideW, slideH));
 
-                    if (el.Kind == SlideElementKind.Chart && el.ChartData.Count > 0)
-                    {
-                        DrawChart(gfx, el, rect);
-                        if (rotState is not null) gfx.Restore(rotState);
-                        continue;
-                    }
+                    // Slide caption + notes area below miniature
+                    var captionY = cy + slideH + 4;
+                    var timing = slide.RehearsedSeconds >= 0.5
+                        ? string.Create(CultureInfo.InvariantCulture, $"  ·  {TimeSpan.FromSeconds(slide.RehearsedSeconds):m\\:ss}")
+                        : string.Empty;
+                    gfx.DrawString(string.Create(CultureInfo.InvariantCulture, $"Slide {sIdx + 1}{timing}"), subFont, darkBrush, new XRect(cx, captionY, cellW, 12), XStringFormats.TopLeft);
 
-                    if (el.Kind == SlideElementKind.Table && el.TableRows.Count > 0)
+                    var notesY = captionY + 14;
+                    var notesH = Math.Max(14, cy + cellH - notesY);
+                    if (!string.IsNullOrWhiteSpace(slide.Notes))
                     {
-                        var cols = Math.Max(1, el.TableRows.Max(r => r.Count));
-                        var cw = rw / cols;
-                        var ch = rh / el.TableRows.Count;
-                        var hdrBrush = new XSolidBrush(ParseColor(el.StrokeColorHex ?? "#334155"));
-                        var bodyBrush = new XSolidBrush(ParseColor(el.FillColorHex ?? "#1E293B"));
-                        var borderPen = new XPen(ParseColor(el.StrokeColorHex ?? "#475569"), 0.8);
-                        var txtBrush = new XSolidBrush(ParseColor(el.TextColorHex ?? "#F8FAFC"));
-                        var hdrFont = new XFont("FolioSans", Math.Clamp(el.FontSize, 9, 24), XFontStyleEx.Bold);
-                        var cellFont = new XFont("FolioSans", Math.Clamp(el.FontSize, 9, 24), XFontStyleEx.Regular);
-                        for (var r = 0; r < el.TableRows.Count; r++)
-                        {
-                            for (var c = 0; c < cols; c++)
-                            {
-                                var cellRect = new XRect(rx + c * cw, ry + r * ch, cw, ch);
-                                gfx.DrawRectangle(borderPen, r == 0 ? hdrBrush : bodyBrush, cellRect);
-                                var txt = c < el.TableRows[r].Count ? el.TableRows[r][c] : string.Empty;
-                                gfx.DrawString(txt, r == 0 ? hdrFont : cellFont, txtBrush, new XRect(cellRect.X + 6, cellRect.Y, Math.Max(4, cw - 12), ch), XStringFormats.CenterLeft);
-                            }
-                        }
-                        if (rotState is not null) gfx.Restore(rotState);
-                        continue;
+                        DrawWrapped(gfx, slide.Notes, noteFont, mutedBrush, new XRect(cx, notesY, cellW, notesH), SlideAlignment.Left, centerVertically: false);
                     }
-
-                    var alpha = Math.Clamp(el.Opacity, 0.05, 1.0);
-                    var fill = !string.IsNullOrWhiteSpace(el.FillColorHex) ? new XSolidBrush(ParseColor(el.FillColorHex, alpha)) : null;
-                    var pen = !string.IsNullOrWhiteSpace(el.StrokeColorHex) ? new XPen(ParseColor(el.StrokeColorHex, alpha), 1.6) : null;
-
-                    if (el.Kind == SlideElementKind.Line)
+                    else
                     {
-                        var lpen = pen ?? new XPen(ParseColor(el.FillColorHex ?? "#2DD4BF", alpha), 2.4);
-                        gfx.DrawLine(lpen, new XPoint(rx, ry + rh / 2), new XPoint(rx + rw, ry + rh / 2));
+                        for (var ly = notesY + 10; ly < cy + cellH - 2; ly += 13)
+                            gfx.DrawLine(linePen, cx, ly, cx + cellW, ly);
                     }
-                    else if (el.Kind == SlideElementKind.Arrow)
-                    {
-                        var apen = pen ?? new XPen(ParseColor(el.FillColorHex ?? "#2DD4BF", alpha), 2.4);
-                        var ab = new XSolidBrush(apen.Color);
-                        var cy = ry + rh / 2;
-                        gfx.DrawLine(apen, new XPoint(rx, cy), new XPoint(rx + rw - 10, cy));
-                        gfx.DrawPolygon(ab, [new XPoint(rx + rw, cy), new XPoint(rx + rw - 14, cy - 7), new XPoint(rx + rw - 14, cy + 7)], XFillMode.Winding);
-                    }
-                    else if (el.Kind == SlideElementKind.Triangle)
-                    {
-                        XPoint[] pts = [new(rx + rw / 2, ry), new(rx + rw, ry + rh), new(rx, ry + rh)];
-                        if (fill is not null && pen is not null) gfx.DrawPolygon(pen, fill, pts, XFillMode.Winding);
-                        else if (fill is not null) gfx.DrawPolygon(fill, pts, XFillMode.Winding);
-                        else if (pen is not null) gfx.DrawPolygon(pen, pts);
-                    }
-                    else if (el.Kind == SlideElementKind.Ellipse)
-                    {
-                        if (fill is not null && pen is not null) gfx.DrawEllipse(pen, fill, rect);
-                        else if (fill is not null) gfx.DrawEllipse(fill, rect);
-                        else if (pen is not null) gfx.DrawEllipse(pen, rect);
-                    }
-                    else if (fill is not null || pen is not null)
-                    {
-                        var d = Math.Min(el.CornerRadius * 2, Math.Min(rw, rh));
-                        if (fill is not null && pen is not null) gfx.DrawRoundedRectangle(pen, fill, rx, ry, rw, rh, d, d);
-                        else if (fill is not null) gfx.DrawRoundedRectangle(fill, rx, ry, rw, rh, d, d);
-                        else if (pen is not null) gfx.DrawRoundedRectangle(pen, rx, ry, rw, rh, d, d);
-                    }
-
-                    if (!string.IsNullOrWhiteSpace(el.Text))
-                    {
-                        var style = (el.Bold, el.Italic) switch
-                        {
-                            (true, true) => XFontStyleEx.BoldItalic,
-                            (true, false) => XFontStyleEx.Bold,
-                            (false, true) => XFontStyleEx.Italic,
-                            _ => XFontStyleEx.Regular
-                        };
-                        if (el.Underline) style |= XFontStyleEx.Underline;
-                        var font = new XFont("FolioSans", Math.Clamp(el.FontSize, 8, 96), style);
-                        var brush = new XSolidBrush(ParseColor(el.TextColorHex, alpha));
-                        DrawWrapped(gfx, el.Text, font, brush, new XRect(rx + 8, ry + 6, Math.Max(10, rw - 16), Math.Max(10, rh - 12)), el.Alignment, el.Kind != SlideElementKind.Text);
-                    }
-
-                    if (rotState is not null) gfx.Restore(rotState);
-                }
-
-                // Slide footer & slide numbers
-                if (deck.ShowSlideNumbers || !string.IsNullOrWhiteSpace(deck.FooterText))
-                {
-                    var fFont = new XFont("FolioSans", 10, XFontStyleEx.Regular);
-                    var fBrush = new XSolidBrush(XColor.FromArgb(165, 148, 163, 184));
-                    if (!string.IsNullOrWhiteSpace(deck.FooterText))
-                        gfx.DrawString(deck.FooterText, fFont, fBrush, new XRect(24, pageH - 26, pageW - 100, 18), XStringFormats.CenterLeft);
-                    if (deck.ShowSlideNumbers)
-                        gfx.DrawString(string.Create(CultureInfo.InvariantCulture, $"{sIdx + 1} / {deck.Slides.Count}"), fFont, fBrush, new XRect(pageW - 90, pageH - 26, 66, 18), XStringFormats.CenterRight);
                 }
             }
 
@@ -193,6 +178,166 @@ public sealed class SlidesToPdfConverter : IDocumentConverter
                 try { File.Delete(tempPath); } catch { /* best-effort */ }
             }
             throw;
+        }
+    }
+
+    private static string ResolvePdfFontFamily(string? family)
+    {
+        if (string.IsNullOrWhiteSpace(family)) return "FolioSans";
+        if (family.Contains("Georgia", StringComparison.OrdinalIgnoreCase) ||
+            family.Contains("Times", StringComparison.OrdinalIgnoreCase) ||
+            family.Contains("Garamond", StringComparison.OrdinalIgnoreCase) ||
+            family.Contains("Palatino", StringComparison.OrdinalIgnoreCase) ||
+            family.Contains("Serif", StringComparison.OrdinalIgnoreCase))
+            return "FolioSerif";
+        if (family.Contains("Consolas", StringComparison.OrdinalIgnoreCase) ||
+            family.Contains("Cascadia", StringComparison.OrdinalIgnoreCase) ||
+            family.Contains("Courier", StringComparison.OrdinalIgnoreCase) ||
+            family.Contains("Mono", StringComparison.OrdinalIgnoreCase))
+            return "FolioMono";
+        return "FolioSans";
+    }
+
+    private static void RenderSlideToCanvas(XGraphics gfx, SlideDeckModel deck, SlidePage slide, int sIdx, double pageW, double pageH)
+    {
+        gfx.DrawRectangle(new XSolidBrush(ParseColor(slide.BackgroundHex)), 0, 0, pageW, pageH);
+
+        foreach (var el in slide.Elements)
+        {
+            var rx = el.X * pageW;
+            var ry = el.Y * pageH;
+            var rw = el.Width * pageW;
+            var rh = el.Height * pageH;
+            var rect = new XRect(rx, ry, rw, rh);
+            var rotState = Math.Abs(el.RotationDegrees) > 0.01 ? gfx.Save() : null;
+            if (rotState is not null)
+                gfx.RotateAtTransform(el.RotationDegrees, new XPoint(rx + rw / 2, ry + rh / 2));
+
+            if (el.Kind == SlideElementKind.Image && el.ImageBytes is { Length: > 0 })
+            {
+                try
+                {
+                    using var ms = new MemoryStream(el.ImageBytes);
+                    using var xImg = XImage.FromStream(ms);
+                    gfx.DrawImage(xImg, rect);
+                }
+                catch { /* ignore corrupt bytes */ }
+                if (rotState is not null) gfx.Restore(rotState);
+                continue;
+            }
+
+            if (el.Kind == SlideElementKind.Chart && el.ChartData.Count > 0)
+            {
+                DrawChart(gfx, el, rect);
+                if (rotState is not null) gfx.Restore(rotState);
+                continue;
+            }
+
+            if (el.Kind == SlideElementKind.Table && el.TableRows.Count > 0)
+            {
+                var cols = Math.Max(1, el.TableRows.Max(r => r.Count));
+                var cw = rw / cols;
+                var ch = rh / el.TableRows.Count;
+                var hdrBrush = new XSolidBrush(ParseColor(el.StrokeColorHex ?? "#334155"));
+                var bodyBrush = new XSolidBrush(ParseColor(el.FillColorHex ?? "#1E293B"));
+                var borderPen = new XPen(ParseColor(el.StrokeColorHex ?? "#475569"), 0.8);
+                var txtBrush = new XSolidBrush(ParseColor(el.TextColorHex ?? "#F8FAFC"));
+                var tblFam = ResolvePdfFontFamily(el.FontFamily);
+                var hdrFont = new XFont(tblFam, Math.Clamp(el.FontSize, 9, 24), XFontStyleEx.Bold);
+                var cellFont = new XFont(tblFam, Math.Clamp(el.FontSize, 9, 24), XFontStyleEx.Regular);
+                for (var r = 0; r < el.TableRows.Count; r++)
+                {
+                    for (var c = 0; c < cols; c++)
+                    {
+                        var cellRect = new XRect(rx + c * cw, ry + r * ch, cw, ch);
+                        gfx.DrawRectangle(borderPen, r == 0 ? hdrBrush : bodyBrush, cellRect);
+                        var txt = c < el.TableRows[r].Count ? el.TableRows[r][c] : string.Empty;
+                        gfx.DrawString(txt, r == 0 ? hdrFont : cellFont, txtBrush, new XRect(cellRect.X + 6, cellRect.Y, Math.Max(4, cw - 12), ch), XStringFormats.CenterLeft);
+                    }
+                }
+                if (rotState is not null) gfx.Restore(rotState);
+                continue;
+            }
+
+            var alpha = Math.Clamp(el.Opacity, 0.05, 1.0);
+            var fill = !string.IsNullOrWhiteSpace(el.FillColorHex) ? new XSolidBrush(ParseColor(el.FillColorHex, alpha)) : null;
+            var pen = !string.IsNullOrWhiteSpace(el.StrokeColorHex) ? new XPen(ParseColor(el.StrokeColorHex, alpha), 1.6) : null;
+
+            if (el.Kind == SlideElementKind.Line)
+            {
+                var lpen = pen ?? new XPen(ParseColor(el.FillColorHex ?? "#2DD4BF", alpha), 2.4);
+                gfx.DrawLine(lpen, new XPoint(rx, ry + rh / 2), new XPoint(rx + rw, ry + rh / 2));
+            }
+            else if (el.Kind == SlideElementKind.Arrow)
+            {
+                var apen = pen ?? new XPen(ParseColor(el.FillColorHex ?? "#2DD4BF", alpha), 2.4);
+                var ab = new XSolidBrush(apen.Color);
+                var cy = ry + rh / 2;
+                gfx.DrawLine(apen, new XPoint(rx, cy), new XPoint(rx + rw - 10, cy));
+                gfx.DrawPolygon(ab, [new XPoint(rx + rw, cy), new XPoint(rx + rw - 14, cy - 7), new XPoint(rx + rw - 14, cy + 7)], XFillMode.Winding);
+            }
+            else if (el.Kind == SlideElementKind.Triangle)
+            {
+                XPoint[] pts = [new(rx + rw / 2, ry), new(rx + rw, ry + rh), new(rx, ry + rh)];
+                if (fill is not null && pen is not null) gfx.DrawPolygon(pen, fill, pts, XFillMode.Winding);
+                else if (fill is not null) gfx.DrawPolygon(fill, pts, XFillMode.Winding);
+                else if (pen is not null) gfx.DrawPolygon(pen, pts);
+            }
+            else if (el.Kind == SlideElementKind.Callout)
+            {
+                var bodyH = rh * 0.80;
+                var d = Math.Min(el.CornerRadius * 2, Math.Min(rw, bodyH));
+                if (fill is not null && pen is not null) gfx.DrawRoundedRectangle(pen, fill, rx, ry, rw, bodyH, d, d);
+                else if (fill is not null) gfx.DrawRoundedRectangle(fill, rx, ry, rw, bodyH, d, d);
+                else if (pen is not null) gfx.DrawRoundedRectangle(pen, rx, ry, rw, bodyH, d, d);
+
+                XPoint[] tail = [new(rx + rw * 0.22, ry + bodyH - 1), new(rx + rw * 0.14, ry + rh), new(rx + rw * 0.36, ry + bodyH - 1)];
+                if (fill is not null && pen is not null) gfx.DrawPolygon(pen, fill, tail, XFillMode.Winding);
+                else if (fill is not null) gfx.DrawPolygon(fill, tail, XFillMode.Winding);
+                else if (pen is not null) gfx.DrawPolygon(pen, tail);
+            }
+            else if (el.Kind == SlideElementKind.Ellipse)
+            {
+                if (fill is not null && pen is not null) gfx.DrawEllipse(pen, fill, rect);
+                else if (fill is not null) gfx.DrawEllipse(fill, rect);
+                else if (pen is not null) gfx.DrawEllipse(pen, rect);
+            }
+            else if (fill is not null || pen is not null)
+            {
+                var d = Math.Min(el.CornerRadius * 2, Math.Min(rw, rh));
+                if (fill is not null && pen is not null) gfx.DrawRoundedRectangle(pen, fill, rx, ry, rw, rh, d, d);
+                else if (fill is not null) gfx.DrawRoundedRectangle(fill, rx, ry, rw, rh, d, d);
+                else if (pen is not null) gfx.DrawRoundedRectangle(pen, rx, ry, rw, rh, d, d);
+            }
+
+            if (!string.IsNullOrWhiteSpace(el.Text))
+            {
+                var style = (el.Bold, el.Italic) switch
+                {
+                    (true, true) => XFontStyleEx.BoldItalic,
+                    (true, false) => XFontStyleEx.Bold,
+                    (false, true) => XFontStyleEx.Italic,
+                    _ => XFontStyleEx.Regular
+                };
+                if (el.Underline) style |= XFontStyleEx.Underline;
+                var font = new XFont(ResolvePdfFontFamily(el.FontFamily), Math.Clamp(el.FontSize, 8, 96), style);
+                var brush = new XSolidBrush(ParseColor(el.TextColorHex, alpha));
+                var textH = el.Kind == SlideElementKind.Callout ? rh * 0.80 : rh;
+                DrawWrapped(gfx, el.Text, font, brush, new XRect(rx + 8, ry + 6, Math.Max(10, rw - 16), Math.Max(10, textH - 12)), el.Alignment, el.Kind != SlideElementKind.Text);
+            }
+
+            if (rotState is not null) gfx.Restore(rotState);
+        }
+
+        // Slide footer & slide numbers
+        if (deck.ShowSlideNumbers || !string.IsNullOrWhiteSpace(deck.FooterText))
+        {
+            var fFont = new XFont("FolioSans", 10, XFontStyleEx.Regular);
+            var fBrush = new XSolidBrush(XColor.FromArgb(165, 148, 163, 184));
+            if (!string.IsNullOrWhiteSpace(deck.FooterText))
+                gfx.DrawString(deck.FooterText, fFont, fBrush, new XRect(24, pageH - 26, pageW - 100, 18), XStringFormats.CenterLeft);
+            if (deck.ShowSlideNumbers)
+                gfx.DrawString(string.Create(CultureInfo.InvariantCulture, $"{sIdx + 1} / {deck.Slides.Count}"), fFont, fBrush, new XRect(pageW - 90, pageH - 26, 66, 18), XStringFormats.CenterRight);
         }
     }
 
@@ -243,8 +388,9 @@ public sealed class SlidesToPdfConverter : IDocumentConverter
             new XSolidBrush(ParseColor(el.FillColorHex ?? "#1E293B")),
             rect.X, rect.Y, rect.Width, rect.Height, 12, 12);
 
-        var titleFont = new XFont("FolioSans", 13, XFontStyleEx.Bold);
-        var labelFont = new XFont("FolioSans", 10, XFontStyleEx.Regular);
+        var fam = ResolvePdfFontFamily(el.FontFamily);
+        var titleFont = new XFont(fam, 13, XFontStyleEx.Bold);
+        var labelFont = new XFont(fam, 10, XFontStyleEx.Regular);
         var txtBrush = new XSolidBrush(ParseColor(el.TextColorHex ?? "#F8FAFC"));
 
         var topOffset = 14.0;
@@ -255,18 +401,26 @@ public sealed class SlidesToPdfConverter : IDocumentConverter
         }
 
         var plot = new XRect(rect.X + 20, rect.Y + topOffset, Math.Max(20, rect.Width - 40), Math.Max(20, rect.Height - topOffset - 32));
-        var maxVal = Math.Max(1.0, el.ChartData.Max(d => Math.Abs(d.Value)));
+        var maxPos = Math.Max(0.0, el.ChartData.Max(d => d.Value));
+        var minNeg = Math.Min(0.0, el.ChartData.Min(d => d.Value));
+        var range = Math.Max(1.0, maxPos - minNeg);
+        var usableH = Math.Max(10, plot.Height - 18);
+        var zeroY = plot.Y + 14 + (maxPos / range) * usableH;
+
+        gfx.DrawLine(new XPen(XColor.FromArgb(100, 148, 163, 184), 0.9), plot.X, zeroY, plot.Right, zeroY);
+
         var slotW = plot.Width / el.ChartData.Count;
         var barW = Math.Max(12, slotW * 0.56);
 
         for (var i = 0; i < el.ChartData.Count; i++)
         {
             var item = el.ChartData[i];
-            var barH = Math.Max(4, (Math.Max(0, item.Value) / maxVal) * (plot.Height - 16));
+            var barH = Math.Max(3, (Math.Abs(item.Value) / range) * usableH);
             var bx = plot.X + i * slotW + (slotW - barW) / 2;
-            var by = plot.Bottom - barH;
-            gfx.DrawRoundedRectangle(new XSolidBrush(ParseColor(item.ColorHex)), bx, by, barW, barH, 6, 6);
-            gfx.DrawString(item.Value.ToString("0.#", CultureInfo.InvariantCulture), labelFont, txtBrush, new XRect(bx - 10, by - 16, barW + 20, 14), XStringFormats.Center);
+            var by = item.Value >= 0 ? zeroY - barH : zeroY;
+            gfx.DrawRoundedRectangle(new XSolidBrush(ParseColor(item.ColorHex)), bx, by, barW, barH, 5, 5);
+            var valY = item.Value >= 0 ? by - 15 : by + barH + 2;
+            gfx.DrawString(item.Value.ToString("0.#", CultureInfo.InvariantCulture), labelFont, txtBrush, new XRect(bx - 10, valY, barW + 20, 14), XStringFormats.Center);
             gfx.DrawString(item.Label, labelFont, txtBrush, new XRect(plot.X + i * slotW, plot.Bottom + 4, slotW, 18), XStringFormats.Center);
         }
     }

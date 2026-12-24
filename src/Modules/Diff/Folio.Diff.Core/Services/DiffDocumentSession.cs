@@ -197,6 +197,20 @@ public sealed class DiffDocumentSession : IDocumentSession
         return true;
     }
 
+    public bool MergeAll(bool leftToRight)
+    {
+        if (string.Equals(LeftText, RightText, StringComparison.Ordinal)) return false;
+        var beforeLeft = LeftText;
+        var beforeRight = RightText;
+        var afterLeft = leftToRight ? beforeLeft : beforeRight;
+        var afterRight = leftToRight ? beforeLeft : beforeRight;
+        CommandHistory.Execute(new DiffMergeCommand(
+            leftToRight ? "Merge all Left → Right" : "Merge all Right → Left",
+            () => { LeftText = afterLeft; RightText = afterRight; Recompute(markDirty: true); },
+            () => { LeftText = beforeLeft; RightText = beforeRight; Recompute(markDirty: true); }));
+        return true;
+    }
+
     public bool Undo() => CommandHistory.Undo();
     public bool Redo() => CommandHistory.Redo();
 

@@ -197,9 +197,26 @@ public sealed class BookCompileSettings
     public bool IncludeToc { get; set; } = true;
     public string SceneBreakOrnament { get; set; } = "✦  ✦  ✦";
     public string? CoverImagePath { get; set; }
+    public string BodyFont { get; set; } = "Georgia";
+    public double BodyFontSizePt { get; set; } = 10.5;
+    public double LineSpacing { get; set; } = 1.45;
+    public double InsideGutterPt { get; set; } = 54.0;
+    public double OutsideMarginPt { get; set; } = 42.0;
+    public double FirstLineIndentPt { get; set; } = 18.0;
 }
 
 public sealed record EntityMention(string SceneId, string SceneTitle, int Count);
+public sealed record CharacterMatrixCell(string SceneId, string SceneTitle, int Hits, bool IsPov)
+{
+    public string Display => Hits > 0 ? (IsPov ? $"★{Hits}" : Hits.ToString(CultureInfo.InvariantCulture)) : (IsPov ? "★" : "·");
+    public string CellBgHex => IsPov ? "#332DD4BF" : (Hits > 0 ? "#2A6366F1" : "Transparent");
+}
+public sealed record CharacterMatrixRow(string EntityId, string CharacterName, int TotalAppearances, IReadOnlyList<CharacterMatrixCell> Cells);
+public sealed record SnapshotDiffLine(string Kind, string SnapshotText, string CurrentText)
+{
+    public string Badge => Kind switch { "Added" => "+", "Removed" => "−", "Changed" => "~", _ => "=" };
+    public string RowBgHex => Kind switch { "Added" => "#1F10B981", "Removed" => "#24EF4444", "Changed" => "#22F59E0B", _ => "Transparent" };
+}
 public sealed record TimelineWarning(string SceneId, string SceneTitle, string StoryDate, string Message);
 public sealed record ManuscriptSearchHit(string SceneId, string SceneTitle, int Index, int Length, string Snippet);
 
@@ -295,6 +312,56 @@ public sealed class BookProject
         TakeSnapshot(sceneId, "Auto-Backup Before Restore");
         scene.Content = snap.Content;
         return true;
+    }
+
+    public IReadOnlyList<SnapshotDiffLine> CompareSnapshotWithCurrent(string sceneId, string snapshotId)
+    {
+        var scene = Nodes.FirstOrDefault(n => string.Equals(n.Id, sceneId, StringComparison.Ordinal));
+        var snap = scene?.Snapshots.FirstOrDefault(s => string.Equals(s.Id, snapshotId, StringComparison.Ordinal));
+        if (scene is null || snap is null) return [];
+
+        var oldParas = (snap.Content ?? string.Empty).Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+        var newParas = (scene.Content ?? string.Empty).Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+        var max = Math.Max(oldParas.Length, newParas.Length);
+        var rows = new List<SnapshotDiffLine>(max);
+        for (var i = 0; i < max; i++)
+        {
+            var a = i < oldParas.Length ? oldParas[i] : string.Empty;
+            var b = i < newParas.Length ? newParas[i] : string.Empty;
+            if (string.Equals(a, b, StringComparison.Ordinal))
+                rows.Add(new SnapshotDiffLine("Same", a, b));
+            else if (string.IsNullOrEmpty(a))
+                rows.Add(new SnapshotDiffLine("Added", string.Empty, b));
+            else if (string.IsNullOrEmpty(b))
+                rows.Add(new SnapshotDiffLine("Removed", a, string.Empty));
+            else
+                rows.Add(new SnapshotDiffLine("Changed", a, b));
+        }
+        return rows;
+    }
+
+    public IReadOnlyList<CharacterMatrixRow> BuildCharacterAppearanceMatrix()
+    {
+        var scenes = ActiveScenes.ToList();
+        var chars = Entities.Where(e => e.Kind == StoryEntityKind.Character).ToList();
+        var result = new List<CharacterMatrixRow>(chars.Count);
+        foreach (var ch in chars)
+        {
+            var mentionsByScene = FindEntityMentions(ch).ToDictionary(m => m.SceneId, m => m.Count, StringComparer.Ordinal);
+            var cells = new List<CharacterMatrixCell>(scenes.Count);
+            var total = 0;
+            foreach (var sc in scenes)
+            {
+                var hits = mentionsByScene.GetValueOrDefault(sc.Id, 0);
+                var isPov = !string.IsNullOrWhiteSpace(sc.PovCharacter) &&
+                            (sc.PovCharacter.Contains(ch.Name, StringComparison.OrdinalIgnoreCase) ||
+                             ch.Name.Contains(sc.PovCharacter.Trim(), StringComparison.OrdinalIgnoreCase));
+                if (hits > 0 || isPov) total++;
+                cells.Add(new CharacterMatrixCell(sc.Id, sc.Title, hits, isPov));
+            }
+            result.Add(new CharacterMatrixRow(ch.Id, ch.Name, total, cells));
+        }
+        return result;
     }
 
     public bool DeleteEntity(string entityId)

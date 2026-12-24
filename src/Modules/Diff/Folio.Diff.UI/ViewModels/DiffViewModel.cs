@@ -61,6 +61,9 @@ public static class DiffBrushes
         _ => NeutralSign
     };
 
+    public static readonly IBrush CollapseBg = new SolidColorBrush(Color.Parse("#1F4F8CFF"));
+    public static readonly IBrush CollapseFg = new SolidColorBrush(Color.Parse("#60A5FA"));
+
     public static string SignFor(DiffLineKind kind) => kind switch
     {
         DiffLineKind.Added => "+",
@@ -84,9 +87,18 @@ public sealed record SideBySideRowItem(
     IBrush RightGutterBg,
     IBrush RightSignFg,
     IReadOnlyList<InlineDiffSpan>? RightSpans,
-    int? HunkIndex = null)
+    int? HunkIndex = null,
+    bool IsCollapseDivider = false)
 {
     public bool IsHunkStart => HunkIndex.HasValue;
+
+    public static SideBySideRowItem CollapseDivider(int hiddenCount)
+    {
+        var label = string.Create(CultureInfo.InvariantCulture, $"··· {hiddenCount} unchanged line{(hiddenCount == 1 ? "" : "s")} hidden ···");
+        return new("···", "", label, DiffBrushes.CollapseBg, DiffBrushes.CollapseBg, DiffBrushes.CollapseFg, null,
+            "···", "", label, DiffBrushes.CollapseBg, DiffBrushes.CollapseBg, DiffBrushes.CollapseFg, null,
+            HunkIndex: null, IsCollapseDivider: true);
+    }
 
     public static SideBySideRowItem From(SideBySideDiffRow row, int? hunkIndex = null) => new(
         row.LeftLineLabel,
@@ -113,16 +125,28 @@ public sealed record UnifiedLineItem(
     string Text,
     IBrush RowBg,
     IBrush GutterBg,
-    IBrush SignFg)
+    IBrush SignFg,
+    bool IsAddedSide,
+    IReadOnlyList<InlineDiffSpan>? Spans = null,
+    int? HunkIndex = null)
 {
-    public static UnifiedLineItem From(UnifiedDiffLine line) => new(
+    public static UnifiedLineItem CollapseDivider(int hiddenCount)
+    {
+        var label = string.Create(CultureInfo.InvariantCulture, $"··· {hiddenCount} unchanged line{(hiddenCount == 1 ? "" : "s")} hidden ···");
+        return new("···", "···", "", label, DiffBrushes.CollapseBg, DiffBrushes.CollapseBg, DiffBrushes.CollapseFg, false);
+    }
+
+    public static UnifiedLineItem From(UnifiedDiffLine line, IReadOnlyList<InlineDiffSpan>? spans = null, int? hunkIndex = null) => new(
         line.LeftLineLabel,
         line.RightLineLabel,
         DiffBrushes.SignFor(line.Kind),
         line.Text,
         DiffBrushes.BackgroundFor(line.Kind),
         DiffBrushes.GutterFor(line.Kind),
-        DiffBrushes.SignBrushFor(line.Kind));
+        DiffBrushes.SignBrushFor(line.Kind),
+        line.Kind == DiffLineKind.Added,
+        spans,
+        hunkIndex);
 }
 
 public sealed partial class DiffViewModel : ObservableObject, ISessionCommandContributor, IDisposable
@@ -194,6 +218,18 @@ public sealed partial class DiffViewModel : ObservableObject, ISessionCommandCon
 
     [ObservableProperty]
     private bool _collapseUnchanged;
+
+    [ObservableProperty]
+    private bool _showWhitespace;
+
+    [ObservableProperty]
+    private string _folderExcludePattern = "bin;obj;node_modules;*.tmp";
+
+    [ObservableProperty]
+    private IReadOnlyList<int> _minimapMarkers = [];
+
+    public ObservableCollection<ThreeWayMerger.MergeConflictBlock> MergeConflicts { get; } = [];
+    public bool HasMergeConflicts => MergeConflicts.Count > 0;
 
     [ObservableProperty]
     private bool _isFindOpen;
@@ -370,20 +406,74 @@ public sealed partial class DiffViewModel : ObservableObject, ISessionCommandCon
 
         var keepSide = ComputeContextMask(res.SideBySide.Count, i => res.SideBySide[i].IsChange, radius: 3);
         SideBySideRows.Clear();
+        var markers = new List<int>(res.SideBySide.Count);
+        var hiddenSide = 0;
         for (var i = 0; i < res.SideBySide.Count; i++)
         {
-            if (CollapseUnchanged && !keepSide[i]) continue;
+            if (CollapseUnchanged && !keepSide[i])
+            {
+                hiddenSide++;
+                continue;
+            }
+            if (hiddenSide > 0)
+            {
+                SideBySideRows.Add(SideBySideRowItem.CollapseDivider(hiddenSide));
+                markers.Add(0);
+                hiddenSide = 0;
+            }
+            var row = res.SideBySide[i];
             hunkStartMap.TryGetValue(i, out var hIdx);
-            SideBySideRows.Add(SideBySideRowItem.From(res.SideBySide[i], hunkStartMap.ContainsKey(i) ? hIdx : null));
+            SideBySideRows.Add(SideBySideRowItem.From(row, hunkStartMap.ContainsKey(i) ? hIdx : null));
+            markers.Add(row.LeftKind == DiffLineKind.Removed && row.RightKind == DiffLineKind.Added ? 3
+                : row.RightKind == DiffLineKind.Added ? 1
+                : row.LeftKind == DiffLineKind.Removed ? 2 : 0);
+        }
+        if (hiddenSide > 0)
+        {
+            SideBySideRows.Add(SideBySideRowItem.CollapseDivider(hiddenSide));
+            markers.Add(0);
+        }
+
+        // Map inline spans from SideBySide rows to Unified lines by LeftLineLabel / RightLineLabel
+        var leftSpanByLine = new Dictionary<string, IReadOnlyList<InlineDiffSpan>>(StringComparer.Ordinal);
+        var rightSpanByLine = new Dictionary<string, IReadOnlyList<InlineDiffSpan>>(StringComparer.Ordinal);
+        foreach (var sr in res.SideBySide)
+        {
+            if (!string.IsNullOrEmpty(sr.LeftLineLabel) && sr.LeftSpans is { Count: > 0 }) leftSpanByLine[sr.LeftLineLabel] = sr.LeftSpans;
+            if (!string.IsNullOrEmpty(sr.RightLineLabel) && sr.RightSpans is { Count: > 0 }) rightSpanByLine[sr.RightLineLabel] = sr.RightSpans;
         }
 
         var keepUni = ComputeContextMask(res.Unified.Count, i => res.Unified[i].Kind != DiffLineKind.Unchanged, radius: 3);
         UnifiedLines.Clear();
+        var hiddenUni = 0;
+        var uniHunkCounter = 0;
         for (var i = 0; i < res.Unified.Count; i++)
         {
-            if (CollapseUnchanged && !keepUni[i]) continue;
-            UnifiedLines.Add(UnifiedLineItem.From(res.Unified[i]));
+            var u = res.Unified[i];
+            var isChange = u.Kind != DiffLineKind.Unchanged;
+            var prevChange = i > 0 && res.Unified[i - 1].Kind != DiffLineKind.Unchanged;
+            int? uHunkIdx = null;
+            if (isChange && !prevChange) uHunkIdx = uniHunkCounter++;
+
+            if (CollapseUnchanged && !keepUni[i])
+            {
+                hiddenUni++;
+                continue;
+            }
+            if (hiddenUni > 0)
+            {
+                UnifiedLines.Add(UnifiedLineItem.CollapseDivider(hiddenUni));
+                hiddenUni = 0;
+            }
+            IReadOnlyList<InlineDiffSpan>? spans = null;
+            if (u.Kind == DiffLineKind.Removed && !string.IsNullOrEmpty(u.LeftLineLabel)) leftSpanByLine.TryGetValue(u.LeftLineLabel, out spans);
+            else if (u.Kind == DiffLineKind.Added && !string.IsNullOrEmpty(u.RightLineLabel)) rightSpanByLine.TryGetValue(u.RightLineLabel, out spans);
+            UnifiedLines.Add(UnifiedLineItem.From(u, spans, uHunkIdx));
         }
+        if (hiddenUni > 0)
+            UnifiedLines.Add(UnifiedLineItem.CollapseDivider(hiddenUni));
+
+        MinimapMarkers = markers;
     }
 
     private static bool[] ComputeContextMask(int count, Func<int, bool> isChange, int radius)
@@ -404,9 +494,24 @@ public sealed partial class DiffViewModel : ObservableObject, ISessionCommandCon
     [RelayCommand] private void SetEditMode() => ViewMode = DiffViewMode.Edit;
     [RelayCommand] private void SetThreeWayMode() => ViewMode = DiffViewMode.ThreeWay;
     [RelayCommand] private void ToggleWordWrap() => WordWrap = !WordWrap;
+    [RelayCommand] private void ToggleShowWhitespace() => ShowWhitespace = !ShowWhitespace;
     [RelayCommand] private void ToggleCollapseUnchanged() => CollapseUnchanged = !CollapseUnchanged;
     [RelayCommand] public void Undo() => _session.Undo();
     [RelayCommand] public void Redo() => _session.Redo();
+
+    [RelayCommand]
+    public void MergeAllLeftToRight()
+    {
+        if (_session.MergeAll(leftToRight: true))
+            StatusNote = "Merged ALL changes Left → Right (Ctrl+Z to undo).";
+    }
+
+    [RelayCommand]
+    public void MergeAllRightToLeft()
+    {
+        if (_session.MergeAll(leftToRight: false))
+            StatusNote = "Merged ALL changes Right → Left (Ctrl+Z to undo).";
+    }
 
     [RelayCommand]
     public void OpenFind() => IsFindOpen = true;
@@ -415,24 +520,79 @@ public sealed partial class DiffViewModel : ObservableObject, ISessionCommandCon
     public void CloseFind() { IsFindOpen = false; FindStatus = string.Empty; }
 
     [RelayCommand]
-    public void FindNext()
+    public void FindNext() => FindInActiveView(forward: true);
+
+    [RelayCommand]
+    public void FindPrev() => FindInActiveView(forward: false);
+
+    private void FindInActiveView(bool forward)
     {
-        if (string.IsNullOrWhiteSpace(FindQuery) || SideBySideRows.Count == 0) { FindStatus = string.Empty; return; }
-        var start = SelectedSideRowIndex < 0 ? 0 : (SelectedSideRowIndex + 1) % SideBySideRows.Count;
-        for (var step = 0; step < SideBySideRows.Count; step++)
+        if (string.IsNullOrWhiteSpace(FindQuery)) { FindStatus = string.Empty; return; }
+
+        if (IsUnified)
         {
-            var idx = (start + step) % SideBySideRows.Count;
-            var r = SideBySideRows[idx];
-            if (r.LeftText.Contains(FindQuery, StringComparison.OrdinalIgnoreCase) ||
-                r.RightText.Contains(FindQuery, StringComparison.OrdinalIgnoreCase))
-            {
-                SelectedSideRowIndex = idx;
-                ScrollToRowRequested?.Invoke(this, idx);
-                FindStatus = string.Create(CultureInfo.InvariantCulture, $"Line {idx + 1}");
-                return;
-            }
+            var matches = new List<int>();
+            for (var i = 0; i < UnifiedLines.Count; i++)
+                if (UnifiedLines[i].Text.Contains(FindQuery, StringComparison.OrdinalIgnoreCase)) matches.Add(i);
+            if (matches.Count == 0) { FindStatus = "0 matches"; return; }
+            var cur = SelectedUnifiedRowIndex;
+            var idx = forward
+                ? (matches.FindIndex(m => m > cur) is >= 0 and var f ? f : 0)
+                : (matches.FindLastIndex(m => m < cur) is >= 0 and var b ? b : matches.Count - 1);
+            SelectedUnifiedRowIndex = matches[idx];
+            ScrollToRowRequested?.Invoke(this, matches[idx]);
+            FindStatus = string.Create(CultureInfo.InvariantCulture, $"Match {idx + 1}/{matches.Count}");
+            return;
         }
-        FindStatus = "0 matches";
+
+        if (IsFoldersMode)
+        {
+            var matches = new List<int>();
+            for (var i = 0; i < FolderEntries.Count; i++)
+                if (FolderEntries[i].RelativePath.Contains(FindQuery, StringComparison.OrdinalIgnoreCase)) matches.Add(i);
+            if (matches.Count == 0) { FindStatus = "0 matches"; return; }
+            var cur = SelectedFolderEntry is not null ? FolderEntries.IndexOf(SelectedFolderEntry) : -1;
+            var idx = forward
+                ? (matches.FindIndex(m => m > cur) is >= 0 and var f ? f : 0)
+                : (matches.FindLastIndex(m => m < cur) is >= 0 and var b ? b : matches.Count - 1);
+            SelectedFolderEntry = FolderEntries[matches[idx]];
+            FindStatus = string.Create(CultureInfo.InvariantCulture, $"File {idx + 1}/{matches.Count}");
+            return;
+        }
+
+        var sideMatches = new List<int>();
+        for (var i = 0; i < SideBySideRows.Count; i++)
+        {
+            var r = SideBySideRows[i];
+            if (!r.IsCollapseDivider &&
+                (r.LeftText.Contains(FindQuery, StringComparison.OrdinalIgnoreCase) ||
+                 r.RightText.Contains(FindQuery, StringComparison.OrdinalIgnoreCase)))
+                sideMatches.Add(i);
+        }
+        if (sideMatches.Count == 0) { FindStatus = "0 matches"; return; }
+        var curSide = SelectedSideRowIndex;
+        var sIdx = forward
+            ? (sideMatches.FindIndex(m => m > curSide) is >= 0 and var sf ? sf : 0)
+            : (sideMatches.FindLastIndex(m => m < curSide) is >= 0 and var sb ? sb : sideMatches.Count - 1);
+        SelectedSideRowIndex = sideMatches[sIdx];
+        ScrollToRowRequested?.Invoke(this, sideMatches[sIdx]);
+        FindStatus = string.Create(CultureInfo.InvariantCulture, $"Match {sIdx + 1}/{sideMatches.Count} (Row {sideMatches[sIdx] + 1})");
+    }
+
+    public void JumpToMinimapRow(int sideRowIdx)
+    {
+        if (sideRowIdx < 0) return;
+        if (IsSideBySide && sideRowIdx < SideBySideRows.Count)
+        {
+            SelectedSideRowIndex = sideRowIdx;
+            ScrollToRowRequested?.Invoke(this, sideRowIdx);
+        }
+        else if (IsUnified && UnifiedLines.Count > 0)
+        {
+            var mapped = Math.Clamp((int)Math.Round(sideRowIdx * (UnifiedLines.Count / (double)Math.Max(1, SideBySideRows.Count))), 0, UnifiedLines.Count - 1);
+            SelectedUnifiedRowIndex = mapped;
+            ScrollToRowRequested?.Invoke(this, mapped);
+        }
     }
 
     public void MergeSpecificHunk(int hunkIndex, bool leftToRight)
@@ -476,13 +636,53 @@ public sealed partial class DiffViewModel : ObservableObject, ISessionCommandCon
     }
 
     [RelayCommand]
+    public async Task LoadBaseFileAsync()
+    {
+        var path = await _fileDialogService.ShowOpenFileAsync(["*"]);
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
+        try
+        {
+            BaseText = await Task.Run(() => DiffTextLoader.LoadFileText(path));
+            ThreeWayStatusText = $"Loaded Base: {Path.GetFileName(path)}";
+        }
+        catch (Exception ex) { ThreeWayStatusText = $"Load Base failed: {ex.Message}"; }
+    }
+
+    [RelayCommand]
     public void RunThreeWayMerge()
     {
         var res = ThreeWayMerger.Merge(BaseText ?? string.Empty, LeftText ?? string.Empty, RightText ?? string.Empty);
         MergedOutputText = res.MergedText;
+        RefreshMergeConflicts();
         ThreeWayStatusText = res.ConflictCount == 0
             ? string.Create(CultureInfo.InvariantCulture, $"Clean 3-way merge — {res.AutoMergedCount} change(s) auto-merged, 0 conflicts.")
-            : string.Create(CultureInfo.InvariantCulture, $"{res.AutoMergedCount} auto-merged · {res.ConflictCount} conflict(s) marked with <<<<<<< / >>>>>>>");
+            : string.Create(CultureInfo.InvariantCulture, $"{res.AutoMergedCount} auto-merged · {res.ConflictCount} conflict(s) — click Accept Left / Right / Both below");
+    }
+
+    private void RefreshMergeConflicts()
+    {
+        MergeConflicts.Clear();
+        foreach (var c in ThreeWayMerger.ParseConflicts(MergedOutputText ?? string.Empty))
+            MergeConflicts.Add(c);
+        OnPropertyChanged(nameof(HasMergeConflicts));
+    }
+
+    public void ResolveSingleConflict(int conflictIndex, string choice)
+    {
+        MergedOutputText = ThreeWayMerger.ResolveConflict(MergedOutputText ?? string.Empty, conflictIndex, choice);
+        RefreshMergeConflicts();
+        ThreeWayStatusText = MergeConflicts.Count == 0
+            ? "All merge conflicts resolved! Ready to Save Merged."
+            : string.Create(CultureInfo.InvariantCulture, $"Resolved conflict ({choice}) · {MergeConflicts.Count} remaining.");
+    }
+
+    [RelayCommand]
+    public void ResolveAllConflicts(string choice)
+    {
+        if (MergeConflicts.Count == 0) return;
+        MergedOutputText = ThreeWayMerger.ResolveConflict(MergedOutputText ?? string.Empty, -1, choice);
+        RefreshMergeConflicts();
+        ThreeWayStatusText = $"Resolved all conflicts using '{choice}'. Ready to Save Merged.";
     }
 
     [RelayCommand]
@@ -590,13 +790,16 @@ public sealed partial class DiffViewModel : ObservableObject, ISessionCommandCon
         await RefreshFolderComparisonAsync();
     }
 
+    [RelayCommand]
     private async Task RefreshFolderComparisonAsync()
     {
         if (string.IsNullOrWhiteSpace(_lastLeftFolder) || string.IsNullOrWhiteSpace(_lastRightFolder)) return;
         try
         {
             StatusNote = "Comparing folders...";
-            var items = await Task.Run(() => FolderDiffService.Compare(_lastLeftFolder, _lastRightFolder));
+            var excludes = (FolderExcludePattern ?? string.Empty)
+                .Split([';', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var items = await Task.Run(() => FolderDiffService.Compare(_lastLeftFolder, _lastRightFolder, excludes));
             _allFolderEntries.Clear();
             _allFolderEntries.AddRange(items);
             RebuildFolderEntries();
@@ -607,12 +810,38 @@ public sealed partial class DiffViewModel : ObservableObject, ISessionCommandCon
             FolderSummaryText = string.Create(CultureInfo.InvariantCulture,
                 $"{Path.GetFileName(_lastLeftFolder)} ↔ {Path.GetFileName(_lastRightFolder)}  ·  {mod} modified · +{add} added · −{rem} removed ({items.Count} total)");
             ViewMode = DiffViewMode.Folders;
-            StatusNote = "Double-click any file row to diff, or use Sync L→R / R→L to copy files.";
+            StatusNote = "Double-click any file row to diff, or use Mirror L→R / Update Newer for batch sync.";
         }
         catch (Exception ex)
         {
             StatusNote = $"Folder diff failed: {ex.Message}";
         }
+    }
+
+    [RelayCommand]
+    public async Task MirrorFoldersLeftToRightAsync()
+    {
+        if (_lastLeftFolder is null || _lastRightFolder is null || _allFolderEntries.Count == 0) return;
+        try
+        {
+            var count = await Task.Run(() => FolderDiffService.MirrorLeftToRight(_allFolderEntries, _lastLeftFolder, _lastRightFolder, deleteExtraRight: false));
+            StatusNote = string.Create(CultureInfo.InvariantCulture, $"Batch synced {count} file(s) Left → Right");
+            await RefreshFolderComparisonAsync();
+        }
+        catch (Exception ex) { StatusNote = $"Batch mirror failed: {ex.Message}"; }
+    }
+
+    [RelayCommand]
+    public async Task SyncNewerFoldersAsync()
+    {
+        if (_lastLeftFolder is null || _lastRightFolder is null || _allFolderEntries.Count == 0) return;
+        try
+        {
+            var count = await Task.Run(() => FolderDiffService.SyncNewerFiles(_allFolderEntries, _lastLeftFolder, _lastRightFolder));
+            StatusNote = string.Create(CultureInfo.InvariantCulture, $"Updated {count} newer file(s) across both folders");
+            await RefreshFolderComparisonAsync();
+        }
+        catch (Exception ex) { StatusNote = $"Sync newer failed: {ex.Message}"; }
     }
 
     private void RebuildFolderEntries()
@@ -738,9 +967,8 @@ public sealed partial class DiffViewModel : ObservableObject, ISessionCommandCon
 
         if (IsSideBySide)
         {
-            var visibleIdx = CollapseUnchanged
-                ? SideBySideRows.ToList().FindIndex(r => r.HunkIndex == hunkIdx)
-                : sideRow;
+            var visibleIdx = SideBySideRows.ToList().FindIndex(r => r.HunkIndex == hunkIdx);
+            if (visibleIdx < 0 && !CollapseUnchanged) visibleIdx = sideRow;
             if (visibleIdx >= 0 && visibleIdx < SideBySideRows.Count)
             {
                 SelectedSideRowIndex = visibleIdx;
@@ -749,9 +977,13 @@ public sealed partial class DiffViewModel : ObservableObject, ISessionCommandCon
         }
         else
         {
-            var unifiedIdx = FindUnifiedHunkIndex(hunkIdx);
-            SelectedUnifiedRowIndex = unifiedIdx;
-            ScrollToRowRequested?.Invoke(this, unifiedIdx);
+            var visibleUniIdx = UnifiedLines.ToList().FindIndex(u => u.HunkIndex == hunkIdx);
+            if (visibleUniIdx < 0) visibleUniIdx = FindUnifiedHunkIndex(hunkIdx);
+            if (visibleUniIdx >= 0 && visibleUniIdx < UnifiedLines.Count)
+            {
+                SelectedUnifiedRowIndex = visibleUniIdx;
+                ScrollToRowRequested?.Invoke(this, visibleUniIdx);
+            }
         }
     }
 

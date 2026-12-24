@@ -18,11 +18,11 @@ public static class SampleDeckFactory
             BackgroundHex = theme.BackgroundHex,
             Notes = "Welcome everyone. Folio unites 8 desktop productivity apps inside one cross-platform .NET 10 + Avalonia workspace."
         };
-        s1.Elements.Add(new SlideElement { Kind = SlideElementKind.Rectangle, X = 0.08, Y = 0.25, Width = 0.24, Height = 0.06, FillColorHex = "#134E4A", CornerRadius = 14, Text = "FOLIO v7.0  ·  .NET 10", FontSize = 11, Bold = true, TextColorHex = theme.AccentHex, Alignment = SlideAlignment.Center });
+        s1.Elements.Add(new SlideElement { Kind = SlideElementKind.Rectangle, X = 0.08, Y = 0.25, Width = 0.24, Height = 0.06, FillColorHex = "#134E4A", CornerRadius = 14, Text = "FOLIO v10.0  ·  .NET 10", FontSize = 11, Bold = true, TextColorHex = theme.AccentHex, Alignment = SlideAlignment.Center });
         s1.Elements.Add(new SlideElement { Kind = SlideElementKind.Text, X = 0.08, Y = 0.34, Width = 0.84, Height = 0.16, Text = "Folio Document Suite", FontSize = 48, Bold = true, TextColorHex = theme.TitleHex });
-        s1.Elements.Add(new SlideElement { Kind = SlideElementKind.Text, X = 0.08, Y = 0.50, Width = 0.78, Height = 0.12, Text = "One modular, local-first workspace for PDFs, spreadsheets, Word docs, presentations, Markdown, photos, archives, and diffs.", FontSize = 19, TextColorHex = theme.BodyHex });
+        s1.Elements.Add(new SlideElement { Kind = SlideElementKind.Text, X = 0.08, Y = 0.50, Width = 0.78, Height = 0.12, Text = "One modular, local-first workspace for PDFs, spreadsheets, Word/Author docs, slides, vector design, Markdown, photos, archives, and diffs.", FontSize = 19, TextColorHex = theme.BodyHex });
         s1.Elements.Add(new SlideElement { Kind = SlideElementKind.Rectangle, X = 0.08, Y = 0.68, Width = 0.12, Height = 0.012, FillColorHex = theme.AccentHex, CornerRadius = 4 });
-        s1.Elements.Add(new SlideElement { Kind = SlideElementKind.Text, X = 0.08, Y = 0.72, Width = 0.86, Height = 0.06, Text = "PDF  ·  Sheets  ·  Writer  ·  Slides  ·  Markdown  ·  Photos  ·  Archive  ·  Diff", FontSize = 13.5, Bold = true, TextColorHex = "#94A3B8" });
+        s1.Elements.Add(new SlideElement { Kind = SlideElementKind.Text, X = 0.08, Y = 0.72, Width = 0.86, Height = 0.06, Text = "PDF  ·  Sheets  ·  Writer  ·  Slides  ·  Design  ·  Markdown  ·  Photos  ·  Archive  ·  Diff", FontSize = 13.5, Bold = true, TextColorHex = "#94A3B8" });
         deck.Slides.Add(s1);
 
         // Slide 2: Architecture
@@ -58,7 +58,7 @@ public static class SampleDeckFactory
         s3.Elements.Add(new SlideElement { Kind = SlideElementKind.Text, X = 0.07, Y = 0.12, Width = 0.86, Height = 0.10, Text = "Engineering by the Numbers", FontSize = 32, Bold = true, TextColorHex = theme.TitleHex, Alignment = SlideAlignment.Center });
         string[][] kpis =
         [
-            ["8", "Integrated Apps", "PDF, Sheets, Writer, Slides, Markdown, Photos, Archive & Diff"],
+            ["9", "Integrated Apps", "PDF, Sheets, Writer, Slides, Design, Markdown, Photos, Archive & Diff"],
             ["20+", "File Formats", ".pdf, .xlsx, .docx, .pptx, .md, .zip, .patch & more"],
             ["100%", "Permissive Licenses", "MIT / Apache 2.0 / BSD · 0 build warnings"]
         ];
@@ -124,12 +124,14 @@ public sealed class SlideDocumentSession : IDocumentSession
         var beforeTransition = Model.Transition;
         var beforeNums = Model.ShowSlideNumbers;
         var beforeFooter = Model.FooterText;
+        var beforeMaster = Model.Master with { };
         mutate();
         var after = Model.Slides.Select(s => s.Clone()).ToList();
         var afterTheme = Model.ThemeName;
         var afterTransition = Model.Transition;
         var afterNums = Model.ShowSlideNumbers;
         var afterFooter = Model.FooterText;
+        var afterMaster = Model.Master with { };
 
         if (_mutationVersion < _cleanMutationVersion)
             _cleanMutationVersion = int.MinValue;
@@ -144,6 +146,7 @@ public sealed class SlideDocumentSession : IDocumentSession
                 Model.Transition = afterTransition;
                 Model.ShowSlideNumbers = afterNums;
                 Model.FooterText = afterFooter;
+                Model.Master = afterMaster with { };
             },
             () =>
             {
@@ -153,6 +156,7 @@ public sealed class SlideDocumentSession : IDocumentSession
                 Model.Transition = beforeTransition;
                 Model.ShowSlideNumbers = beforeNums;
                 Model.FooterText = beforeFooter;
+                Model.Master = beforeMaster with { };
             }));
         _mutationVersion++;
         DeckChanged?.Invoke(this, EventArgs.Empty);
@@ -269,7 +273,8 @@ public sealed class SlideDocumentSession : IDocumentSession
             ThemeName = Model.ThemeName,
             Transition = Model.Transition,
             ShowSlideNumbers = Model.ShowSlideNumbers,
-            FooterText = Model.FooterText
+            FooterText = Model.FooterText,
+            Master = Model.Master with { }
         };
         snapshot.Slides.AddRange(Model.Slides.Select(s => s.Clone()));
 
@@ -285,17 +290,31 @@ public sealed class SlideDocumentSession : IDocumentSession
 
     public Task ExportPdfAsync(string destinationPath, CancellationToken cancellationToken = default)
     {
+        var snapshot = CreateDeckSnapshot();
+        var docTitle = Path.GetFileNameWithoutExtension(Title);
+        return Task.Run(() => SlidesToPdfConverter.ExportToPdf(snapshot, docTitle, destinationPath, cancellationToken), cancellationToken);
+    }
+
+    public Task ExportHandoutsPdfAsync(string destinationPath, CancellationToken cancellationToken = default)
+    {
+        var snapshot = CreateDeckSnapshot();
+        var docTitle = Path.GetFileNameWithoutExtension(Title);
+        return Task.Run(() => SlidesToPdfConverter.ExportHandoutsToPdf(snapshot, docTitle, destinationPath, cancellationToken), cancellationToken);
+    }
+
+    private SlideDeckModel CreateDeckSnapshot()
+    {
         var snapshot = new SlideDeckModel
         {
             Title = Model.Title,
             ThemeName = Model.ThemeName,
             Transition = Model.Transition,
             ShowSlideNumbers = Model.ShowSlideNumbers,
-            FooterText = Model.FooterText
+            FooterText = Model.FooterText,
+            Master = Model.Master with { }
         };
         snapshot.Slides.AddRange(Model.Slides.Select(s => s.Clone()));
-        var docTitle = Path.GetFileNameWithoutExtension(Title);
-        return Task.Run(() => SlidesToPdfConverter.ExportToPdf(snapshot, docTitle, destinationPath, cancellationToken), cancellationToken);
+        return snapshot;
     }
 
     public async Task<PrintableDocument?> PrepareForPrintAsync(CancellationToken cancellationToken = default)

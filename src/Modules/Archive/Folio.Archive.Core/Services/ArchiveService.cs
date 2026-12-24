@@ -16,13 +16,23 @@ public static class ArchiveService
     public static ArchiveKind DetectKind(string filePath)
     {
         var lower = filePath.ToLowerInvariant();
+        if (lower.EndsWith(".fvault", StringComparison.Ordinal))
+            return ArchiveKind.Vault;
         if (lower.EndsWith(".tar.gz", StringComparison.Ordinal) || lower.EndsWith(".tgz", StringComparison.Ordinal))
             return ArchiveKind.TarGz;
         if (lower.EndsWith(".tar", StringComparison.Ordinal))
             return ArchiveKind.Tar;
         if (lower.EndsWith(".gz", StringComparison.Ordinal))
-            throw new NotSupportedException("Plain .gz streams are not multi-file archives; open a .tar.gz or .tgz archive instead.");
+            return ArchiveKind.Gzip;
         return ArchiveKind.Zip;
+    }
+
+    private static string GetGzipInnerName(string gzPath)
+    {
+        var name = Path.GetFileName(gzPath);
+        return name.EndsWith(".gz", StringComparison.OrdinalIgnoreCase) && name.Length > 3
+            ? name[..^3]
+            : name + ".bin";
     }
 
     private static string NormalizeArchivePath(string raw)
@@ -53,6 +63,24 @@ public static class ArchiveService
                 }
                 slash = normalizedPath.LastIndexOf('/', slash - 1);
             }
+        }
+
+        if (kind == ArchiveKind.Vault)
+            return [];
+
+        if (kind == ArchiveKind.Gzip)
+        {
+            var inner = GetGzipInnerName(archivePath);
+            var fi = new FileInfo(archivePath);
+            long uncompressed = 0;
+            using (var fs = File.OpenRead(archivePath))
+            using (var gz = new GZipStream(fs, CompressionMode.Decompress))
+            {
+                var buf = new byte[16384];
+                int n;
+                while ((n = gz.Read(buf, 0, buf.Length)) > 0) uncompressed += n;
+            }
+            return [new ArchiveEntryInfo(inner, inner, false, uncompressed, fi.Length, fi.LastWriteTimeUtc)];
         }
 
         if (kind == ArchiveKind.Zip)
@@ -123,14 +151,34 @@ public static class ArchiveService
         return new ArchiveStats(files.Count, folders, totalSize, totalComp, saved);
     }
 
-    public static int ExtractAll(string archivePath, string destinationFolder)
+    public static int ExtractAll(string archivePath, string destinationFolder, ExtractConflictPolicy policy = ExtractConflictPolicy.Overwrite)
     {
-        var fullRoot = Path.GetFullPath(destinationFolder);
+        var effectiveDest = policy == ExtractConflictPolicy.AutoSubfolder
+            ? Path.Combine(Path.GetFullPath(destinationFolder), Path.GetFileNameWithoutExtension(archivePath))
+            : Path.GetFullPath(destinationFolder);
+        var fullRoot = Path.GetFullPath(effectiveDest);
         if (!fullRoot.EndsWith(Path.DirectorySeparatorChar)) fullRoot += Path.DirectorySeparatorChar;
         Directory.CreateDirectory(fullRoot);
 
         var count = 0;
         var kind = DetectKind(archivePath);
+        var overwrite = policy != ExtractConflictPolicy.Skip;
+
+        if (kind == ArchiveKind.Vault)
+            throw new InvalidOperationException("Encrypted .fvault archives must be decrypted with your passphrase before extraction.");
+
+        if (kind == ArchiveKind.Gzip)
+        {
+            var inner = GetGzipInnerName(archivePath);
+            var target = ResolveSafePath(fullRoot, inner, isDirectory: false);
+            if (!overwrite && File.Exists(target)) return 0;
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            using var fs = File.OpenRead(archivePath);
+            using var gz = new GZipStream(fs, CompressionMode.Decompress);
+            using var outFs = File.Create(target);
+            gz.CopyTo(outFs);
+            return 1;
+        }
 
         if (kind == ArchiveKind.Zip)
         {
@@ -147,6 +195,7 @@ public static class ArchiveService
                 }
                 else
                 {
+                    if (!overwrite && File.Exists(target)) continue;
                     Directory.CreateDirectory(Path.GetDirectoryName(target)!);
                     e.ExtractToFile(target, overwrite: true);
                     count++;
@@ -170,6 +219,7 @@ public static class ArchiveService
                 }
                 else if (entry.EntryType is TarEntryType.RegularFile or TarEntryType.V7RegularFile)
                 {
+                    if (!overwrite && File.Exists(target)) continue;
                     Directory.CreateDirectory(Path.GetDirectoryName(target)!);
                     using var outFs = File.Create(target);
                     entry.DataStream?.CopyTo(outFs);
@@ -187,6 +237,15 @@ public static class ArchiveService
         var fullDest = Path.GetFullPath(destinationFile);
         Directory.CreateDirectory(Path.GetDirectoryName(fullDest)!);
         var kind = DetectKind(archivePath);
+
+        if (kind == ArchiveKind.Gzip)
+        {
+            using var fs = File.OpenRead(archivePath);
+            using var gz = new GZipStream(fs, CompressionMode.Decompress);
+            using var outFs = File.Create(fullDest);
+            gz.CopyTo(outFs);
+            return;
+        }
 
         if (kind == ArchiveKind.Zip)
         {
@@ -212,6 +271,52 @@ public static class ArchiveService
                 }
             }
             throw new FileNotFoundException($"Entry '{entryFullName}' not found in archive.");
+        }
+    }
+
+    public static void AddFolderToZip(string zipPath, string sourceFolderPath, string targetFolderPrefix, CompressionLevel level = CompressionLevel.Optimal)
+    {
+        var fullSrc = Path.GetFullPath(sourceFolderPath);
+        if (!Directory.Exists(fullSrc))
+            throw new DirectoryNotFoundException(fullSrc);
+
+        var fullZip = Path.GetFullPath(zipPath);
+        var dir = Path.GetDirectoryName(fullZip) ?? ".";
+        var tempZip = Path.Combine(dir, $".{Path.GetFileName(fullZip)}.{Guid.NewGuid():N}.folio.tmp");
+        var rootFolderName = Path.GetFileName(fullSrc.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        var basePrefix = string.IsNullOrEmpty(targetFolderPrefix)
+            ? rootFolderName + "/"
+            : targetFolderPrefix.Trim('/') + "/" + rootFolderName + "/";
+
+        try
+        {
+            File.Copy(fullZip, tempZip, overwrite: true);
+            using (var zip = ZipFile.Open(tempZip, ZipArchiveMode.Update))
+            {
+                var files = Directory.EnumerateFiles(fullSrc, "*", SearchOption.AllDirectories).ToList();
+                if (files.Count == 0)
+                {
+                    if (!zip.Entries.Any(e => string.Equals(NormalizeArchivePath(e.FullName), basePrefix, StringComparison.Ordinal)))
+                        zip.CreateEntry(basePrefix);
+                }
+                else
+                {
+                    foreach (var file in files)
+                    {
+                        var rel = Path.GetRelativePath(fullSrc, file).Replace('\\', '/');
+                        var entryName = basePrefix + rel;
+                        foreach (var dup in zip.Entries.Where(e => string.Equals(NormalizeArchivePath(e.FullName), entryName, StringComparison.Ordinal)).ToList())
+                            dup.Delete();
+                        zip.CreateEntryFromFile(file, entryName, level);
+                    }
+                }
+            }
+            File.Move(tempZip, fullZip, overwrite: true);
+        }
+        catch
+        {
+            if (File.Exists(tempZip)) { try { File.Delete(tempZip); } catch { /* ignore */ } }
+            throw;
         }
     }
 
@@ -394,9 +499,12 @@ public static class ArchiveService
         }
     }
 
-    public static int ExtractEntries(string archivePath, IReadOnlyList<ArchiveEntryInfo> entries, string destinationFolder)
+    public static int ExtractEntries(string archivePath, IReadOnlyList<ArchiveEntryInfo> entries, string destinationFolder, ExtractConflictPolicy policy = ExtractConflictPolicy.Overwrite)
     {
-        var fullRoot = Path.GetFullPath(destinationFolder);
+        var effectiveDest = policy == ExtractConflictPolicy.AutoSubfolder
+            ? Path.Combine(Path.GetFullPath(destinationFolder), Path.GetFileNameWithoutExtension(archivePath))
+            : Path.GetFullPath(destinationFolder);
+        var fullRoot = Path.GetFullPath(effectiveDest);
         if (!fullRoot.EndsWith(Path.DirectorySeparatorChar)) fullRoot += Path.DirectorySeparatorChar;
         Directory.CreateDirectory(fullRoot);
 
@@ -417,14 +525,124 @@ public static class ArchiveService
             }
         }
 
+        if (filesToExtract.Count == 0) return 0;
+        var overwrite = policy != ExtractConflictPolicy.Skip;
+        var kind = DetectKind(archivePath);
         var count = 0;
-        foreach (var rel in filesToExtract)
+
+        if (kind == ArchiveKind.Gzip)
         {
-            var target = ResolveSafePath(fullRoot, rel, isDirectory: false);
-            ExtractEntryToFile(archivePath, rel, target);
+            var inner = GetGzipInnerName(archivePath);
+            var target = ResolveSafePath(fullRoot, inner, isDirectory: false);
+            if (!overwrite && File.Exists(target)) return 0;
+            ExtractEntryToFile(archivePath, inner, target);
+            return 1;
+        }
+
+        if (kind == ArchiveKind.Zip)
+        {
+            using var zip = ZipFile.OpenRead(archivePath);
+            foreach (var e in zip.Entries)
+            {
+                var norm = NormalizeArchivePath(e.FullName);
+                if (!filesToExtract.Contains(norm)) continue;
+                var target = ResolveSafePath(fullRoot, norm, isDirectory: false);
+                if (!overwrite && File.Exists(target)) continue;
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                e.ExtractToFile(target, overwrite: true);
+                count++;
+            }
+            return count;
+        }
+
+        // Single-pass O(N) extraction for .tar and .tar.gz
+        using var fs = File.OpenRead(archivePath);
+        using Stream stream = kind == ArchiveKind.TarGz ? new GZipStream(fs, CompressionMode.Decompress) : fs;
+        using var reader = new TarReader(stream);
+        while (reader.GetNextEntry() is { } entry)
+        {
+            var norm = NormalizeArchivePath(entry.Name);
+            if (!filesToExtract.Contains(norm) || entry.EntryType is not (TarEntryType.RegularFile or TarEntryType.V7RegularFile))
+                continue;
+            var target = ResolveSafePath(fullRoot, norm, isDirectory: false);
+            if (!overwrite && File.Exists(target)) continue;
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            using var outFs = File.Create(target);
+            entry.DataStream?.CopyTo(outFs);
             count++;
         }
         return count;
+    }
+
+    public static IReadOnlyList<ArchiveContentMatch> SearchTextInArchive(string archivePath, string query, int maxMatches = 120)
+    {
+        if (string.IsNullOrWhiteSpace(query)) return [];
+        var kind = DetectKind(archivePath);
+        if (kind == ArchiveKind.Vault) return [];
+        var matches = new List<ArchiveContentMatch>();
+        const int maxEntryBytes = 1024 * 1024;
+
+        void ScanStream(string entryName, Stream? stream)
+        {
+            if (stream is null || matches.Count >= maxMatches) return;
+            using var ms = new MemoryStream();
+            var buf = new byte[8192];
+            var rem = maxEntryBytes;
+            while (rem > 0)
+            {
+                var n = stream.Read(buf, 0, Math.Min(buf.Length, rem));
+                if (n <= 0) break;
+                ms.Write(buf, 0, n);
+                rem -= n;
+            }
+            var bytes = ms.ToArray();
+            if (bytes.Length == 0 || Array.IndexOf(bytes, (byte)0) >= 0) return;
+            var text = Encoding.UTF8.GetString(bytes);
+            var lines = text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+            for (var i = 0; i < lines.Length && matches.Count < maxMatches; i++)
+            {
+                if (lines[i].Contains(query, StringComparison.OrdinalIgnoreCase))
+                {
+                    var preview = lines[i].Trim();
+                    if (preview.Length > 120) preview = preview[..120] + "…";
+                    matches.Add(new ArchiveContentMatch(entryName, i + 1, preview));
+                }
+            }
+        }
+
+        if (kind == ArchiveKind.Gzip)
+        {
+            using var fs = File.OpenRead(archivePath);
+            using var gz = new GZipStream(fs, CompressionMode.Decompress);
+            ScanStream(GetGzipInnerName(archivePath), gz);
+            return matches;
+        }
+
+        if (kind == ArchiveKind.Zip)
+        {
+            using var zip = ZipFile.OpenRead(archivePath);
+            foreach (var e in zip.Entries)
+            {
+                if (matches.Count >= maxMatches) break;
+                var norm = NormalizeArchivePath(e.FullName);
+                if (string.IsNullOrEmpty(norm) || norm.EndsWith('/')) continue;
+                using var s = e.Open();
+                ScanStream(norm, s);
+            }
+            return matches;
+        }
+
+        using (var fs = File.OpenRead(archivePath))
+        using (Stream stream = kind == ArchiveKind.TarGz ? new GZipStream(fs, CompressionMode.Decompress) : fs)
+        using (var reader = new TarReader(stream))
+        {
+            while (reader.GetNextEntry() is { } entry && matches.Count < maxMatches)
+            {
+                if (entry.EntryType is not (TarEntryType.RegularFile or TarEntryType.V7RegularFile)) continue;
+                ScanStream(NormalizeArchivePath(entry.Name), entry.DataStream);
+            }
+        }
+        return matches;
     }
 
     public static void CreateEmptyZip(string destinationPath)
@@ -474,7 +692,13 @@ public static class ArchiveService
             }
         }
 
-        if (kind == ArchiveKind.Zip)
+        if (kind == ArchiveKind.Gzip)
+        {
+            using var fs = File.OpenRead(archivePath);
+            using var gz = new GZipStream(fs, CompressionMode.Decompress);
+            HashStream(gz);
+        }
+        else if (kind == ArchiveKind.Zip)
         {
             using var zip = ZipFile.OpenRead(archivePath);
             var match = zip.Entries.FirstOrDefault(e => string.Equals(NormalizeArchivePath(e.FullName), targetNorm, StringComparison.Ordinal))
@@ -596,6 +820,23 @@ public static class ArchiveService
         var ok = 0;
         var buf = new byte[32768];
 
+        if (kind == ArchiveKind.Gzip)
+        {
+            total = 1;
+            try
+            {
+                using var fs = File.OpenRead(archivePath);
+                using var gz = new GZipStream(fs, CompressionMode.Decompress);
+                while (gz.Read(buf, 0, buf.Length) > 0) { }
+                ok = 1;
+            }
+            catch
+            {
+                failed.Add(GetGzipInnerName(archivePath));
+            }
+            return new ArchiveVerifyResult(total, ok, failed);
+        }
+
         if (kind == ArchiveKind.Zip)
         {
             using var zip = ZipFile.OpenRead(archivePath);
@@ -664,6 +905,14 @@ public static class ArchiveService
                 ms.Write(buf, 0, n);
                 remaining -= n;
             }
+        }
+
+        if (kind == ArchiveKind.Gzip)
+        {
+            using var gzFs = File.OpenRead(archivePath);
+            using var gz = new GZipStream(gzFs, CompressionMode.Decompress);
+            CopyCapped(gz);
+            return ms.ToArray();
         }
 
         if (kind == ArchiveKind.Zip)

@@ -66,6 +66,12 @@ public sealed class PdfAnnotationOverlay : Control, ICustomHitTest
     public static readonly StyledProperty<string?> BatesFooterProperty =
         AvaloniaProperty.Register<PdfAnnotationOverlay, string?>(nameof(BatesFooter));
 
+    public static readonly StyledProperty<string?> HeaderPreviewTextProperty =
+        AvaloniaProperty.Register<PdfAnnotationOverlay, string?>(nameof(HeaderPreviewText));
+
+    public static readonly StyledProperty<string?> CustomFooterPreviewTextProperty =
+        AvaloniaProperty.Register<PdfAnnotationOverlay, string?>(nameof(CustomFooterPreviewText));
+
     public static readonly StyledProperty<IReadOnlyList<NormalizedRect>?> SelectedTextRectsProperty =
         AvaloniaProperty.Register<PdfAnnotationOverlay, IReadOnlyList<NormalizedRect>?>(nameof(SelectedTextRects));
 
@@ -122,6 +128,8 @@ public sealed class PdfAnnotationOverlay : Control, ICustomHitTest
             WatermarkProperty,
             PageNumberFooterProperty,
             BatesFooterProperty,
+            HeaderPreviewTextProperty,
+            CustomFooterPreviewTextProperty,
             SelectedTextRectsProperty,
             CropBoxProperty,
             OverlayVersionProperty);
@@ -158,6 +166,8 @@ public sealed class PdfAnnotationOverlay : Control, ICustomHitTest
     public PdfWatermarkOptions? Watermark { get => GetValue(WatermarkProperty); set => SetValue(WatermarkProperty, value); }
     public string? PageNumberFooter { get => GetValue(PageNumberFooterProperty); set => SetValue(PageNumberFooterProperty, value); }
     public string? BatesFooter { get => GetValue(BatesFooterProperty); set => SetValue(BatesFooterProperty, value); }
+    public string? HeaderPreviewText { get => GetValue(HeaderPreviewTextProperty); set => SetValue(HeaderPreviewTextProperty, value); }
+    public string? CustomFooterPreviewText { get => GetValue(CustomFooterPreviewTextProperty); set => SetValue(CustomFooterPreviewTextProperty, value); }
     public IReadOnlyList<NormalizedRect>? SelectedTextRects { get => GetValue(SelectedTextRectsProperty); set => SetValue(SelectedTextRectsProperty, value); }
     public double PageWidthPoints { get => GetValue(PageWidthPointsProperty); set => SetValue(PageWidthPointsProperty, value); }
     public double PageHeightPoints { get => GetValue(PageHeightPointsProperty); set => SetValue(PageHeightPointsProperty, value); }
@@ -556,6 +566,30 @@ public sealed class PdfAnnotationOverlay : Control, ICustomHitTest
                 Math.Max(8.5, 9.0 * fontScale),
                 new SolidColorBrush(Color.FromArgb(210, 30, 64, 175)));
             context.DrawText(bft, new Point(Math.Max(8, w - bft.Width - Math.Max(14, 24 * fontScale)), h - Math.Max(18, 26 * fontScale)));
+        }
+
+        if (!string.IsNullOrWhiteSpace(HeaderPreviewText))
+        {
+            var hft = new FormattedText(
+                HeaderPreviewText,
+                CultureInfo.InvariantCulture,
+                FlowDirection.LeftToRight,
+                Typeface.Default,
+                Math.Max(8.5, 9.0 * fontScale),
+                new SolidColorBrush(Color.FromArgb(195, 71, 85, 105)));
+            context.DrawText(hft, new Point(Math.Max(12, (w - hft.Width) / 2.0), Math.Max(8, 14 * fontScale)));
+        }
+
+        if (!string.IsNullOrWhiteSpace(CustomFooterPreviewText))
+        {
+            var fft = new FormattedText(
+                CustomFooterPreviewText,
+                CultureInfo.InvariantCulture,
+                FlowDirection.LeftToRight,
+                Typeface.Default,
+                Math.Max(8.5, 9.0 * fontScale),
+                new SolidColorBrush(Color.FromArgb(195, 71, 85, 105)));
+            context.DrawText(fft, new Point(Math.Max(12, 22 * fontScale), h - Math.Max(18, 26 * fontScale)));
         }
     }
 

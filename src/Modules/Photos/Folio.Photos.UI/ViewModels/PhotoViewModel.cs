@@ -22,6 +22,8 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
     private readonly PhotoDocumentSession _session;
     private readonly IFileDialogService _fileDialogService;
     private readonly Func<string, Task>? _openFileInShell;
+    private readonly DispatcherTimer _adjustDebounceTimer;
+    private PhotoAdjustments? _pendingAsyncAdjustments;
     private bool _syncingSliders;
     private bool _syncingResize;
     private PhotoAdjustments? _sliderStartSnapshot;
@@ -131,10 +133,19 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
     private int _selectedHslChannel; // 0..7 (R,O,Y,G,A,B,P,M)
 
     [ObservableProperty]
+    private double _hslChannelHue; // -30..+30 deg
+
+    [ObservableProperty]
     private double _hslChannelSat; // -100..+100
 
     [ObservableProperty]
     private double _hslChannelLum; // -100..+100
+
+    [ObservableProperty]
+    private double _markupStrokeWidth = 3.2;
+
+    [ObservableProperty]
+    private string? _selectedMarkupId;
 
     private PhotoHslMixer _hslMixer = PhotoHslMixer.Identity;
     private static string? _copiedRecipeJson;
@@ -201,6 +212,21 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
         _fileDialogService = fileDialogService;
         _openFileInShell = openFileInShell;
 
+        _adjustDebounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(35) };
+        _adjustDebounceTimer.Tick += (_, _) =>
+        {
+            _adjustDebounceTimer.Stop();
+            var next = _pendingAsyncAdjustments;
+            _pendingAsyncAdjustments = null;
+            if (next is not null && !_disposed)
+            {
+                _ = Task.Run(() =>
+                {
+                    if (!_disposed) _session.SetAdjustments(next, recordUndo: false);
+                });
+            }
+        };
+
         _session.ImageChanged += OnSessionImageChanged;
         _session.StateChanged += OnSessionStateChanged;
 
@@ -209,7 +235,9 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
 
     public ObservableCollection<PhotoInfoRow> InfoRows { get; } = [];
     public ObservableCollection<PhotoFilmstripItem> FilmstripItems { get; } = [];
+    public IReadOnlyList<PhotoMarkupItem> Markups => _session.Markups;
     public bool HasMarkups => _session.Markups.Count > 0;
+    public bool HasSelectedMarkup => !string.IsNullOrEmpty(SelectedMarkupId);
     public bool IsMarkupActive => !string.Equals(ActiveMarkupTool, "None", StringComparison.OrdinalIgnoreCase);
     public bool IsDirty => _session.IsDirty;
     public bool CanUndo => _session.CommandHistory.CanUndo;
@@ -250,7 +278,11 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
         RefreshMetadataAndSiblings();
         UpdateEstimatedSize();
         UpdateTelemetry();
+        OnPropertyChanged(nameof(Markups));
         OnPropertyChanged(nameof(HasMarkups));
+        if (!string.IsNullOrEmpty(SelectedMarkupId) && !_session.Markups.Any(m => m.Id == SelectedMarkupId))
+            SelectedMarkupId = null;
+        OnPropertyChanged(nameof(HasSelectedMarkup));
     }
 
     private void UpdateEstimatedSize()
@@ -291,6 +323,7 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
             SplitToneStrength = Math.Round(a.SplitToneStrength * 100);
             _hslMixer = a.HslMixer ?? PhotoHslMixer.Identity;
             var ch = _hslMixer.GetChannel(SelectedHslChannel);
+            HslChannelHue = Math.Round(ch.Hue, 1);
             HslChannelSat = Math.Round(ch.Saturation * 100);
             HslChannelLum = Math.Round(ch.Luminance * 100);
             Grayscale = a.Grayscale;
@@ -312,7 +345,9 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
     {
         if (_sliderStartSnapshot is not { } start) return;
         _sliderStartSnapshot = null;
-        var current = _session.Adjustments;
+        _adjustDebounceTimer.Stop();
+        var current = _pendingAsyncAdjustments ?? _session.Adjustments;
+        _pendingAsyncAdjustments = null;
         _session.CommitAdjustmentsChange(start, current);
     }
 
@@ -385,6 +420,7 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
     {
         if (_syncingSliders) return;
         ActivePreset = "custom";
+        var cur = _session.Adjustments;
         var next = new PhotoAdjustments(
             Brightness: (float)(Brightness / 100.0),
             Contrast: (float)(Contrast / 100.0),
@@ -409,8 +445,21 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
             CurveHighlights: (float)(CurveHighlights / 100.0),
             Clarity: (float)(Clarity / 100.0),
             SplitToneStrength: (float)(SplitToneStrength / 100.0),
+            HighlightTintHex: cur.HighlightTintHex,
+            ShadowTintHex: cur.ShadowTintHex,
             HslMixer: _hslMixer.IsIdentity ? null : _hslMixer);
-        _session.SetAdjustments(next, recordUndo);
+        if (recordUndo)
+        {
+            _adjustDebounceTimer.Stop();
+            _pendingAsyncAdjustments = null;
+            _session.SetAdjustments(next, recordUndo: true);
+        }
+        else
+        {
+            _pendingAsyncAdjustments = next;
+            _adjustDebounceTimer.Stop();
+            _adjustDebounceTimer.Start();
+        }
     }
 
     partial void OnBrightnessChanged(double value) => PushAdjustments(recordUndo: false);
@@ -440,25 +489,35 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
         try
         {
             var ch = _hslMixer.GetChannel(value);
+            HslChannelHue = Math.Round(ch.Hue, 1);
             HslChannelSat = Math.Round(ch.Saturation * 100);
             HslChannelLum = Math.Round(ch.Luminance * 100);
         }
         finally { _syncingSliders = false; }
     }
 
+    partial void OnHslChannelHueChanged(double value)
+    {
+        if (_syncingSliders) return;
+        _hslMixer = _hslMixer.WithChannel(SelectedHslChannel, new PhotoHslChannel((float)(HslChannelSat / 100.0), (float)(HslChannelLum / 100.0), (float)value));
+        PushAdjustments(recordUndo: false);
+    }
+
     partial void OnHslChannelSatChanged(double value)
     {
         if (_syncingSliders) return;
-        _hslMixer = _hslMixer.WithChannel(SelectedHslChannel, new PhotoHslChannel((float)(value / 100.0), (float)(HslChannelLum / 100.0)));
+        _hslMixer = _hslMixer.WithChannel(SelectedHslChannel, new PhotoHslChannel((float)(value / 100.0), (float)(HslChannelLum / 100.0), (float)HslChannelHue));
         PushAdjustments(recordUndo: false);
     }
 
     partial void OnHslChannelLumChanged(double value)
     {
         if (_syncingSliders) return;
-        _hslMixer = _hslMixer.WithChannel(SelectedHslChannel, new PhotoHslChannel((float)(HslChannelSat / 100.0), (float)(value / 100.0)));
+        _hslMixer = _hslMixer.WithChannel(SelectedHslChannel, new PhotoHslChannel((float)(HslChannelSat / 100.0), (float)(value / 100.0), (float)HslChannelHue));
         PushAdjustments(recordUndo: false);
     }
+
+    partial void OnSelectedMarkupIdChanged(string? value) => OnPropertyChanged(nameof(HasSelectedMarkup));
 
     [RelayCommand]
     public void CopyRecipe()
@@ -487,6 +546,22 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
     }
 
     [RelayCommand]
+    public async Task LoadRecipePresetAsync()
+    {
+        var path = await _fileDialogService.ShowOpenFileAsync([".fpreset", ".json"]);
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
+        var json = await File.ReadAllTextAsync(path);
+        var parsed = PhotoRecipeSerializer.Deserialize(json);
+        if (parsed is null)
+        {
+            TelemetryText = "Invalid preset file";
+            return;
+        }
+        _session.SetAdjustments(parsed, recordUndo: true);
+        TelemetryText = $"Loaded preset {Path.GetFileName(path)}";
+    }
+
+    [RelayCommand]
     public void CaptureScreen()
     {
         var bmp = ScreenCaptureService.CapturePrimaryScreen();
@@ -498,6 +573,31 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
         _session.ReplaceWithBitmap(bmp);
         FitRequested?.Invoke(this, EventArgs.Empty);
         TelemetryText = $"Captured screen ({bmp.Width} × {bmp.Height})";
+    }
+
+    [RelayCommand]
+    public async Task CaptureScreenDelayedAsync(string? secondsArg)
+    {
+        var secs = int.TryParse(secondsArg, NumberStyles.Integer, CultureInfo.InvariantCulture, out var s) ? Math.Clamp(s, 1, 10) : 3;
+        for (var rem = secs; rem > 0; rem--)
+        {
+            TelemetryText = string.Create(CultureInfo.InvariantCulture, $"Capturing screen in {rem}s...");
+            await Task.Delay(1000);
+            if (_disposed) return;
+        }
+        CaptureScreen();
+    }
+
+    public byte[] ExportRenderedPngBytes() => _session.ExportRenderedPngBytes();
+
+    public bool LoadImageBytes(byte[] bytes)
+    {
+        var bmp = Folio.Photos.Core.Processing.PhotoProcessor.LoadBitmapFromBytes(bytes);
+        if (bmp is null) return false;
+        _session.ReplaceWithBitmap(bmp);
+        FitRequested?.Invoke(this, EventArgs.Empty);
+        TelemetryText = string.Create(CultureInfo.InvariantCulture, $"Pasted image ({bmp.Width} × {bmp.Height})");
+        return true;
     }
     partial void OnExportQualityChanged(int value) => UpdateEstimatedSize();
     partial void OnActiveMarkupToolChanged(string value) => OnPropertyChanged(nameof(IsMarkupActive));
@@ -643,8 +743,19 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
         var text = kind == PhotoMarkupKind.Text
             ? (string.IsNullOrWhiteSpace(MarkupTextInput) ? "Callout" : MarkupTextInput.Trim())
             : string.Empty;
-        _session.AddMarkup(new PhotoMarkupItem(
-            Guid.NewGuid().ToString("N"), kind, x1, y1, x2, y2, text, MarkupColorHex, 3.2f, nextStep));
+        var item = new PhotoMarkupItem(
+            Guid.NewGuid().ToString("N"), kind, x1, y1, x2, y2, text, MarkupColorHex, (float)Math.Clamp(MarkupStrokeWidth, 1.5, 14.0), nextStep);
+        _session.AddMarkup(item);
+        SelectedMarkupId = item.Id;
+    }
+
+    [RelayCommand]
+    public void DeleteSelectedMarkup()
+    {
+        if (string.IsNullOrEmpty(SelectedMarkupId)) return;
+        var id = SelectedMarkupId;
+        SelectedMarkupId = null;
+        _session.RemoveMarkupById(id);
     }
 
     [RelayCommand] public void RemoveLastMarkup() => _session.RemoveLastMarkup();
@@ -798,10 +909,10 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
                 var baseName = Path.GetFileNameWithoutExtension(_session.Title);
                 var dest = await _fileDialogService.ShowSaveFileAsync($"{baseName}.png", ".png");
                 if (string.IsNullOrWhiteSpace(dest)) return;
-                await _session.SaveAsAsync(dest);
+                await _session.SaveAsAsync(dest, ExportQuality, StripExifOnExport);
                 return;
             }
-            await _session.SaveAsync();
+            await _session.SaveAsAsync(_session.FilePath, ExportQuality, StripExifOnExport);
         }
         catch { /* surfaced via shell or ignored if cancelled */ }
     }
@@ -820,7 +931,7 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
             var baseName = Path.GetFileNameWithoutExtension(_session.Title);
             var dest = await _fileDialogService.ShowSaveFileAsync($"{baseName}{ext}", ext);
             if (string.IsNullOrWhiteSpace(dest)) return;
-            await _session.ExportCopyAsync(dest, ExportQuality);
+            await _session.ExportCopyAsync(dest, ExportQuality, StripExifOnExport);
         }
         catch { /* ignore failed export */ }
     }
@@ -891,6 +1002,7 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
     public void Dispose()
     {
         _disposed = true;
+        _adjustDebounceTimer.Stop();
         _session.ImageChanged -= OnSessionImageChanged;
         _session.StateChanged -= OnSessionStateChanged;
         var d = DisplayBitmap;

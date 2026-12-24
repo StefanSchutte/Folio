@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:Folio.Slides.UI.ViewModels"
+             xmlns:models="using:Folio.Slides.Core.Models"
              xmlns:uiControls="using:Folio.UI.Controls"
              xmlns:slideControls="using:Folio.Slides.UI.Controls"
              x:Class="Folio.Slides.UI.Views.SlidesView"
@@ -105,11 +106,21 @@
               <TextBlock Text="Present" FontSize="11.5" FontWeight="SemiBold" />
             </StackPanel>
           </Button>
-          <Button Classes="toolbar" Command="{Binding ExportPdfCommand}" Padding="8,4" ToolTip.Tip="Export 16:9 PDF">
+          <Button Classes="toolbar" Padding="8,4" ToolTip.Tip="Export PDF, Handouts, or 1920×1080 PNGs">
             <StackPanel Orientation="Horizontal" Spacing="4">
               <uiControls:FolioIcon Data="{StaticResource IconFilePdf}" Size="12" />
-              <TextBlock Text="PDF" FontSize="11.5" />
+              <TextBlock Text="Export" FontSize="11.5" />
             </StackPanel>
+            <Button.Flyout>
+              <Flyout Placement="BottomEdgeAlignedRight" FlyoutPresenterClasses="folio-popover">
+                <StackPanel Width="210" Spacing="2">
+                  <TextBlock Text="EXPORT PRESENTATION" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Margin="4,0,0,4" Foreground="{DynamicResource FolioTextMuted}" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding ExportPdfCommand}" Content="16:9 Widescreen PDF..." FontSize="11.5" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding ExportHandoutsPdfCommand}" Content="PDF Handouts (4 per Page)..." FontSize="11.5" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding ExportSlidesPngCommand}" Content="All Slides as 1920×1080 PNG..." FontSize="11.5" />
+                </StackPanel>
+              </Flyout>
+            </Button.Flyout>
           </Button>
           <Border Background="{DynamicResource FolioSurfaceBg}" BorderBrush="{DynamicResource FolioBorderBrush}"
                   BorderThickness="1" CornerRadius="6" Padding="9,4" VerticalAlignment="Center">
@@ -171,10 +182,21 @@
                 <Button Classes="toolbar" Padding="4" Margin="0,0,0,8" Click="OnThumbnailClicked" Tag="{Binding Index}"
                         HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
                         Classes.active="{Binding IsActive}">
-                  <Grid ColumnDefinitions="16,*">
-                    <TextBlock Grid.Column="0" Text="{Binding NumberLabel}" FontSize="10" Foreground="{DynamicResource FolioTextMuted}" VerticalAlignment="Top" Margin="0,2,0,0" />
+                  <Grid ColumnDefinitions="18,*">
+                    <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Top" Margin="0,2,0,0">
+                      <TextBlock Text="{Binding NumberLabel}" FontSize="10" Foreground="{DynamicResource FolioTextMuted}" />
+                      <Border IsVisible="{Binding HasComments}" Background="#F59E0B" CornerRadius="6" Padding="3,0" HorizontalAlignment="Left" ToolTip.Tip="Open Comments">
+                        <TextBlock Text="{Binding CommentCount}" FontSize="8.5" FontWeight="Bold" Foreground="#0F172A" />
+                      </Border>
+                    </StackPanel>
                     <Border Grid.Column="1" CornerRadius="4" ClipToBounds="True" BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1" Height="78">
-                      <slideControls:SlideCanvasControl Slide="{Binding Slide}" RenderVersion="{Binding Version}" IsInteractive="False" />
+                      <Panel>
+                        <slideControls:SlideCanvasControl Slide="{Binding Slide}" RenderVersion="{Binding Version}" IsInteractive="False" />
+                        <Border IsVisible="{Binding HasRehearsedLabel}" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="3"
+                                Background="#CC0F172A" CornerRadius="3" Padding="4,1">
+                          <TextBlock Text="{Binding RehearsedLabel}" FontSize="8.5" Foreground="#2DD4BF" FontWeight="SemiBold" />
+                        </Border>
+                      </Panel>
                     </Border>
                   </Grid>
                 </Button>
@@ -264,9 +286,39 @@
               <CheckBox Content="Show slide numbers" IsChecked="{Binding ShowSlideNumbers}" FontSize="11.5" />
               <TextBlock Text="FOOTER TEXT" FontSize="9.5" FontWeight="SemiBold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
               <TextBox Classes="compact" Text="{Binding FooterText}" HorizontalContentAlignment="Left" Watermark="e.g. Q4 Review · Confidential" />
-              <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" Margin="0,4" />
-              <TextBlock Text="Click any element to move, 8-handle resize, or rotate. Shift+Click to multi-select. Double-click text or table cells to edit inline."
-                         FontSize="11" TextWrapping="Wrap" LineHeight="16" Foreground="{DynamicResource FolioTextMuted}" />
+              <TextBlock Text="{Binding ActiveSlideRehearsedLabel}" FontSize="10.5" Foreground="{DynamicResource FolioAccentBrush}" FontWeight="Medium" />
+              <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" Margin="0,2" />
+              <TextBlock Text="{Binding CommentsHeaderLabel}" FontSize="9.5" FontWeight="SemiBold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
+                <TextBox Grid.Column="0" Classes="compact" Text="{Binding NewCommentText}" HorizontalContentAlignment="Left" Watermark="Add review note..." />
+                <Button Grid.Column="1" Classes="toolbar" Command="{Binding AddSlideCommentCommand}" Content="+" Padding="7,3" FontWeight="Bold" ToolTip.Tip="Post Slide Comment" />
+              </Grid>
+              <ItemsControl ItemsSource="{Binding ActiveSlideComments}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="models:SlideComment">
+                    <Border Margin="0,0,0,5" Padding="7,5" CornerRadius="6" Background="{DynamicResource FolioChromeBg}" BorderBrush="{DynamicResource FolioBorderSubtleBrush}" BorderThickness="1">
+                      <StackPanel Spacing="3">
+                        <Grid ColumnDefinitions="*,Auto,Auto">
+                          <TextBlock Grid.Column="0" Text="{Binding Author}" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource FolioTextPrimary}" />
+                          <Button Grid.Column="1" Classes="toolbar" Padding="4,1" MinHeight="18" FontSize="9.5"
+                                  Command="{Binding $parent[UserControl].((vm:SlidesViewModel)DataContext).ToggleResolveCommentCommand}"
+                                  CommandParameter="{Binding Id}"
+                                  Content="✓" ToolTip.Tip="Toggle Resolved" />
+                          <Button Grid.Column="2" Classes="toolbar danger" Padding="4,1" MinHeight="18" FontSize="9.5"
+                                  Command="{Binding $parent[UserControl].((vm:SlidesViewModel)DataContext).DeleteSlideCommentCommand}"
+                                  CommandParameter="{Binding Id}"
+                                  Content="×" ToolTip.Tip="Delete Comment" />
+                        </Grid>
+                        <TextBlock Text="{Binding Text}" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource FolioTextSecondary}" />
+                        <TextBlock IsVisible="{Binding Resolved}" Text="Resolved" FontSize="9.5" FontWeight="SemiBold" Foreground="#2DD4BF" />
+                      </StackPanel>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+              <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" Margin="0,2" />
+              <TextBlock Text="Click any element to move, 8-handle resize, or rotate. Shift+Click to multi-select and drag groups. Double-click text or table cells to edit inline."
+                         FontSize="10.5" TextWrapping="Wrap" LineHeight="15" Foreground="{DynamicResource FolioTextMuted}" />
             </StackPanel>
 
             <!-- Selected Element Inspector -->
@@ -327,7 +379,7 @@
               <!-- Chart Data Editor Section -->
               <StackPanel IsVisible="{Binding IsSelectedChart}" Spacing="6">
                 <TextBlock Text="CHART TITLE &amp; DATA (LABEL, VALUE)" FontSize="9.5" FontWeight="SemiBold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
-                <TextBox Classes="compact" Text="{Binding SelectedElementText}" HorizontalContentAlignment="Left" Watermark="Chart title..." />
+                <TextBox Classes="compact" Text="{Binding SelectedElementText}" HorizontalContentAlignment="Left" Watermark="Chart title..." LostFocus="OnInspectorTextLostFocus" />
                 <TextBox Text="{Binding SelectedChartDataText}" AcceptsReturn="True" MinHeight="72" MaxHeight="120" FontSize="11" FontFamily="Cascadia Code, Consolas, monospace" />
                 <Button Classes="primary" Content="Apply Chart Data" Command="{Binding ApplyChartDataCommand}" FontSize="11" Padding="8,4" HorizontalAlignment="Right" />
               </StackPanel>
@@ -353,11 +405,11 @@
 
               <Grid ColumnDefinitions="54,*" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="6" RowSpacing="4">
                 <TextBlock Grid.Row="0" Grid.Column="0" Text="Radius" FontSize="10.5" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
-                <Slider Grid.Row="0" Grid.Column="1" Minimum="0" Maximum="36" Value="{Binding SelectedCornerRadius}" />
+                <Slider Grid.Row="0" Grid.Column="1" Minimum="0" Maximum="36" Value="{Binding SelectedCornerRadius}" PointerCaptureLost="OnSliderCaptureLost" LostFocus="OnSliderLostFocus" />
                 <TextBlock Grid.Row="1" Grid.Column="0" Text="Opacity" FontSize="10.5" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
-                <Slider Grid.Row="1" Grid.Column="1" Minimum="0.1" Maximum="1.0" Value="{Binding SelectedOpacity}" />
+                <Slider Grid.Row="1" Grid.Column="1" Minimum="0.1" Maximum="1.0" Value="{Binding SelectedOpacity}" PointerCaptureLost="OnSliderCaptureLost" LostFocus="OnSliderLostFocus" />
                 <TextBlock Grid.Row="2" Grid.Column="0" Text="Rotate°" FontSize="10.5" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
-                <Slider Grid.Row="2" Grid.Column="1" Minimum="-180" Maximum="180" Value="{Binding SelectedRotation}" />
+                <Slider Grid.Row="2" Grid.Column="1" Minimum="-180" Maximum="180" Value="{Binding SelectedRotation}" PointerCaptureLost="OnSliderCaptureLost" LostFocus="OnSliderLostFocus" />
                 <TextBlock Grid.Row="3" Grid.Column="0" Text="Reveal #" FontSize="10.5" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" ToolTip.Tip="0 = visible immediately, 1+ = click-to-reveal step in Presenter" />
                 <NumericUpDown Grid.Row="3" Grid.Column="1" Minimum="0" Maximum="20" Value="{Binding SelectedAnimationOrder}" Increment="1" FormatString="0" />
               </Grid>

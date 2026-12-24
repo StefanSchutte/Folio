@@ -41,6 +41,11 @@ public sealed record PlotBeatRow(
     IBrush AccentBrush,
     string LinkedSceneTitle);
 
+public sealed record PlotSwimlaneRow(
+    string Plotline,
+    IBrush AccentBrush,
+    IReadOnlyList<PlotBeatRow> Beats);
+
 public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposable
 {
     private readonly WriterDocumentSession _session;
@@ -59,6 +64,7 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
     public static IReadOnlyList<string> EntityKindOptions { get; } = ["Character", "Location", "Faction", "Item", "ResearchSource"];
     public static IReadOnlyList<string> BeatTemplateOptions { get; } = ["Save the Cat (15 Beats)", "Three-Act Structure", "Hero's Journey (12 Stages)", "Non-Fiction Book Blueprint"];
     public static IReadOnlyList<string> CompileThemeOptions { get; } = ["Classic Literary", "Modern Thriller", "Non-Fiction Trade", "Academic Monograph"];
+    public static IReadOnlyList<string> CompileBodyFontOptions { get; } = ["Georgia", "Palatino", "Garamond", "Times New Roman", "Inter"];
     public static IReadOnlyList<string> TrimSizeOptions { get; } = ["6x9", "5.5x8.5", "5x8", "A5", "A4"];
     public static IReadOnlyList<string> FocusThemeOptions { get; } = ["Midnight Ink", "Ivory Paper", "Sepia Manuscript", "Forest Slate"];
     public static IReadOnlyList<string> SceneBreakOptions { get; } = ["✦  ✦  ✦", "*  *  *", "~  ~  ~", "#", "§"];
@@ -172,8 +178,24 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
     [ObservableProperty] private bool _compileDropCaps = true;
     [ObservableProperty] private bool _compileIncludeToc = true;
     [ObservableProperty] private string _compileCoverImagePath = string.Empty;
+    [ObservableProperty] private string _compileBodyFont = "Georgia";
+    [ObservableProperty] private double _compileFontSizePt = 10.5;
+    [ObservableProperty] private double _compileLineSpacing = 1.45;
+    [ObservableProperty] private double _compileInsideGutterPt = 54.0;
+    [ObservableProperty] private double _compileOutsideMarginPt = 42.0;
+    [ObservableProperty] private double _compileFirstLineIndentPt = 18.0;
     [ObservableProperty] private string _compileStatusText = "Ready to compile validated EPUB 3.0, KDP Print Paperback PDF, Agent Shunn .docx, Markdown, or Plain Text.";
     [ObservableProperty] private string _statusMessage = "Author Studio active";
+
+    // V10: Snapshot Diff Compare, Story Bible Matrix, Plot Swimlane Mode
+    [ObservableProperty] private bool _isSnapshotDiffOpen;
+    [ObservableProperty] private string _snapshotDiffTitle = string.Empty;
+    [ObservableProperty] private string _snapshotDiffId = string.Empty;
+    [ObservableProperty] private bool _isStoryWebView = true;
+    [ObservableProperty] private bool _isCharacterMatrixView;
+    [ObservableProperty] private bool _isPlotSwimlaneMode = true;
+
+    public event Action<int, int>? SelectDraftSpanRequested;
 
     public AuthorStudioViewModel(
         WriterDocumentSession session,
@@ -207,6 +229,9 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
     public ObservableCollection<StoryRelationRow> SelectedEntityRelations { get; } = [];
     public ObservableCollection<EntityMention> EntityMentions { get; } = [];
     public ObservableCollection<PlotBeatRow> PlotBeats { get; } = [];
+    public ObservableCollection<PlotSwimlaneRow> PlotSwimlanes { get; } = [];
+    public ObservableCollection<CharacterMatrixRow> CharacterMatrix { get; } = [];
+    public ObservableCollection<SnapshotDiffLine> SnapshotDiffLines { get; } = [];
     public ObservableCollection<TimelineWarning> TimelineWarnings { get; } = [];
     public ObservableCollection<ProseIssue> ProseIssues { get; } = [];
     public ObservableCollection<WordFrequencyItem> TopOverusedWords { get; } = [];
@@ -226,6 +251,30 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
     public string CoverImageLabel => HasCoverImage ? Path.GetFileName(CompileCoverImagePath) : "No cover image selected";
     public string? SelectedEntityId => SelectedEntity?.Id;
     public IReadOnlyList<SentenceLengthPoint>? PacingPoints => Diagnostics?.PacingPoints;
+
+    public string PreviewChapterHeading => Book.ActiveManuscriptNodes.FirstOrDefault(n => n.Kind == BookNodeKind.Chapter)?.Title ?? "Chapter 1";
+    public string PreviewSampleParagraph
+    {
+        get
+        {
+            var raw = Book.ActiveScenes.FirstOrDefault(s => !string.IsNullOrWhiteSpace(s.Content))?.Content ?? "Your typeset manuscript preview updates live as you tune font, trim size, margins, and ornaments.";
+            var firstPara = raw.Replace("\r\n", "\n", StringComparison.Ordinal).Split("\n\n", StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.Trim() ?? raw;
+            return firstPara.Length > 260 ? firstPara[..260] + "…" : firstPara;
+        }
+    }
+    public string PreviewDropCapChar => CompileDropCaps && PreviewSampleParagraph.Length > 1 ? PreviewSampleParagraph[..1].ToUpperInvariant() : string.Empty;
+    public string PreviewBodyAfterDropCap => CompileDropCaps && PreviewSampleParagraph.Length > 1 ? PreviewSampleParagraph[1..] : PreviewSampleParagraph;
+    public string PreviewPageEstimate => string.Create(CultureInfo.InvariantCulture, $"~{Math.Max(1, (int)Math.Ceiling(Book.TotalManuscriptWords / 275.0))} pages · {CompileTrimSize}\" · {CompileBodyFont} {CompileFontSizePt:0.#}pt");
+    public FontFamily PreviewFontFamily => CompileBodyFont switch
+    {
+        "Inter" => new FontFamily("Inter, Segoe UI, sans-serif"),
+        "Times New Roman" => new FontFamily("Times New Roman, Georgia, serif"),
+        "Palatino" => new FontFamily("Palatino Linotype, Georgia, serif"),
+        "Garamond" => new FontFamily("Garamond, Georgia, serif"),
+        _ => new FontFamily("Georgia, Times New Roman, serif")
+    };
+    public double PreviewDisplayFontSize => Math.Clamp(CompileFontSizePt * 1.05, 9, 16);
+    public double PreviewLineHeight => Math.Round(PreviewDisplayFontSize * Math.Clamp(CompileLineSpacing, 1.1, 2.2), 1);
 
     public string FocusCanvasBgHex => SelectedFocusTheme switch
     {
@@ -269,6 +318,12 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
             CompileDropCaps = Book.Compile.UseDropCaps;
             CompileIncludeToc = Book.Compile.IncludeToc;
             CompileCoverImagePath = Book.Compile.CoverImagePath ?? string.Empty;
+            CompileBodyFont = Book.Compile.BodyFont;
+            CompileFontSizePt = Book.Compile.BodyFontSizePt;
+            CompileLineSpacing = Book.Compile.LineSpacing;
+            CompileInsideGutterPt = Book.Compile.InsideGutterPt;
+            CompileOutsideMarginPt = Book.Compile.OutsideMarginPt;
+            CompileFirstLineIndentPt = Book.Compile.FirstLineIndentPt;
 
             GoalManuscriptTargetText = Book.Goals.ManuscriptTargetWords.ToString(CultureInfo.InvariantCulture);
             GoalDailyTargetText = Book.Goals.DailyTargetWords.ToString(CultureInfo.InvariantCulture);
@@ -353,6 +408,17 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
             var linkedTitle = !string.IsNullOrEmpty(b.LinkedSceneId) && sceneTitleById.TryGetValue(b.LinkedSceneId, out var t) ? t : string.Empty;
             PlotBeats.Add(new PlotBeatRow(b, ParseBrush(b.ColorHex, "#2DD4BF"), linkedTitle));
         }
+
+        PlotSwimlanes.Clear();
+        foreach (var g in PlotBeats.GroupBy(b => string.IsNullOrWhiteSpace(b.Beat.Plotline) ? "Main Plot" : b.Beat.Plotline))
+        {
+            var list = g.OrderBy(x => x.Beat.ChapterIndex).ToList();
+            PlotSwimlanes.Add(new PlotSwimlaneRow(g.Key, list[0].AccentBrush, list));
+        }
+
+        CharacterMatrix.Clear();
+        foreach (var row in Book.BuildCharacterAppearanceMatrix())
+            CharacterMatrix.Add(row);
 
         TimelineWarnings.Clear();
         foreach (var w in Book.DetectTimelineConflicts()) TimelineWarnings.Add(w);
@@ -702,13 +768,31 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
     partial void OnCompileThemeChanged(string value) => OnCompileFieldMutated();
     partial void OnCompileTrimSizeChanged(string value) => OnCompileFieldMutated();
     partial void OnCompileSceneBreakChanged(string value) => OnCompileFieldMutated();
-    partial void OnCompileDropCapsChanged(bool value) => OnCompileFieldMutated();
+    partial void OnCompileDropCapsChanged(bool value) { OnCompileFieldMutated(); NotifyPreviewChanged(); }
     partial void OnCompileIncludeTocChanged(bool value) => OnCompileFieldMutated();
+    partial void OnCompileBodyFontChanged(string value) { OnCompileFieldMutated(); NotifyPreviewChanged(); }
+    partial void OnCompileFontSizePtChanged(double value) { OnCompileFieldMutated(); NotifyPreviewChanged(); }
+    partial void OnCompileLineSpacingChanged(double value) { OnCompileFieldMutated(); NotifyPreviewChanged(); }
+    partial void OnCompileInsideGutterPtChanged(double value) => OnCompileFieldMutated();
+    partial void OnCompileOutsideMarginPtChanged(double value) => OnCompileFieldMutated();
+    partial void OnCompileFirstLineIndentPtChanged(double value) => OnCompileFieldMutated();
     partial void OnCompileCoverImagePathChanged(string value)
     {
         OnPropertyChanged(nameof(HasCoverImage));
         OnPropertyChanged(nameof(CoverImageLabel));
         OnCompileFieldMutated();
+    }
+
+    private void NotifyPreviewChanged()
+    {
+        OnPropertyChanged(nameof(PreviewChapterHeading));
+        OnPropertyChanged(nameof(PreviewSampleParagraph));
+        OnPropertyChanged(nameof(PreviewDropCapChar));
+        OnPropertyChanged(nameof(PreviewBodyAfterDropCap));
+        OnPropertyChanged(nameof(PreviewPageEstimate));
+        OnPropertyChanged(nameof(PreviewFontFamily));
+        OnPropertyChanged(nameof(PreviewDisplayFontSize));
+        OnPropertyChanged(nameof(PreviewLineHeight));
     }
 
     private void SyncCompileFieldsToBook()
@@ -730,6 +814,12 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
         Book.Compile.UseDropCaps = CompileDropCaps;
         Book.Compile.IncludeToc = CompileIncludeToc;
         Book.Compile.CoverImagePath = string.IsNullOrWhiteSpace(CompileCoverImagePath) ? null : CompileCoverImagePath.Trim();
+        Book.Compile.BodyFont = string.IsNullOrWhiteSpace(CompileBodyFont) ? "Georgia" : CompileBodyFont;
+        Book.Compile.BodyFontSizePt = Math.Clamp(CompileFontSizePt, 8.5, 16.0);
+        Book.Compile.LineSpacing = Math.Clamp(CompileLineSpacing, 1.1, 2.2);
+        Book.Compile.InsideGutterPt = Math.Clamp(CompileInsideGutterPt, 28.0, 96.0);
+        Book.Compile.OutsideMarginPt = Math.Clamp(CompileOutsideMarginPt, 24.0, 84.0);
+        Book.Compile.FirstLineIndentPt = Math.Clamp(CompileFirstLineIndentPt, 0.0, 42.0);
     }
 
     // --- Writing Goals ---
@@ -818,7 +908,7 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
         ManuscriptFindStatus = string.Create(CultureInfo.InvariantCulture, $"Replaced {count} occurrence{(count == 1 ? "" : "s")} across manuscript");
     }
 
-    public void JumpToSceneById(string sceneId)
+    public void JumpToSceneById(string sceneId, int selectOffset = -1, int selectLength = 0)
     {
         if (string.IsNullOrWhiteSpace(sceneId)) return;
         var target = Book.Nodes.FirstOrDefault(n => !n.IsTrashed && string.Equals(n.Id, sceneId, StringComparison.Ordinal));
@@ -827,8 +917,50 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
             IsScriveningsMode = false;
             SelectedNode = target;
             ActiveTab = AuthorWorkspaceTab.Draft;
+            if (selectOffset >= 0 && selectLength > 0)
+                SelectDraftSpanRequested?.Invoke(selectOffset, selectLength);
         }
     }
+
+    public void JumpToProseIssue(ProseIssue issue) => JumpToSceneById(issue.SceneId, issue.StartOffset, issue.Length);
+
+    [RelayCommand] public void SetStoryBibleView(string mode)
+    {
+        IsStoryWebView = string.Equals(mode, "Web", StringComparison.OrdinalIgnoreCase);
+        IsCharacterMatrixView = !IsStoryWebView;
+    }
+
+    [RelayCommand] public void TogglePlotSwimlaneMode() => IsPlotSwimlaneMode = !IsPlotSwimlaneMode;
+
+    public void CompareSnapshot(string snapshotId)
+    {
+        if (SelectedNode is null) return;
+        var snap = SelectedNode.Snapshots.FirstOrDefault(s => string.Equals(s.Id, snapshotId, StringComparison.Ordinal));
+        if (snap is null) return;
+        SnapshotDiffLines.Clear();
+        foreach (var line in Book.CompareSnapshotWithCurrent(SelectedNode.Id, snapshotId))
+            SnapshotDiffLines.Add(line);
+        SnapshotDiffTitle = $"{snap.Title} ({snap.WordCount}w) vs Current Draft ({SelectedNode.WordCount}w)";
+        SnapshotDiffId = snapshotId;
+        IsSnapshotDiffOpen = true;
+    }
+
+    [RelayCommand] public void CloseSnapshotDiff() => IsSnapshotDiffOpen = false;
+
+    [RelayCommand] public void RestoreComparedSnapshot()
+    {
+        if (!string.IsNullOrEmpty(SnapshotDiffId))
+            RestoreSnapshot(SnapshotDiffId);
+        IsSnapshotDiffOpen = false;
+    }
+
+    public void NotifyInlineCardEdited()
+    {
+        RefreshBinderWordCounts();
+        NotifyBookChanged();
+    }
+
+    public void NotifyInlineBeatEdited() => NotifyBookChanged();
 
     // --- Tab Switching ---
     [RelayCommand]
@@ -838,8 +970,9 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
         {
             ActiveTab = parsed;
             if (parsed == AuthorWorkspaceTab.ProseEdit) RunProseAnalysis();
-            if (parsed == AuthorWorkspaceTab.StoryBible) SyncSelectedEntityToFields();
-            if (parsed == AuthorWorkspaceTab.Corkboard) RefreshCollections();
+            if (parsed == AuthorWorkspaceTab.StoryBible) { RefreshCollections(); SyncSelectedEntityToFields(); }
+            if (parsed == AuthorWorkspaceTab.Corkboard || parsed == AuthorWorkspaceTab.PlotGrid) RefreshCollections();
+            if (parsed == AuthorWorkspaceTab.Compile) NotifyPreviewChanged();
         }
     }
 

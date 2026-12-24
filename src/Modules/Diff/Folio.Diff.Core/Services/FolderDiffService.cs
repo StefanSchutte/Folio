@@ -8,7 +8,11 @@ namespace Folio.Diff.Core.Services;
 /// </summary>
 public static class FolderDiffService
 {
-    public static IReadOnlyList<FolderDiffEntry> Compare(string leftFolder, string rightFolder, CancellationToken ct = default)
+    public static IReadOnlyList<FolderDiffEntry> Compare(
+        string leftFolder,
+        string rightFolder,
+        IReadOnlyList<string>? excludePatterns = null,
+        CancellationToken ct = default)
     {
         var leftRoot = Path.GetFullPath(leftFolder);
         var rightRoot = Path.GetFullPath(rightFolder);
@@ -16,8 +20,9 @@ public static class FolderDiffService
         if (!Directory.Exists(rightRoot)) throw new DirectoryNotFoundException(rightRoot);
 
         var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
-        var leftFiles = EnumerateRelative(leftRoot, comparer);
-        var rightFiles = EnumerateRelative(rightRoot, comparer);
+        var excludes = (excludePatterns ?? []).Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => p.Trim()).ToList();
+        var leftFiles = EnumerateRelative(leftRoot, comparer, excludes);
+        var rightFiles = EnumerateRelative(rightRoot, comparer, excludes);
 
         var allKeys = new HashSet<string>(leftFiles.Keys, comparer);
         allKeys.UnionWith(rightFiles.Keys);
@@ -60,16 +65,78 @@ public static class FolderDiffService
             throw new FileNotFoundException("Source file does not exist for sync copy.");
 
         var destRoot = Path.GetFullPath(leftToRight ? rightRoot : leftRoot);
-        var destPath = Path.GetFullPath(Path.Combine(destRoot, relOs));
+        var destRootWithSep = destRoot.EndsWith(Path.DirectorySeparatorChar) ? destRoot : destRoot + Path.DirectorySeparatorChar;
+        var destPath = Path.GetFullPath(Path.Combine(destRootWithSep, relOs));
         var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        if (!destPath.StartsWith(destRoot, cmp))
+        if (!destPath.StartsWith(destRootWithSep, cmp))
             throw new InvalidDataException("Blocked path traversal during folder sync.");
 
         Directory.CreateDirectory(Path.GetDirectoryName(destPath)!);
         File.Copy(src, destPath, overwrite: true);
     }
 
-    private static Dictionary<string, string> EnumerateRelative(string root, StringComparer comparer)
+    public static int MirrorLeftToRight(IReadOnlyList<FolderDiffEntry> entries, string leftRoot, string rightRoot, bool deleteExtraRight = false)
+    {
+        var count = 0;
+        var rightFull = Path.GetFullPath(rightRoot);
+        var rightWithSep = rightFull.EndsWith(Path.DirectorySeparatorChar) ? rightFull : rightFull + Path.DirectorySeparatorChar;
+        var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
+        foreach (var e in entries)
+        {
+            if (e.Status is FolderDiffStatus.Removed or FolderDiffStatus.Modified && e.LeftFullPath is not null)
+            {
+                SyncCopy(e, leftToRight: true, leftRoot, rightRoot);
+                count++;
+            }
+            else if (deleteExtraRight && e.Status == FolderDiffStatus.Added && e.RightFullPath is not null && File.Exists(e.RightFullPath))
+            {
+                var target = Path.GetFullPath(e.RightFullPath);
+                if (target.StartsWith(rightWithSep, cmp))
+                {
+                    File.Delete(target);
+                    count++;
+                }
+            }
+        }
+        return count;
+    }
+
+    public static int SyncNewerFiles(IReadOnlyList<FolderDiffEntry> entries, string leftRoot, string rightRoot)
+    {
+        var count = 0;
+        foreach (var e in entries)
+        {
+            if (e.Status == FolderDiffStatus.Removed && e.LeftFullPath is not null)
+            {
+                SyncCopy(e, leftToRight: true, leftRoot, rightRoot);
+                count++;
+            }
+            else if (e.Status == FolderDiffStatus.Added && e.RightFullPath is not null)
+            {
+                SyncCopy(e, leftToRight: false, leftRoot, rightRoot);
+                count++;
+            }
+            else if (e.Status == FolderDiffStatus.Modified && e.LeftFullPath is not null && e.RightFullPath is not null)
+            {
+                var lTime = File.GetLastWriteTimeUtc(e.LeftFullPath);
+                var rTime = File.GetLastWriteTimeUtc(e.RightFullPath);
+                if (lTime > rTime)
+                {
+                    SyncCopy(e, leftToRight: true, leftRoot, rightRoot);
+                    count++;
+                }
+                else if (rTime > lTime)
+                {
+                    SyncCopy(e, leftToRight: false, leftRoot, rightRoot);
+                    count++;
+                }
+            }
+        }
+        return count;
+    }
+
+    private static Dictionary<string, string> EnumerateRelative(string root, StringComparer comparer, List<string> excludes)
     {
         var map = new Dictionary<string, string>(comparer);
         foreach (var file in Directory.EnumerateFiles(root, "*", new EnumerationOptions
@@ -81,9 +148,30 @@ public static class FolderDiffService
             var rel = Path.GetRelativePath(root, file).Replace('\\', '/');
             if (rel.StartsWith(".git/", StringComparison.Ordinal) || rel.Contains("/.git/", StringComparison.Ordinal))
                 continue;
+            if (excludes.Count > 0 && IsExcluded(rel, excludes))
+                continue;
             map[rel] = file;
         }
         return map;
+    }
+
+    private static bool IsExcluded(string relPath, List<string> patterns)
+    {
+        var segments = relPath.Split('/');
+        var fileName = segments[^1];
+        foreach (var pat in patterns)
+        {
+            if (pat.StartsWith("*.", StringComparison.Ordinal))
+            {
+                if (fileName.EndsWith(pat[1..], StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            else if (segments.Any(s => string.Equals(s, pat, StringComparison.OrdinalIgnoreCase)))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static bool FilesHaveSameHash(string pathA, string pathB)

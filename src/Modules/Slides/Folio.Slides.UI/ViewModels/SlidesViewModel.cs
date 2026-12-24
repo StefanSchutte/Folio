@@ -11,7 +11,11 @@ using Folio.UI.Abstractions;
 
 namespace Folio.Slides.UI.ViewModels;
 
-public sealed record SlideThumbnailItem(int Index, string NumberLabel, SlidePage Slide, bool IsActive, int Version);
+public sealed record SlideThumbnailItem(int Index, string NumberLabel, SlidePage Slide, bool IsActive, int Version, string RehearsedLabel = "", int CommentCount = 0)
+{
+    public bool HasRehearsedLabel => !string.IsNullOrEmpty(RehearsedLabel);
+    public bool HasComments => CommentCount > 0;
+}
 
 public sealed partial class SlidesViewModel : ObservableObject, ISessionCommandContributor, IDisposable
 {
@@ -21,6 +25,7 @@ public sealed partial class SlidesViewModel : ObservableObject, ISessionCommandC
     private readonly HashSet<string> _multiSelectedIds = new(StringComparer.Ordinal);
     private List<SlideElement> _clipboardElements = [];
     private string? _inspectorTextBeforeEdit;
+    private (double Radius, double Opacity, double Rotation)? _slidersBeforeDrag;
     private bool _syncing;
 
     public static IReadOnlyList<string> ThemeNames { get; } = SlideThemePalette.All.Select(t => t.Name).ToList();
@@ -127,6 +132,19 @@ public sealed partial class SlidesViewModel : ObservableObject, ISessionCommandC
     [ObservableProperty]
     private string _findStatus = string.Empty;
 
+    [ObservableProperty]
+    private string _newCommentText = string.Empty;
+
+    [ObservableProperty]
+    private string _activeSlideRehearsedLabel = string.Empty;
+
+    [ObservableProperty]
+    private string _commentsHeaderLabel = "COMMENTS (0)";
+
+    public ObservableCollection<SlideComment> ActiveSlideComments { get; } = [];
+
+    public event EventHandler<string>? ExportSlidesPngRequested;
+
     public SlidesViewModel(
         SlideDocumentSession session,
         IFileDialogService fileDialogService,
@@ -197,16 +215,33 @@ public sealed partial class SlidesViewModel : ObservableObject, ISessionCommandC
             Thumbnails.Clear();
             for (var i = 0; i < _session.Model.Slides.Count; i++)
             {
+                var s = _session.Model.Slides[i];
+                var rLabel = s.RehearsedSeconds >= 0.5
+                    ? string.Create(CultureInfo.InvariantCulture, $"{TimeSpan.FromSeconds(s.RehearsedSeconds):m\\:ss}")
+                    : string.Empty;
                 Thumbnails.Add(new SlideThumbnailItem(
                     i,
                     (i + 1).ToString(CultureInfo.InvariantCulture),
-                    _session.Model.Slides[i],
+                    s,
                     i == ActiveSlideIndex,
-                    RenderVersion));
+                    RenderVersion,
+                    rLabel,
+                    s.Comments.Count(c => !c.Resolved)));
             }
 
+            ActiveSlideComments.Clear();
+            foreach (var c in ActiveSlide.Comments) ActiveSlideComments.Add(c);
+            CommentsHeaderLabel = string.Create(CultureInfo.InvariantCulture, $"SLIDE COMMENTS ({ActiveSlide.Comments.Count})");
+            ActiveSlideRehearsedLabel = ActiveSlide.RehearsedSeconds >= 0.5
+                ? string.Create(CultureInfo.InvariantCulture, $"Rehearsed: {TimeSpan.FromSeconds(ActiveSlide.RehearsedSeconds):m\\:ss}")
+                : "Not rehearsed yet (press F5)";
+
             SyncSelectedElementUi();
-            TelemetryText = string.Create(CultureInfo.InvariantCulture, $"Slide {ActiveSlideIndex + 1} / {_session.Model.Slides.Count}");
+            var totalRehearsed = _session.Model.Slides.Sum(s => s.RehearsedSeconds);
+            var timeSuffix = totalRehearsed >= 0.5
+                ? string.Create(CultureInfo.InvariantCulture, $" · {TimeSpan.FromSeconds(totalRehearsed):m\\:ss}")
+                : string.Empty;
+            TelemetryText = string.Create(CultureInfo.InvariantCulture, $"Slide {ActiveSlideIndex + 1} / {_session.Model.Slides.Count}{timeSuffix}");
             OnPropertyChanged(nameof(CanDeleteSlide));
         }
         finally
@@ -234,6 +269,7 @@ public sealed partial class SlidesViewModel : ObservableObject, ISessionCommandC
         SelectedCornerRadius = el?.CornerRadius ?? 10;
         SelectedOpacity = el?.Opacity ?? 1.0;
         SelectedRotation = el?.RotationDegrees ?? 0;
+        _slidersBeforeDrag = el is not null ? (el.CornerRadius, el.Opacity, el.RotationDegrees) : null;
         SelectedAnimationOrder = el?.AnimationOrder ?? 0;
         SelectedChartDataText = el is { Kind: SlideElementKind.Chart }
             ? string.Join("\n", el.ChartData.Select(d => string.Create(CultureInfo.InvariantCulture, $"{d.Label}, {d.Value}")))
@@ -285,6 +321,43 @@ public sealed partial class SlidesViewModel : ObservableObject, ISessionCommandC
             if (target is null) return;
             target.X = x; target.Y = y; target.Width = w; target.Height = h; target.RotationDegrees = rotation;
         });
+    }
+
+    public void CommitMultiElementMove(IReadOnlyList<(SlideElement Element, double X, double Y)> moves)
+    {
+        if (moves.Count == 0) return;
+        var idx = ActiveSlideIndex;
+        var lookup = moves.ToDictionary(m => m.Element.Id, m => (m.X, m.Y), StringComparer.Ordinal);
+        _session.ExecuteEdit("Move Elements", () =>
+        {
+            foreach (var target in _session.Model.Slides[idx].Elements)
+            {
+                if (lookup.TryGetValue(target.Id, out var pos))
+                {
+                    target.X = pos.X;
+                    target.Y = pos.Y;
+                }
+            }
+        });
+    }
+
+    public void ApplyRehearsalTimings(double[] timings)
+    {
+        if (timings.Length == 0) return;
+        var changed = false;
+        for (var i = 0; i < Math.Min(timings.Length, _session.Model.Slides.Count); i++)
+        {
+            if (Math.Abs(_session.Model.Slides[i].RehearsedSeconds - timings[i]) > 0.1)
+            {
+                _session.Model.Slides[i].RehearsedSeconds = timings[i];
+                changed = true;
+            }
+        }
+        if (changed)
+        {
+            _session.MarkDirtyOnly();
+            RefreshFromSession();
+        }
     }
 
     public void CommitElementText(SlideElement element, string nextText)
@@ -375,19 +448,49 @@ public sealed partial class SlidesViewModel : ObservableObject, ISessionCommandC
     partial void OnSelectedCornerRadiusChanged(double value)
     {
         if (_syncing) return;
-        MutateSelected("Corner Radius", e => e.CornerRadius = Math.Clamp(value, 0, 40));
+        var clamped = Math.Clamp(value, 0, 40);
+        foreach (var el in GetSelectedElements()) el.CornerRadius = clamped;
+        RenderVersion++;
     }
 
     partial void OnSelectedOpacityChanged(double value)
     {
         if (_syncing) return;
-        MutateSelected("Opacity", e => e.Opacity = Math.Clamp(value, 0.1, 1.0));
+        var clamped = Math.Clamp(value, 0.1, 1.0);
+        foreach (var el in GetSelectedElements()) el.Opacity = clamped;
+        RenderVersion++;
     }
 
     partial void OnSelectedRotationChanged(double value)
     {
         if (_syncing) return;
-        MutateSelected("Rotate Element", e => e.RotationDegrees = Math.Clamp(value, -180, 180));
+        var clamped = Math.Clamp(value, -180, 180);
+        foreach (var el in GetSelectedElements()) el.RotationDegrees = clamped;
+        RenderVersion++;
+    }
+
+    public void CommitSliderEdits()
+    {
+        var el = FindSelectedElement();
+        if (el is null || _slidersBeforeDrag is not { } before) return;
+        var (nr, no, nrot) = (Math.Clamp(SelectedCornerRadius, 0, 40), Math.Clamp(SelectedOpacity, 0.1, 1.0), Math.Clamp(SelectedRotation, -180, 180));
+        if (Math.Abs(nr - before.Radius) < 0.05 && Math.Abs(no - before.Opacity) < 0.005 && Math.Abs(nrot - before.Rotation) < 0.1)
+            return;
+
+        // Restore pre-drag state momentarily so ExecuteEdit records a clean single before->after undo step
+        foreach (var item in GetSelectedElements())
+        {
+            item.CornerRadius = before.Radius;
+            item.Opacity = before.Opacity;
+            item.RotationDegrees = before.Rotation;
+        }
+        MutateSelected("Adjust Style", target =>
+        {
+            target.CornerRadius = nr;
+            target.Opacity = no;
+            target.RotationDegrees = nrot;
+        });
+        _slidersBeforeDrag = (nr, no, nrot);
     }
 
     partial void OnSelectedAnimationOrderChanged(int value)
@@ -850,24 +953,78 @@ public sealed partial class SlidesViewModel : ObservableObject, ISessionCommandC
     public void FindNext()
     {
         if (string.IsNullOrWhiteSpace(FindQuery) || _session.Model.Slides.Count == 0) return;
-        for (var offset = 0; offset < _session.Model.Slides.Count; offset++)
+
+        var matches = new List<(int SlideIdx, SlideElement Element)>();
+        for (var s = 0; s < _session.Model.Slides.Count; s++)
         {
-            var idx = (ActiveSlideIndex + offset) % _session.Model.Slides.Count;
-            var hit = _session.Model.Slides[idx].Elements.FirstOrDefault(e =>
-                (!string.IsNullOrEmpty(e.Text) && e.Text.Contains(FindQuery, StringComparison.OrdinalIgnoreCase)) ||
-                e.TableRows.Any(r => r.Any(c => c.Contains(FindQuery, StringComparison.OrdinalIgnoreCase))));
-            if (hit is not null)
+            foreach (var e in _session.Model.Slides[s].Elements)
             {
-                ActiveSlideIndex = idx;
-                SelectedElementId = hit.Id;
-                _multiSelectedIds.Clear();
-                _multiSelectedIds.Add(hit.Id);
-                RefreshFromSession();
-                FindStatus = string.Create(CultureInfo.InvariantCulture, $"Found on slide {idx + 1}");
-                return;
+                if ((!string.IsNullOrEmpty(e.Text) && e.Text.Contains(FindQuery, StringComparison.OrdinalIgnoreCase)) ||
+                    e.TableRows.Any(r => r.Any(c => c.Contains(FindQuery, StringComparison.OrdinalIgnoreCase))))
+                {
+                    matches.Add((s, e));
+                }
             }
         }
-        FindStatus = "No match";
+
+        if (matches.Count == 0)
+        {
+            FindStatus = "No match";
+            return;
+        }
+
+        var currentIdx = matches.FindIndex(m => m.SlideIdx == ActiveSlideIndex && string.Equals(m.Element.Id, SelectedElementId, StringComparison.Ordinal));
+        int nextIdx;
+        if (currentIdx >= 0)
+        {
+            nextIdx = (currentIdx + 1) % matches.Count;
+        }
+        else
+        {
+            nextIdx = matches.FindIndex(m => m.SlideIdx >= ActiveSlideIndex);
+            if (nextIdx < 0) nextIdx = 0;
+        }
+
+        var (slideIdx, hit) = matches[nextIdx];
+        ActiveSlideIndex = slideIdx;
+        SelectedElementId = hit.Id;
+        _multiSelectedIds.Clear();
+        _multiSelectedIds.Add(hit.Id);
+        RefreshFromSession();
+        FindStatus = string.Create(CultureInfo.InvariantCulture, $"Match {nextIdx + 1}/{matches.Count} · Slide {slideIdx + 1}");
+    }
+
+    [RelayCommand]
+    public void AddSlideComment()
+    {
+        var text = NewCommentText?.Trim();
+        if (string.IsNullOrWhiteSpace(text) || ActiveSlide is null) return;
+        var idx = ActiveSlideIndex;
+        var comment = new SlideComment(Guid.NewGuid().ToString("N")[..8], Environment.UserName, text, DateTimeOffset.UtcNow, Resolved: false);
+        _session.ExecuteEdit("Add Slide Comment", () => _session.Model.Slides[idx].Comments.Add(comment));
+        NewCommentText = string.Empty;
+    }
+
+    [RelayCommand]
+    public void ToggleResolveComment(string? commentId)
+    {
+        if (string.IsNullOrWhiteSpace(commentId) || ActiveSlide is null) return;
+        var idx = ActiveSlideIndex;
+        _session.ExecuteEdit("Toggle Comment Resolved", () =>
+        {
+            var list = _session.Model.Slides[idx].Comments;
+            var ci = list.FindIndex(c => string.Equals(c.Id, commentId, StringComparison.Ordinal));
+            if (ci >= 0) list[ci] = list[ci] with { Resolved = !list[ci].Resolved };
+        });
+    }
+
+    [RelayCommand]
+    public void DeleteSlideComment(string? commentId)
+    {
+        if (string.IsNullOrWhiteSpace(commentId) || ActiveSlide is null) return;
+        var idx = ActiveSlideIndex;
+        _session.ExecuteEdit("Delete Slide Comment", () =>
+            _session.Model.Slides[idx].Comments.RemoveAll(c => string.Equals(c.Id, commentId, StringComparison.Ordinal)));
     }
 
     [RelayCommand]
@@ -1023,6 +1180,27 @@ public sealed partial class SlidesViewModel : ObservableObject, ISessionCommandC
             await _openFileInShell(dest);
     }
 
+    [RelayCommand]
+    public async Task ExportHandoutsPdfAsync()
+    {
+        var baseName = Path.GetFileNameWithoutExtension(_session.Title);
+        var dest = await _fileDialogService.ShowSaveFileAsync($"{baseName}_Handouts.pdf", ".pdf");
+        if (string.IsNullOrWhiteSpace(dest)) return;
+        await _session.ExportHandoutsPdfAsync(dest);
+        if (_openFileInShell is not null)
+            await _openFileInShell(dest);
+    }
+
+    [RelayCommand]
+    public async Task ExportSlidesPngAsync()
+    {
+        var baseName = Path.GetFileNameWithoutExtension(_session.Title);
+        var dest = await _fileDialogService.ShowSaveFileAsync($"{baseName}_slide.png", ".png");
+        if (string.IsNullOrWhiteSpace(dest)) return;
+        ExportSlidesPngRequested?.Invoke(this, dest);
+        TelemetryText = string.Create(CultureInfo.InvariantCulture, $"Exported {_session.Model.Slides.Count} PNG(s) (1920×1080)");
+    }
+
     private void OnSessionDeckChanged(object? sender, EventArgs e) => Dispatcher.UIThread.Post(RefreshFromSession);
     private void OnSessionStateChanged(object? sender, EventArgs e)
     {
@@ -1047,7 +1225,9 @@ public sealed partial class SlidesViewModel : ObservableObject, ISessionCommandC
         new("slides.duplicate", "Slides: Duplicate Selected Element", "Slides", "Ctrl+D", _ => { DuplicateSelectedElements(); return Task.CompletedTask; }),
         new("slides.bringForward", "Slides: Bring Element Forward", "Slides", null, _ => { BringForward(); return Task.CompletedTask; }),
         new("slides.sendBackward", "Slides: Send Element Backward", "Slides", null, _ => { SendBackward(); return Task.CompletedTask; }),
-        new("slides.exportPdf", "Export Presentation to PDF...", "Slides", null, _ => ExportPdfAsync())
+        new("slides.exportPdf", "Export Presentation to PDF...", "Slides", null, _ => ExportPdfAsync()),
+        new("slides.exportHandouts", "Slides: Export PDF Handouts (4 per Page)...", "Slides", null, _ => ExportHandoutsPdfAsync()),
+        new("slides.exportPng", "Slides: Export All Slides as 1920×1080 PNGs...", "Slides", null, _ => ExportSlidesPngAsync())
     ];
 
     public void Dispose()

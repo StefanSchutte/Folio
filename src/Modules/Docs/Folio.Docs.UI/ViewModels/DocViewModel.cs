@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Text;
+using Avalonia;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -20,6 +21,11 @@ public enum DocViewMode
 }
 
 public sealed record VaultFileItem(string Name, string RelativePath, string FullPath);
+public sealed record TocOutlineItem(string Title, int Level, int LineIndex)
+{
+    public Thickness IndentPadding => new(8 + Math.Max(0, Level - 1) * 12, 4, 8, 4);
+    public double FontSize => Level <= 1 ? 12.0 : Level == 2 ? 11.2 : 10.5;
+}
 
 public sealed partial class DocViewModel : ObservableObject, ISessionCommandContributor, IDisposable
 {
@@ -80,11 +86,22 @@ public sealed partial class DocViewModel : ObservableObject, ISessionCommandCont
     [ObservableProperty]
     private string _wordGoalText = string.Empty;
 
-    private string? _vaultFolderPath;
+    [ObservableProperty]
+    private string _newNoteName = string.Empty;
 
-    public ObservableCollection<TocHeading> TocHeadings { get; } = [];
+    [ObservableProperty]
+    private string? _activeTagFilter;
+
+    private string? _vaultFolderPath;
+    private List<VaultFileItem> _allVaultFiles = [];
+
+    public ObservableCollection<TocOutlineItem> TocHeadings { get; } = [];
     public ObservableCollection<VaultFileItem> VaultFiles { get; } = [];
     public ObservableCollection<VaultBacklink> Backlinks { get; } = [];
+    public ObservableCollection<VaultTagSummary> VaultTags { get; } = [];
+
+    public bool HasVaultTags => VaultTags.Count > 0;
+    public bool HasActiveTagFilter => !string.IsNullOrWhiteSpace(ActiveTagFilter);
 
     public DocViewModel(
         DocDocumentSession session,
@@ -225,11 +242,18 @@ public sealed partial class DocViewModel : ObservableObject, ISessionCommandCont
         IsTocVisible = true;
     }
 
+    partial void OnWordGoalChanged(int value)
+    {
+        UpdateTelemetry();
+    }
+
     public void LoadVaultFolder(string folderPath)
     {
         _vaultFolderPath = folderPath;
         VaultFolderLabel = Path.GetFileName(folderPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-        VaultFiles.Clear();
+        _allVaultFiles.Clear();
+        VaultTags.Clear();
+        ActiveTagFilter = null;
         try
         {
             var files = Directory.EnumerateFiles(folderPath, "*.*", SearchOption.AllDirectories)
@@ -240,13 +264,99 @@ public sealed partial class DocViewModel : ObservableObject, ISessionCommandCont
                 .OrderBy(f => f, StringComparer.OrdinalIgnoreCase);
 
             foreach (var f in files)
-                VaultFiles.Add(new VaultFileItem(Path.GetFileName(f), Path.GetRelativePath(folderPath, f), f));
+                _allVaultFiles.Add(new VaultFileItem(Path.GetFileName(f), Path.GetRelativePath(folderPath, f), f));
+
+            foreach (var tag in VaultGraphService.ScanTags(folderPath).Take(30))
+                VaultTags.Add(tag);
         }
         catch { /* ignore inaccessible subdirs */ }
-        OnPropertyChanged(nameof(HasVaultFiles));
-        OnPropertyChanged(nameof(NoVaultFiles));
+        ApplyVaultFilter();
+        OnPropertyChanged(nameof(HasVaultTags));
+        OnPropertyChanged(nameof(HasActiveTagFilter));
         OnPropertyChanged(nameof(BaseDirectory));
         RefreshBacklinks();
+    }
+
+    private void ApplyVaultFilter()
+    {
+        VaultFiles.Clear();
+        HashSet<string>? allowed = null;
+        if (!string.IsNullOrWhiteSpace(ActiveTagFilter))
+        {
+            var tagObj = VaultTags.FirstOrDefault(t => string.Equals(t.Tag, ActiveTagFilter, StringComparison.OrdinalIgnoreCase));
+            allowed = tagObj is not null
+                ? new HashSet<string>(tagObj.FilePaths, StringComparer.OrdinalIgnoreCase)
+                : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        }
+        foreach (var item in _allVaultFiles)
+        {
+            if (allowed is null || allowed.Contains(item.FullPath))
+                VaultFiles.Add(item);
+        }
+        OnPropertyChanged(nameof(HasVaultFiles));
+        OnPropertyChanged(nameof(NoVaultFiles));
+    }
+
+    [RelayCommand]
+    public void FilterByTag(VaultTagSummary? tag)
+    {
+        if (tag is null) return;
+        ActiveTagFilter = string.Equals(ActiveTagFilter, tag.Tag, StringComparison.OrdinalIgnoreCase) ? null : tag.Tag;
+        ApplyVaultFilter();
+        OnPropertyChanged(nameof(HasActiveTagFilter));
+    }
+
+    [RelayCommand]
+    public void ClearTagFilter()
+    {
+        ActiveTagFilter = null;
+        ApplyVaultFilter();
+        OnPropertyChanged(nameof(HasActiveTagFilter));
+    }
+
+    [RelayCommand]
+    public async Task CreateVaultNoteAsync()
+    {
+        var dir = _vaultFolderPath ?? BaseDirectory;
+        if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) return;
+        var clean = (NewNoteName ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(clean)) clean = string.Create(CultureInfo.InvariantCulture, $"Note-{DateTime.Now:HHmmss}");
+        foreach (var invalid in Path.GetInvalidFileNameChars()) clean = clean.Replace(invalid, '-');
+        var fileName = clean.EndsWith(".md", StringComparison.OrdinalIgnoreCase) ? clean : clean + ".md";
+        var full = Path.Combine(dir, fileName);
+        if (!File.Exists(full))
+            await File.WriteAllTextAsync(full, $"# {Path.GetFileNameWithoutExtension(fileName)}\n\n", Encoding.UTF8);
+        NewNoteName = string.Empty;
+        LoadVaultFolder(dir);
+        if (_openFileInShell is not null) await _openFileInShell(full);
+    }
+
+    [RelayCommand]
+    public async Task CreateDailyNoteAsync()
+    {
+        var dir = _vaultFolderPath ?? BaseDirectory;
+        if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) return;
+        var today = DateTime.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var full = Path.Combine(dir, $"{today}.md");
+        if (!File.Exists(full))
+        {
+            await File.WriteAllTextAsync(full, $"# Daily Note — {today}\n\n#daily\n\n## Priorities\n\n- [ ] \n\n## Notes\n\n", Encoding.UTF8);
+        }
+        LoadVaultFolder(dir);
+        if (_openFileInShell is not null) await _openFileInShell(full);
+    }
+
+    [RelayCommand]
+    public void DeleteVaultFile(VaultFileItem? item)
+    {
+        if (item is null || string.IsNullOrWhiteSpace(item.FullPath) || !File.Exists(item.FullPath)) return;
+        try
+        {
+            File.Delete(item.FullPath);
+            if (!string.IsNullOrWhiteSpace(_vaultFolderPath))
+                LoadVaultFolder(_vaultFolderPath);
+        }
+        catch { /* ignore locked file */ }
     }
 
     [RelayCommand]
@@ -417,7 +527,7 @@ public sealed partial class DocViewModel : ObservableObject, ISessionCommandCont
 
         TocHeadings.Clear();
         foreach (var h in MarkdownParser.ExtractToc(text))
-            TocHeadings.Add(h);
+            TocHeadings.Add(new TocOutlineItem(h.Title, h.Level, h.LineIndex));
     }
 
     public IReadOnlyList<SuiteCommand> GetContextualCommands() =>

@@ -32,6 +32,9 @@ public sealed partial class DiffHighlightBlock : TextBlock
     public static readonly StyledProperty<bool> IsAddedSideProperty =
         AvaloniaProperty.Register<DiffHighlightBlock, bool>(nameof(IsAddedSide));
 
+    public static readonly StyledProperty<bool> ShowWhitespaceProperty =
+        AvaloniaProperty.Register<DiffHighlightBlock, bool>(nameof(ShowWhitespace));
+
     public IReadOnlyList<InlineDiffSpan>? Spans
     {
         get => GetValue(SpansProperty);
@@ -50,16 +53,26 @@ public sealed partial class DiffHighlightBlock : TextBlock
         set => SetValue(IsAddedSideProperty, value);
     }
 
+    public bool ShowWhitespace
+    {
+        get => GetValue(ShowWhitespaceProperty);
+        set => SetValue(ShowWhitespaceProperty, value);
+    }
+
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
         if (change.Property == SpansProperty ||
             change.Property == FallbackTextProperty ||
-            change.Property == IsAddedSideProperty)
+            change.Property == IsAddedSideProperty ||
+            change.Property == ShowWhitespaceProperty)
         {
             RebuildInlines();
         }
     }
+
+    private string FormatText(string text)
+        => ShowWhitespace ? text.Replace('\t', '→').Replace(' ', '·') : text;
 
     private void RebuildInlines()
     {
@@ -70,13 +83,13 @@ public sealed partial class DiffHighlightBlock : TextBlock
 
         if (spans is null || spans.Count == 0)
         {
-            AppendSyntaxRuns(inlines, FallbackText ?? string.Empty, bg: null);
+            AppendSyntaxRuns(inlines, FormatText(FallbackText ?? string.Empty), bg: null);
             return;
         }
 
         var highlightBrush = IsAddedSide ? AddedTokenBg : RemovedTokenBg;
         foreach (var span in spans)
-            AppendSyntaxRuns(inlines, span.Text, span.IsChanged ? highlightBrush : null);
+            AppendSyntaxRuns(inlines, FormatText(span.Text), span.IsChanged ? highlightBrush : null);
     }
 
     private static void AppendSyntaxRuns(InlineCollection inlines, string text, IBrush? bg)

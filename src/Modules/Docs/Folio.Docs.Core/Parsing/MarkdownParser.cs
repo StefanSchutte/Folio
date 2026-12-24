@@ -60,6 +60,40 @@ public static class MarkdownParser
                 continue;
             }
 
+            // Display math block ($$ ... $$)
+            if (trimmed.StartsWith("$$", StringComparison.Ordinal))
+            {
+                if (trimmed.Length > 4 && trimmed.EndsWith("$$", StringComparison.Ordinal))
+                {
+                    blocks.Add(new MathBlock(trimmed[2..^2].Trim()));
+                    i++;
+                    continue;
+                }
+                var mathSb = new StringBuilder();
+                var firstLineRest = trimmed[2..].Trim();
+                if (!string.IsNullOrEmpty(firstLineRest)) mathSb.Append(firstLineRest);
+                i++;
+                while (i < lines.Length && !lines[i].Trim().EndsWith("$$", StringComparison.Ordinal))
+                {
+                    if (mathSb.Length > 0) mathSb.AppendLine();
+                    mathSb.Append(lines[i]);
+                    i++;
+                }
+                if (i < lines.Length)
+                {
+                    var closing = lines[i].Trim();
+                    var beforeClose = closing.Length > 2 ? closing[..^2].Trim() : string.Empty;
+                    if (!string.IsNullOrEmpty(beforeClose))
+                    {
+                        if (mathSb.Length > 0) mathSb.AppendLine();
+                        mathSb.Append(beforeClose);
+                    }
+                    i++;
+                }
+                blocks.Add(new MathBlock(mathSb.ToString().Trim()));
+                continue;
+            }
+
             // Fenced code block
             if (trimmed.StartsWith("```", StringComparison.Ordinal))
             {
@@ -220,6 +254,7 @@ public static class MarkdownParser
                 var cur = lines[i].Trim();
                 if (string.IsNullOrEmpty(cur) ||
                     cur.StartsWith("```", StringComparison.Ordinal) ||
+                    cur.StartsWith("$$", StringComparison.Ordinal) ||
                     cur.StartsWith('>') ||
                     IsHorizontalRule(cur) ||
                     IsHeadingLine(cur) ||
@@ -320,6 +355,36 @@ public static class MarkdownParser
                 }
             }
 
+            // Highlight ==...==
+            if (i + 1 < text.Length && text[i] == '=' && text[i + 1] == '=')
+            {
+                var end = text.IndexOf("==", i + 2, StringComparison.Ordinal);
+                if (end > i + 2)
+                {
+                    FlushPlain();
+                    result.Add(new HighlightInline(text[(i + 2)..end]));
+                    i = end + 2;
+                    continue;
+                }
+            }
+
+            // Inline LaTeX math $...$ (avoid currency like "$100 " followed by space before closing $)
+            if (text[i] == '$' && (i + 1 < text.Length && text[i + 1] != '$' && !char.IsWhiteSpace(text[i + 1])))
+            {
+                var end = text.IndexOf('$', i + 1);
+                if (end > i + 1 && !char.IsWhiteSpace(text[end - 1]))
+                {
+                    var candidate = text[(i + 1)..end];
+                    if (!candidate.Contains('\n'))
+                    {
+                        FlushPlain();
+                        result.Add(new MathInline(candidate));
+                        i = end + 1;
+                        continue;
+                    }
+                }
+            }
+
             // Strikethrough ~~...~~
             if (i + 1 < text.Length && text[i] == '~' && text[i + 1] == '~')
             {
@@ -329,6 +394,32 @@ public static class MarkdownParser
                     FlushPlain();
                     result.Add(new StrikethroughInline(text[(i + 2)..end]));
                     i = end + 2;
+                    continue;
+                }
+            }
+
+            // Subscript ~...~
+            if (text[i] == '~' && (i + 1 < text.Length && text[i + 1] != '~' && !char.IsWhiteSpace(text[i + 1])))
+            {
+                var end = text.IndexOf('~', i + 1);
+                if (end > i + 1 && !char.IsWhiteSpace(text[end - 1]) && end - i <= 24)
+                {
+                    FlushPlain();
+                    result.Add(new SubscriptInline(text[(i + 1)..end]));
+                    i = end + 1;
+                    continue;
+                }
+            }
+
+            // Superscript ^...^
+            if (text[i] == '^' && (i + 1 < text.Length && !char.IsWhiteSpace(text[i + 1])))
+            {
+                var end = text.IndexOf('^', i + 1);
+                if (end > i + 1 && !char.IsWhiteSpace(text[end - 1]) && end - i <= 24)
+                {
+                    FlushPlain();
+                    result.Add(new SuperscriptInline(text[(i + 1)..end]));
+                    i = end + 1;
                     continue;
                 }
             }
@@ -404,6 +495,10 @@ public static class MarkdownParser
                 LinkInline lk => lk.Text,
                 WikiLinkInline wl => wl.Display,
                 FootnoteRefInline fn => $"[{fn.Id}]",
+                HighlightInline hl => hl.Text,
+                SuperscriptInline sup => sup.Text,
+                SubscriptInline sub => sub.Text,
+                MathInline m => m.Expression,
                 _ => string.Empty
             });
         }

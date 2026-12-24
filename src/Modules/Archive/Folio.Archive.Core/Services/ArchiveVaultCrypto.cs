@@ -1,3 +1,4 @@
+using System.Formats.Tar;
 using System.Globalization;
 using System.IO.Compression;
 using System.Security.Cryptography;
@@ -164,21 +165,66 @@ public static class ArchiveVaultCrypto
 
     public static IReadOnlyList<ArchiveDuplicateGroup> FindDuplicateEntries(string archivePath)
     {
-        var entries = ArchiveService.ListEntries(archivePath).Where(e => !e.IsDirectory).ToList();
+        var kind = ArchiveService.DetectKind(archivePath);
+        if (kind is Models.ArchiveKind.Gzip or Models.ArchiveKind.Vault)
+            return [];
+
         var byHash = new Dictionary<string, (long Size, List<string> Paths)>(StringComparer.Ordinal);
-        foreach (var entry in entries)
+        var buf = new byte[32768];
+
+        void HashAndRecord(string fullName, Stream? stream)
         {
-            try
+            if (stream is null) return;
+            using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            long size = 0;
+            int n;
+            while ((n = stream.Read(buf, 0, buf.Length)) > 0)
             {
-                var chk = ArchiveService.ComputeEntryChecksum(archivePath, entry.FullName);
-                if (!byHash.TryGetValue(chk.Sha256Hex, out var bucket))
-                {
-                    bucket = (chk.SizeBytes, []);
-                    byHash[chk.Sha256Hex] = bucket;
-                }
-                bucket.Paths.Add(entry.FullName);
+                sha.AppendData(buf, 0, n);
+                size += n;
             }
-            catch { /* skip unreadable */ }
+            var hex = Convert.ToHexString(sha.GetHashAndReset()).ToLowerInvariant();
+            if (!byHash.TryGetValue(hex, out var bucket))
+            {
+                bucket = (size, []);
+                byHash[hex] = bucket;
+            }
+            bucket.Paths.Add(fullName);
+        }
+
+        if (kind == Models.ArchiveKind.Zip)
+        {
+            using var zip = ZipFile.OpenRead(archivePath);
+            foreach (var e in zip.Entries)
+            {
+                var norm = e.FullName.Replace('\\', '/').TrimStart('/');
+                if (string.IsNullOrEmpty(norm) || norm.EndsWith('/')) continue;
+                try
+                {
+                    using var s = e.Open();
+                    HashAndRecord(norm, s);
+                }
+                catch { /* skip unreadable */ }
+            }
+        }
+        else
+        {
+            // Single-pass O(N) scan for .tar and .tar.gz!
+            using var fs = File.OpenRead(archivePath);
+            using Stream stream = kind == Models.ArchiveKind.TarGz ? new GZipStream(fs, CompressionMode.Decompress) : fs;
+            using var reader = new TarReader(stream);
+            while (reader.GetNextEntry() is { } entry)
+            {
+                if (entry.EntryType is not (TarEntryType.RegularFile or TarEntryType.V7RegularFile))
+                    continue;
+                var norm = entry.Name.Replace('\\', '/').TrimStart('/');
+                if (norm.StartsWith("./", StringComparison.Ordinal)) norm = norm[2..];
+                try
+                {
+                    HashAndRecord(norm, entry.DataStream);
+                }
+                catch { /* skip unreadable */ }
+            }
         }
 
         return byHash

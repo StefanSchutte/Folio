@@ -16,6 +16,11 @@ public sealed class SignaturePadControl : Control, ICustomHitTest
     public static readonly StyledProperty<string> InkColorHexProperty =
         AvaloniaProperty.Register<SignaturePadControl, string>(nameof(InkColorHex), "#0F172A");
 
+    static SignaturePadControl()
+    {
+        AffectsRender<SignaturePadControl>(InkColorHexProperty);
+    }
+
     private readonly List<List<Point>> _strokes = [];
     private List<Point>? _activeStroke;
 

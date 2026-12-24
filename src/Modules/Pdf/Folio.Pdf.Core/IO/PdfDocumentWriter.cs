@@ -316,6 +316,8 @@ public sealed class PdfDocumentWriter(IPdfRenderScheduler renderScheduler) : IPd
                             DrawOverlays(outPage, pageInfo, model.Watermark, pageLabel, batesLabel, model.HeaderFooter, i + 1, pages.Count, model.Metadata.Title, includeRedactions: false, pageRotation: outPage.Rotate);
                     }
 
+                    WriteBookmarks(modDoc, model.Bookmarks);
+                    ApplySecuritySettings(modDoc, model);
                     modDoc.Save(tempPath);
                 }
 
@@ -377,14 +379,8 @@ public sealed class PdfDocumentWriter(IPdfRenderScheduler renderScheduler) : IPd
                     }
                 }
 
-                if (!string.IsNullOrEmpty(model.UserPassword) || !string.IsNullOrEmpty(model.OwnerPassword))
-                {
-                    var sec = output.SecuritySettings;
-                    if (!string.IsNullOrEmpty(model.UserPassword)) sec.UserPassword = model.UserPassword;
-                    sec.OwnerPassword = string.IsNullOrEmpty(model.OwnerPassword) ? model.UserPassword! : model.OwnerPassword;
-                    sec.PermitPrint = true;
-                    sec.PermitExtractContent = true;
-                }
+                WriteBookmarks(output, model.Bookmarks);
+                ApplySecuritySettings(output, model);
 
                 output.Save(tempPath);
             }
@@ -410,6 +406,33 @@ public sealed class PdfDocumentWriter(IPdfRenderScheduler renderScheduler) : IPd
                 doc.Dispose();
             foreach (var d in disposables)
                 d.Dispose();
+        }
+    }
+
+    private static void ApplySecuritySettings(PdfDocument doc, PdfDocumentModel model)
+    {
+        if (string.IsNullOrEmpty(model.UserPassword) && string.IsNullOrEmpty(model.OwnerPassword))
+            return;
+        var sec = doc.SecuritySettings;
+        if (!string.IsNullOrEmpty(model.UserPassword)) sec.UserPassword = model.UserPassword;
+        sec.OwnerPassword = string.IsNullOrEmpty(model.OwnerPassword) ? model.UserPassword! : model.OwnerPassword;
+        sec.PermitPrint = true;
+        sec.PermitExtractContent = true;
+    }
+
+    private static void WriteBookmarks(PdfDocument doc, List<PdfBookmarkItem> bookmarks)
+    {
+        if (bookmarks.Count == 0 || doc.PageCount == 0) return;
+        doc.Outlines.Clear();
+        PdfOutline? lastRoot = null;
+        foreach (var bm in bookmarks)
+        {
+            var pageIdx = Math.Clamp(bm.PageNumber - 1, 0, doc.PageCount - 1);
+            var targetPage = doc.Pages[pageIdx];
+            if (bm.Level > 0 && lastRoot is not null)
+                lastRoot.Outlines.Add(bm.Title, targetPage, true);
+            else
+                lastRoot = doc.Outlines.Add(bm.Title, targetPage, true);
         }
     }
 

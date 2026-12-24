@@ -15,12 +15,13 @@ public sealed partial class WriterTableCellViewModel : ObservableObject
     [ObservableProperty]
     private string _value;
 
-    public WriterTableCellViewModel(int row, int column, string value, bool isHeader, bool isStriped, bool isDarkPaper, string headerFillHex, Action<int, int, string> onValueChanged)
+    public WriterTableCellViewModel(int row, int column, string value, bool isHeader, bool isStriped, bool isDarkPaper, string headerFillHex, Thickness borderThickness, Action<int, int, string> onValueChanged)
     {
         Row = row;
         Column = column;
         _value = value;
         IsHeader = isHeader;
+        CellBorderThickness = borderThickness;
         _onValueChanged = onValueChanged;
         if (isHeader)
         {
@@ -49,6 +50,7 @@ public sealed partial class WriterTableCellViewModel : ObservableObject
     public FontWeight CellFontWeight => IsHeader ? FontWeight.SemiBold : FontWeight.Normal;
     public IBrush CellBackground { get; }
     public IBrush CellForeground { get; }
+    public Thickness CellBorderThickness { get; }
 
     partial void OnValueChanged(string value) => _onValueChanged(Row, Column, value ?? string.Empty);
 }
@@ -89,6 +91,18 @@ public sealed partial class WriterBlockViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     private bool _isDarkPaper;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(EffectivePreviewRuns))]
+    private bool _hideRevisionMarkup;
+
+    public Thickness TableOuterBorderThickness => Model.TableBorderPreset switch
+    {
+        WriterTableBorderPreset.None => new Thickness(0),
+        WriterTableBorderPreset.HeaderOnly => new Thickness(0),
+        WriterTableBorderPreset.Outer => new Thickness(1),
+        _ => new Thickness(1, 1, 0, 0)
+    };
 
     public WriterBlockViewModel(WriterBlock model, double lineSpacing, Action onChanged, Func<bool>? isTrackChanges = null)
     {
@@ -159,9 +173,20 @@ public sealed partial class WriterBlockViewModel : ObservableObject, IDisposable
         }
         : new SolidColorBrush(Color.Parse("#6366F1"));
 
-    public IReadOnlyList<WriterInlineRun> EffectivePreviewRuns => Model.HasRichRuns
-        ? Model.Runs
-        : [new WriterInlineRun(Model.Text ?? string.Empty, Model.Bold, Model.Italic, Model.Underline, Model.Strikethrough, Model.TextColorHex)];
+    public IReadOnlyList<WriterInlineRun> EffectivePreviewRuns
+    {
+        get
+        {
+            if (!Model.HasRichRuns)
+                return [new WriterInlineRun(Model.Text ?? string.Empty, Model.Bold, Model.Italic, Model.Underline, Model.Strikethrough, Model.TextColorHex)];
+            if (!HideRevisionMarkup)
+                return Model.Runs;
+            return Model.Runs
+                .Where(r => r.RevisionKind != WriterRevisionKind.Deleted)
+                .Select(r => r.RevisionKind == WriterRevisionKind.Inserted ? r with { RevisionKind = WriterRevisionKind.None } : r)
+                .ToList();
+        }
+    }
 
     public double ImageMaxWidth => Math.Round(600.0 * (Math.Clamp(Model.ImageWidthPercent, 20.0, 100.0) / 100.0));
     public HorizontalAlignment ImageHorizontalAlignment => Model.Alignment switch
@@ -328,10 +353,18 @@ public sealed partial class WriterBlockViewModel : ObservableObject, IDisposable
             {
                 var isHdr = Model.TableHasHeaderRow && r == 0;
                 var isStriped = Model.TableStripedRows && !isHdr && (r % 2 == 0);
-                TableCells.Add(new WriterTableCellViewModel(r, c, Model.TableRows[r][c], isHdr, isStriped, IsDarkPaper, Model.TableHeaderFillHex, OnTableCellChanged));
+                var cellBorder = Model.TableBorderPreset switch
+                {
+                    WriterTableBorderPreset.None => new Thickness(0),
+                    WriterTableBorderPreset.Outer => new Thickness(0),
+                    WriterTableBorderPreset.HeaderOnly => isHdr ? new Thickness(0, 0, 0, 1.5) : new Thickness(0),
+                    _ => new Thickness(0, 0, 1, 1)
+                };
+                TableCells.Add(new WriterTableCellViewModel(r, c, Model.TableRows[r][c], isHdr, isStriped, IsDarkPaper, Model.TableHeaderFillHex, cellBorder, OnTableCellChanged));
             }
         }
         OnPropertyChanged(nameof(ColumnCount));
+        OnPropertyChanged(nameof(TableOuterBorderThickness));
     }
 
     private void OnTableCellChanged(int row, int col, string val)

@@ -77,17 +77,21 @@
               <TextBlock Text="PDF" FontSize="11.5" />
             </StackPanel>
           </Button>
-          <Border Background="{DynamicResource FolioSurfaceBg}"
-                  BorderBrush="{DynamicResource FolioBorderBrush}"
-                  BorderThickness="1"
-                  CornerRadius="6"
-                  Padding="9,4"
-                  VerticalAlignment="Center">
+          <Button Classes="toolbar" Padding="8,3" VerticalAlignment="Center" ToolTip.Tip="Click to set Word Count Goal">
             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
               <Ellipse Width="6" Height="6" Fill="{DynamicResource FolioAccentBrush}" VerticalAlignment="Center" />
               <TextBlock Text="{Binding TelemetryText}" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" />
             </StackPanel>
-          </Border>
+            <Button.Flyout>
+              <Flyout Placement="BottomEdgeAlignedRight" FlyoutPresenterClasses="folio-popover">
+                <StackPanel Width="190" Spacing="6">
+                  <TextBlock Text="WORD COUNT GOAL" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+                  <NumericUpDown Minimum="50" Maximum="100000" Increment="100" Value="{Binding WordGoal}" FormatString="0" />
+                  <TextBlock Text="{Binding WordGoalText}" FontSize="11" Foreground="{DynamicResource FolioAccentBrush}" />
+                </StackPanel>
+              </Flyout>
+            </Button.Flyout>
+          </Button>
         </StackPanel>
       </Grid>
     </Border>
@@ -105,14 +109,14 @@
           </UniformGrid>
           <Border Grid.Row="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
 
-          <!-- Outline Tab -->
+          <!-- Outline Tab (Hierarchical Indent) -->
           <ScrollViewer Grid.Row="2" IsVisible="{Binding ShowOutlineTab}" VerticalScrollBarVisibility="Auto">
-            <ItemsControl ItemsSource="{Binding TocHeadings}" Margin="6,8">
+            <ItemsControl ItemsSource="{Binding TocHeadings}" Margin="4,8">
               <ItemsControl.ItemTemplate>
-                <DataTemplate x:DataType="models:TocHeading">
+                <DataTemplate x:DataType="vm:TocOutlineItem">
                   <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
-                          Padding="8,5" Click="OnTocClicked" Tag="{Binding LineIndex}">
-                    <TextBlock Text="{Binding Title}" FontSize="11.5" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource FolioTextPrimary}" />
+                          Padding="{Binding IndentPadding}" Click="OnTocClicked" Tag="{Binding LineIndex}">
+                    <TextBlock Text="{Binding Title}" FontSize="{Binding FontSize}" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource FolioTextPrimary}" />
                   </Button>
                 </DataTemplate>
               </ItemsControl.ItemTemplate>
@@ -120,40 +124,75 @@
           </ScrollViewer>
 
           <!-- Vault Folder Explorer Tab -->
-          <Grid Grid.Row="2" IsVisible="{Binding ShowVaultTab}" RowDefinitions="Auto,1,*">
-            <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="8,6">
+          <Grid Grid.Row="2" IsVisible="{Binding ShowVaultTab}" RowDefinitions="Auto,Auto,1,*">
+            <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto" Margin="8,6" ColumnSpacing="3">
               <TextBlock Grid.Column="0" Text="{Binding VaultFolderLabel}" FontSize="10.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
                          VerticalAlignment="Center" Foreground="{DynamicResource FolioTextSecondary}" />
-              <Button Grid.Column="1" Classes="toolbar" Command="{Binding OpenVaultFolderCommand}" Content="Open…" FontSize="10" Padding="6,2" MinHeight="20" />
+              <Button Grid.Column="1" Classes="toolbar" Command="{Binding CreateDailyNoteCommand}" Content="Today" FontSize="9.5" Padding="5,2" MinHeight="20" ToolTip.Tip="Create / Open Today's Daily Note" />
+              <Button Grid.Column="2" Classes="toolbar" Command="{Binding OpenVaultFolderCommand}" Content="Open…" FontSize="9.5" Padding="5,2" MinHeight="20" />
             </Grid>
-            <Border Grid.Row="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
-            <Grid Grid.Row="2" RowDefinitions="*,Auto">
+            <Grid Grid.Row="1" ColumnDefinitions="*,Auto" Margin="8,0,8,6" ColumnSpacing="4">
+              <TextBox Grid.Column="0" Classes="compact" Text="{Binding NewNoteName}" Watermark="New note name..." FontSize="10.5" HorizontalContentAlignment="Left" />
+              <Button Grid.Column="1" Classes="toolbar" Command="{Binding CreateVaultNoteCommand}" Content="+" Padding="7,2" MinHeight="22" FontWeight="Bold" ToolTip.Tip="Create New Markdown Note" />
+            </Grid>
+            <Border Grid.Row="2" Background="{DynamicResource FolioBorderSubtleBrush}" />
+            <Grid Grid.Row="3" RowDefinitions="*,Auto,Auto">
               <Grid Grid.Row="0">
-                <TextBlock IsVisible="{Binding NoVaultFiles}" Text="Open a folder of Markdown notes to browse files and follow [[wikilinks]]."
+                <TextBlock IsVisible="{Binding NoVaultFiles}" Text="Open a folder of Markdown notes to browse files, #tags, and [[wikilinks]]."
                            FontSize="11" TextWrapping="Wrap" Margin="12,16" Foreground="{DynamicResource FolioTextMuted}" />
                 <ScrollViewer IsVisible="{Binding HasVaultFiles}" VerticalScrollBarVisibility="Auto">
                   <ItemsControl ItemsSource="{Binding VaultFiles}" Margin="6,6">
                     <ItemsControl.ItemTemplate>
                       <DataTemplate x:DataType="vm:VaultFileItem">
-                        <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
-                                Padding="7,5" Click="OnVaultFileClicked" Tag="{Binding}">
-                          <StackPanel Spacing="1">
-                            <TextBlock Text="{Binding Name}" FontSize="11.5" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource FolioTextPrimary}" />
-                            <TextBlock Text="{Binding RelativePath}" FontSize="9.5" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource FolioTextMuted}" />
-                          </StackPanel>
-                        </Button>
+                        <Grid ColumnDefinitions="*,Auto">
+                          <Button Grid.Column="0" Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                                  Padding="7,5" Click="OnVaultFileClicked" Tag="{Binding}">
+                            <StackPanel Spacing="1">
+                              <TextBlock Text="{Binding Name}" FontSize="11.5" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource FolioTextPrimary}" />
+                              <TextBlock Text="{Binding RelativePath}" FontSize="9.5" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource FolioTextMuted}" />
+                            </StackPanel>
+                          </Button>
+                          <Button Grid.Column="1" Classes="toolbar danger" Width="22" MinHeight="22" Padding="0" Content="×" FontSize="10"
+                                  Command="{Binding $parent[UserControl].((vm:DocViewModel)DataContext).DeleteVaultFileCommand}"
+                                  CommandParameter="{Binding}" ToolTip.Tip="Delete Note" />
+                        </Grid>
                       </DataTemplate>
                     </ItemsControl.ItemTemplate>
                   </ItemsControl>
                 </ScrollViewer>
               </Grid>
 
+              <!-- Vault #Tags Explorer -->
+              <Border Grid.Row="1" IsVisible="{Binding HasVaultTags}" MaxHeight="110"
+                      BorderBrush="{DynamicResource FolioBorderSubtleBrush}" BorderThickness="0,1,0,0" Padding="8,6">
+                <StackPanel Spacing="4">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Grid.Column="0" Text="#TAGS" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" VerticalAlignment="Center" />
+                    <Button Grid.Column="1" Classes="toolbar" IsVisible="{Binding HasActiveTagFilter}" Command="{Binding ClearTagFilterCommand}" Content="Clear" FontSize="9" Padding="4,1" MinHeight="16" />
+                  </Grid>
+                  <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="76">
+                    <ItemsControl ItemsSource="{Binding VaultTags}">
+                      <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate><WrapPanel Orientation="Horizontal" /></ItemsPanelTemplate>
+                      </ItemsControl.ItemsPanel>
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="services:VaultTagSummary">
+                          <Button Classes="toolbar" Padding="5,2" Margin="0,0,4,4" MinHeight="20" FontSize="10"
+                                  Command="{Binding $parent[UserControl].((vm:DocViewModel)DataContext).FilterByTagCommand}"
+                                  CommandParameter="{Binding}" Content="{Binding DisplayLabel}" />
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </ScrollViewer>
+                </StackPanel>
+              </Border>
+
               <!-- Incoming Backlinks -->
-              <Border Grid.Row="1" IsVisible="{Binding HasBacklinks}" MaxHeight="160"
+              <Border Grid.Row="2" IsVisible="{Binding HasBacklinks}" MaxHeight="140"
                       BorderBrush="{DynamicResource FolioBorderSubtleBrush}" BorderThickness="0,1,0,0" Padding="8,6">
                 <StackPanel Spacing="4">
                   <TextBlock Text="BACKLINKS" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
-                  <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="124">
+                  <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="104">
                     <ItemsControl ItemsSource="{Binding Backlinks}">
                       <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="services:VaultBacklink">

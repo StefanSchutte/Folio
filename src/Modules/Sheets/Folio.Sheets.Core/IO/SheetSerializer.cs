@@ -23,7 +23,9 @@ public static class SheetSerializer
         Dictionary<string, CellStyle>? Styles = null,
         List<string>? MergedRanges = null,
         List<ValidationDto>? Validations = null,
-        List<CondRuleDto>? ConditionalFormats = null);
+        List<CondRuleDto>? ConditionalFormats = null,
+        Dictionary<string, string>? Notes = null,
+        Dictionary<string, string>? NamedRanges = null);
     private sealed record WorkbookDto(List<SheetDto> Sheets);
 
     public static SheetModel Load(string filePath) => LoadWorkbook(filePath)[0];
@@ -98,15 +100,27 @@ public static class SheetSerializer
                 if (!string.IsNullOrEmpty(raw))
                     cells.Add(new(addr, raw));
 
-                var numFmt = cell.Style.NumberFormat.Format switch
+                var rawFmt = cell.Style.NumberFormat.Format;
+                var numFmt = rawFmt switch
                 {
+                    var f when f.Contains('€', StringComparison.Ordinal) => "currency_eur",
+                    var f when f.Contains('£', StringComparison.Ordinal) => "currency_gbp",
+                    var f when f.Contains('¥', StringComparison.Ordinal) => "currency_jpy",
                     var f when f.Contains('$', StringComparison.Ordinal) => "currency",
                     var f when f.Contains('%', StringComparison.Ordinal) => "percent",
                     var f when f.Contains("yyyy", StringComparison.OrdinalIgnoreCase) => "date",
-                    var f when f.Contains("0.00", StringComparison.Ordinal) => "decimal",
+                    var f when f.Contains("0.0", StringComparison.Ordinal) => "decimal",
                     var f when f.Contains("#,##0", StringComparison.Ordinal) => "comma",
                     _ => null
                 };
+                int? decPlaces = null;
+                var dotIdx = rawFmt.IndexOf('.');
+                if (dotIdx >= 0)
+                {
+                    var zeros = 0;
+                    for (var zi = dotIdx + 1; zi < rawFmt.Length && rawFmt[zi] == '0'; zi++) zeros++;
+                    if (zeros > 0 && zeros <= 8) decPlaces = zeros;
+                }
                 var align = cell.Style.Alignment.Horizontal switch
                 {
                     XLAlignmentHorizontalValues.Left => "left",
@@ -148,7 +162,8 @@ public static class SheetSerializer
                     NumberFormat: numFmt,
                     BorderStyle: borderStyle,
                     Underline: underline,
-                    WrapText: wrap);
+                    WrapText: wrap,
+                    DecimalPlaces: decPlaces);
                 if (!st.IsDefault)
                     styles[addr] = st;
 
@@ -292,11 +307,16 @@ public static class SheetSerializer
                 if (st.Alignment == "left") cell.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Left;
                 else if (st.Alignment == "center") cell.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
                 else if (st.Alignment == "right") cell.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Right;
-                if (st.NumberFormat == "currency") cell.Style.NumberFormat.Format = "$#,##0.00";
-                else if (st.NumberFormat == "percent") cell.Style.NumberFormat.Format = "0.0%";
-                else if (st.NumberFormat == "decimal") cell.Style.NumberFormat.Format = "0.00";
-                else if (st.NumberFormat == "comma") cell.Style.NumberFormat.Format = "#,##0";
+                var decSuffix = st.DecimalPlaces is > 0 ? "." + new string('0', Math.Clamp(st.DecimalPlaces.Value, 1, 6)) : "";
+                if (st.NumberFormat == "currency") cell.Style.NumberFormat.Format = st.DecimalPlaces.HasValue ? $"$#,##0{decSuffix}" : "$#,##0.00";
+                else if (st.NumberFormat == "currency_eur") cell.Style.NumberFormat.Format = st.DecimalPlaces.HasValue ? $"€#,##0{decSuffix}" : "€#,##0.00";
+                else if (st.NumberFormat == "currency_gbp") cell.Style.NumberFormat.Format = st.DecimalPlaces.HasValue ? $"£#,##0{decSuffix}" : "£#,##0.00";
+                else if (st.NumberFormat == "currency_jpy") cell.Style.NumberFormat.Format = st.DecimalPlaces.HasValue ? $"¥#,##0{decSuffix}" : "¥#,##0";
+                else if (st.NumberFormat == "percent") cell.Style.NumberFormat.Format = st.DecimalPlaces.HasValue ? $"0{decSuffix}%" : "0.0%";
+                else if (st.NumberFormat == "decimal") cell.Style.NumberFormat.Format = st.DecimalPlaces.HasValue ? $"0{decSuffix}" : "0.00";
+                else if (st.NumberFormat == "comma") cell.Style.NumberFormat.Format = st.DecimalPlaces.HasValue ? $"#,##0{decSuffix}" : "#,##0";
                 else if (st.NumberFormat == "date") cell.Style.NumberFormat.Format = "yyyy-mm-dd";
+                else if (st.DecimalPlaces.HasValue) cell.Style.NumberFormat.Format = $"0{decSuffix}";
 
                 if (st.BorderStyle == "box") cell.Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
                 else if (st.BorderStyle == "bottom") cell.Style.Border.BottomBorder = XLBorderStyleValues.Thin;
@@ -518,6 +538,16 @@ public static class SheetSerializer
                 if (TryParseRangeString(cf.Range, out var r))
                     model.ConditionalFormats.Add(new ConditionalFormatRule(r, cf.Kind, cf.Threshold, cf.FillHex, cf.TextHex, cf.TextCriteria));
         }
+        if (dto.Notes is not null)
+        {
+            foreach (var (key, note) in dto.Notes)
+                if (CellAddress.TryParse(key, out var addr)) model.SetNote(addr, note);
+        }
+        if (dto.NamedRanges is not null)
+        {
+            foreach (var (name, refA1) in dto.NamedRanges)
+                model.SetNamedRange(name, refA1);
+        }
         return model;
     }
 
@@ -532,13 +562,18 @@ public static class SheetSerializer
             var merges = s.MergedRanges.Select(r => $"{r.Start.ToA1()}:{r.End.ToA1()}").ToList();
             var validations = s.DataValidations.Select(v => new ValidationDto($"{v.Range.Start.ToA1()}:{v.Range.End.ToA1()}", v.AllowedValues.ToList())).ToList();
             var conds = s.ConditionalFormats.Select(c => new CondRuleDto($"{c.Range.Start.ToA1()}:{c.Range.End.ToA1()}", c.Kind, c.Threshold, c.FillHex, c.TextHex, c.TextCriteria)).ToList();
+            var notes = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var (addr, note) in s.GetAllNotes()) notes[addr.ToA1()] = note;
+            var named = new Dictionary<string, string>(s.NamedRanges, StringComparer.OrdinalIgnoreCase);
             return new SheetDto(
                 s.Name,
                 dict,
                 styles.Count > 0 ? styles : null,
                 merges.Count > 0 ? merges : null,
                 validations.Count > 0 ? validations : null,
-                conds.Count > 0 ? conds : null);
+                conds.Count > 0 ? conds : null,
+                notes.Count > 0 ? notes : null,
+                named.Count > 0 ? named : null);
         }).ToList();
 
         if (dtos.Count == 1)

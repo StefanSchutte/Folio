@@ -251,6 +251,17 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
     [ObservableProperty]
     private string _batchStatusText = string.Empty;
 
+    [ObservableProperty]
+    private string _newBookmarkTitle = string.Empty;
+
+    [ObservableProperty]
+    private bool _isPreflightOpen;
+
+    [ObservableProperty]
+    private string _preflightSummary = string.Empty;
+
+    public ObservableCollection<PdfPreflightCheck> PreflightChecks { get; } = [];
+
     public PdfViewerViewModel(
         PdfDocumentSession session,
         IFileDialogService fileDialogService,
@@ -1036,8 +1047,10 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
     {
         if (_selectedTextResult is null) return;
         var hlColor = ActiveColorHex is "#111827" or "#EF4444" ? "#FACC15" : ActiveColorHex;
-        foreach (var r in _selectedTextResult.Rects)
-            _session.AddAnnotation(_selectedTextResult.PageId, new HighlightAnnotation(Guid.NewGuid().ToString("N"), r, hlColor));
+        var items = _selectedTextResult.Rects
+            .Select(r => (_selectedTextResult.PageId, (PdfAnnotation)new HighlightAnnotation(Guid.NewGuid().ToString("N"), r, hlColor)))
+            .ToList();
+        _session.AddAnnotationsBatch("Highlight selection", items);
         ClearSelectedText();
     }
 
@@ -1045,8 +1058,10 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
     public void RedactSelectedText()
     {
         if (_selectedTextResult is null) return;
-        foreach (var r in _selectedTextResult.Rects)
-            _session.AddAnnotation(_selectedTextResult.PageId, new RedactionAnnotation(Guid.NewGuid().ToString("N"), r));
+        var items = _selectedTextResult.Rects
+            .Select(r => (_selectedTextResult.PageId, (PdfAnnotation)new RedactionAnnotation(Guid.NewGuid().ToString("N"), r)))
+            .ToList();
+        _session.AddAnnotationsBatch("Redact selection", items);
         ClearSelectedText();
     }
 
@@ -1148,8 +1163,22 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
         if (Pages.Count == 0) return;
         var target = Math.Clamp(oneBasedPage, 1, Pages.Count);
         var offset = 24.0;
-        for (var i = 0; i < target - 1; i++)
-            offset += Pages[i].DisplayHeight + PageVerticalSpacing;
+        if (IsTwoUpMode)
+        {
+            var targetRow = (target - 1) / 2;
+            for (var r = 0; r < targetRow; r++)
+            {
+                var leftIdx = r * 2;
+                var rowH = Pages[leftIdx].DisplayHeight;
+                if (leftIdx + 1 < Pages.Count) rowH = Math.Max(rowH, Pages[leftIdx + 1].DisplayHeight);
+                offset += rowH + PageVerticalSpacing;
+            }
+        }
+        else
+        {
+            for (var i = 0; i < target - 1; i++)
+                offset += Pages[i].DisplayHeight + PageVerticalSpacing;
+        }
 
         SetCurrentPage(target);
         ScrollToOffsetRequested?.Invoke(this, offset);
@@ -1414,6 +1443,20 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
     {
         var show = _session.Model.AddPageNumbers;
         var bates = _session.Model.Bates;
+        var hf = _session.Model.HeaderFooter;
+        var dateStr = DateTime.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var docTitle = _session.Model.Metadata.Title ?? Path.GetFileNameWithoutExtension(_session.Model.FilePath);
+
+        string Expand(string? tpl, int pg)
+        {
+            if (string.IsNullOrWhiteSpace(tpl)) return string.Empty;
+            return tpl
+                .Replace("{page}", pg.ToString(CultureInfo.InvariantCulture), StringComparison.OrdinalIgnoreCase)
+                .Replace("{pages}", Pages.Count.ToString(CultureInfo.InvariantCulture), StringComparison.OrdinalIgnoreCase)
+                .Replace("{date}", dateStr, StringComparison.OrdinalIgnoreCase)
+                .Replace("{title}", docTitle, StringComparison.OrdinalIgnoreCase);
+        }
+
         for (var i = 0; i < Pages.Count; i++)
         {
             Pages[i].PageNumberFooter = show
@@ -1422,6 +1465,18 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
             Pages[i].BatesFooter = bates is not null && !string.IsNullOrWhiteSpace(bates.Prefix)
                 ? $"{bates.Prefix}-{(bates.StartNumber + i).ToString(CultureInfo.InvariantCulture).PadLeft(Math.Clamp(bates.Digits, 1, 10), '0')}"
                 : null;
+            if (hf is { IsEmpty: false })
+            {
+                var hParts = new[] { Expand(hf.LeftHeader, i + 1), Expand(hf.CenterHeader, i + 1), Expand(hf.RightHeader, i + 1) }.Where(s => !string.IsNullOrEmpty(s));
+                var fParts = new[] { Expand(hf.LeftFooter, i + 1), Expand(hf.CenterFooter, i + 1), Expand(hf.RightFooter, i + 1) }.Where(s => !string.IsNullOrEmpty(s));
+                Pages[i].HeaderPreviewText = string.Join("  ·  ", hParts);
+                Pages[i].CustomFooterPreviewText = string.Join("  ·  ", fParts);
+            }
+            else
+            {
+                Pages[i].HeaderPreviewText = null;
+                Pages[i].CustomFooterPreviewText = null;
+            }
             Pages[i].NotifyOverlayChanged();
         }
     }
@@ -1550,12 +1605,32 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
     }
 
     [RelayCommand]
+    public void AddBookmarkForCurrentPage()
+    {
+        var title = string.IsNullOrWhiteSpace(NewBookmarkTitle)
+            ? string.Create(CultureInfo.InvariantCulture, $"Page {CurrentPage}")
+            : NewBookmarkTitle.Trim();
+        _session.AddBookmark(title, CurrentPage);
+        NewBookmarkTitle = string.Empty;
+        TelemetryText = $"Added bookmark \"{title}\" → p.{CurrentPage}";
+    }
+
+    public void DeleteBookmark(PdfBookmarkItem item) => _session.RemoveBookmark(item);
+
+    [RelayCommand]
     public void RunPreflightAudit()
     {
         if (!File.Exists(_session.Model.FilePath)) return;
         var report = PdfProTools.RunPreflight(_session.Model.FilePath);
+        PreflightChecks.Clear();
+        foreach (var check in report.Checks) PreflightChecks.Add(check);
+        PreflightSummary = $"{report.FileName} · {FormatBytes(report.FileSizeBytes)} · {report.SummaryText}";
+        IsPreflightOpen = true;
         TelemetryText = $"Preflight: {report.SummaryText}";
     }
+
+    [RelayCommand]
+    public void ClosePreflight() => IsPreflightOpen = false;
 
     [RelayCommand]
     public async Task AutoRedactPiiAsync(string? presetName)
@@ -1570,11 +1645,10 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
             return;
         }
 
-        foreach (var match in matches)
-        {
-            foreach (var r in match.Rects)
-                _session.AddAnnotation(match.PageId, new RedactionAnnotation(Guid.NewGuid().ToString("N"), r));
-        }
+        var items = matches
+            .SelectMany(m => m.Rects.Select(r => (m.PageId, (PdfAnnotation)new RedactionAnnotation(Guid.NewGuid().ToString("N"), r))))
+            .ToList();
+        _session.AddAnnotationsBatch($"PII Auto-Redact ({presetName})", items);
         TelemetryText = $"PII Auto-Redacted {matches.Count} {presetName} match(es) — Save to burn permanently";
     }
 

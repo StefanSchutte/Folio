@@ -3,6 +3,10 @@ using System.Text.RegularExpressions;
 namespace Folio.Docs.Core.Services;
 
 public sealed record VaultBacklink(string SourceName, string SourcePath, string Snippet);
+public sealed record VaultTagSummary(string Tag, int Count, IReadOnlyList<string> FilePaths)
+{
+    public string DisplayLabel => $"{Tag} ({Count})";
+}
 
 public sealed record VaultGraphNode(
     string Id,
@@ -26,6 +30,47 @@ public static partial class VaultGraphService
 {
     [GeneratedRegex(@"\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|[^\]]+)?\]\]")]
     private static partial Regex WikiLinkRegex();
+
+    [GeneratedRegex(@"(?:^|[\s,(])#([A-Za-z][A-Za-z0-9_\-/]{1,31})\b")]
+    private static partial Regex TagRegex();
+
+    public static IReadOnlyList<VaultTagSummary> ScanTags(string vaultDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(vaultDirectory) || !Directory.Exists(vaultDirectory))
+            return [];
+
+        var map = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var mdFile in Directory.EnumerateFiles(vaultDirectory, "*.md", SearchOption.AllDirectories).Take(400))
+        {
+            try
+            {
+                var lines = File.ReadAllLines(mdFile);
+                var inCode = false;
+                foreach (var line in lines)
+                {
+                    var trimmed = line.TrimStart();
+                    if (trimmed.StartsWith("```", StringComparison.Ordinal)) { inCode = !inCode; continue; }
+                    if (inCode || trimmed.StartsWith('#')) continue; // skip ATX headings
+                    foreach (Match m in TagRegex().Matches(line))
+                    {
+                        var tag = "#" + m.Groups[1].Value;
+                        if (!map.TryGetValue(tag, out var set))
+                        {
+                            set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                            map[tag] = set;
+                        }
+                        set.Add(mdFile);
+                    }
+                }
+            }
+            catch { /* skip unreadable */ }
+        }
+
+        return map.OrderByDescending(kv => kv.Value.Count)
+            .ThenBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase)
+            .Select(kv => new VaultTagSummary(kv.Key, kv.Value.Count, kv.Value.OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToList()))
+            .ToList();
+    }
 
     public static IReadOnlyList<VaultBacklink> FindBacklinks(string vaultDirectory, string currentNotePath)
     {

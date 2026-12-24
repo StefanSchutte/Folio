@@ -112,24 +112,38 @@ public static class BookCompileEngine
                 </container>
                 """);
 
-            // 3. CSS Book Theme
-            var cssFont = book.Compile.ThemeName switch
-            {
-                "Modern Thriller" => "system-ui, -apple-system, sans-serif",
-                "Non-Fiction Trade" => "Georgia, 'Palatino Linotype', serif",
-                "Academic Monograph" => "'Times New Roman', Georgia, serif",
-                _ => "'Palatino Linotype', Georgia, 'Times New Roman', serif"
-            };
+            // 3. CSS Book Theme + Granular Typography
+            var cssFont = !string.IsNullOrWhiteSpace(book.Compile.BodyFont)
+                ? book.Compile.BodyFont switch
+                {
+                    "Inter" or "Segoe UI" or "Sans" => "system-ui, -apple-system, 'Segoe UI', sans-serif",
+                    "Times New Roman" => "'Times New Roman', Georgia, serif",
+                    "Palatino" => "'Palatino Linotype', 'Book Antiqua', Palatino, serif",
+                    "Garamond" => "Garamond, 'EB Garamond', Georgia, serif",
+                    _ => "Georgia, 'Palatino Linotype', serif"
+                }
+                : book.Compile.ThemeName switch
+                {
+                    "Modern Thriller" => "system-ui, -apple-system, sans-serif",
+                    "Non-Fiction Trade" => "Georgia, 'Palatino Linotype', serif",
+                    "Academic Monograph" => "'Times New Roman', Georgia, serif",
+                    _ => "'Palatino Linotype', Georgia, 'Times New Roman', serif"
+                };
+            var fontSizePt = Math.Clamp(book.Compile.BodyFontSizePt, 8.5, 16.0);
+            var lineSpacing = Math.Clamp(book.Compile.LineSpacing, 1.1, 2.2);
+            var indentEm = Math.Round(Math.Clamp(book.Compile.FirstLineIndentPt, 0, 36) / fontSizePt, 2);
             var dropCapCss = book.Compile.UseDropCaps
                 ? "p.first::first-letter { float: left; font-size: 3.1em; line-height: 0.85; padding-right: 6px; font-weight: bold; }"
                 : "";
             AddEntry("OEBPS/style.css", $$"""
-                body { font-family: {{cssFont}}; line-height: 1.65; margin: 5%; color: #1c1917; }
+                body { font-family: {{cssFont}}; font-size: {{fontSizePt.ToString("0.#", CultureInfo.InvariantCulture)}}pt; line-height: {{lineSpacing.ToString("0.##", CultureInfo.InvariantCulture)}}; margin: 5%; color: #1c1917; }
                 h1.book-title { text-align: center; font-size: 2.2em; margin-top: 2.4em; letter-spacing: 0.04em; }
                 p.subtitle { text-align: center; font-style: italic; color: #57534e; margin-top: 0.4em; }
                 p.author { text-align: center; margin-top: 2.5em; text-transform: uppercase; letter-spacing: 0.14em; font-size: 0.95em; }
                 h1.chapter { text-align: center; font-size: 1.55em; margin: 2em 0 1.4em 0; page-break-before: always; letter-spacing: 0.05em; }
-                p { text-indent: 1.5em; margin: 0 0 0.45em 0; text-align: justify; }
+                h2.subhead { font-size: 1.15em; margin: 1.4em 0 0.6em 0; font-weight: bold; }
+                blockquote { margin: 1em 2em; font-style: italic; border-left: 2px solid #a8a29e; padding-left: 1em; color: #44403c; }
+                p { text-indent: {{indentEm.ToString("0.##", CultureInfo.InvariantCulture)}}em; margin: 0 0 0.45em 0; text-align: justify; }
                 p.first { text-indent: 0; }
                 p.ornament { text-align: center; text-indent: 0; margin: 1.4em 0; letter-spacing: 0.3em; color: #78716c; }
                 p.dedication, p.epigraph { text-align: center; font-style: italic; text-indent: 0; margin-top: 3em; color: #44403c; }
@@ -215,8 +229,20 @@ public static class BookCompileEngine
                     var paras = ch.SceneContents[s].Replace("\r\n", "\n", StringComparison.Ordinal).Split("\n\n", StringSplitOptions.RemoveEmptyEntries);
                     for (var p = 0; p < paras.Length; p++)
                     {
-                        var cls = p == 0 ? " class=\"first\"" : "";
-                        bodySb.AppendLine(CultureInfo.InvariantCulture, $"  <p{cls}>{WebUtility.HtmlEncode(paras[p].Trim())}</p>");
+                        var trimmed = paras[p].Trim();
+                        if (trimmed.StartsWith("## ", StringComparison.Ordinal))
+                        {
+                            bodySb.AppendLine(CultureInfo.InvariantCulture, $"  <h2 class=\"subhead\">{FormatInlineXhtml(trimmed[3..].Trim())}</h2>");
+                        }
+                        else if (trimmed.StartsWith("> ", StringComparison.Ordinal))
+                        {
+                            bodySb.AppendLine(CultureInfo.InvariantCulture, $"  <blockquote><p class=\"first\">{FormatInlineXhtml(trimmed[2..].Trim())}</p></blockquote>");
+                        }
+                        else
+                        {
+                            var cls = p == 0 ? " class=\"first\"" : "";
+                            bodySb.AppendLine(CultureInfo.InvariantCulture, $"  <p{cls}>{FormatInlineXhtml(trimmed)}</p>");
+                        }
                     }
                 }
 
@@ -338,27 +364,33 @@ public static class BookCompileEngine
         doc.Info.Author = book.Compile.AuthorName;
         doc.Info.Creator = "Folio Writer · Author Studio";
 
-        var bodyFamily = book.Compile.ThemeName switch
+        var bodyFamily = book.Compile.BodyFont switch
         {
-            "Modern Thriller" => "FolioSans",
-            "Academic Monograph" => "FolioSerif",
-            _ => "FolioSerif"
+            "Inter" or "Segoe UI" or "Sans" => "FolioSans",
+            _ => book.Compile.ThemeName == "Modern Thriller" ? "FolioSans" : "FolioSerif"
         };
+        var bodySizePt = Math.Clamp(book.Compile.BodyFontSizePt, 8.5, 16.0);
+        var lineSpacing = Math.Clamp(book.Compile.LineSpacing, 1.1, 2.2);
         var titleFont = new XFont(bodyFamily, 24, XFontStyleEx.Bold);
         var subFont = new XFont(bodyFamily, 12, XFontStyleEx.Italic);
         var chapFont = new XFont(bodyFamily, 16, XFontStyleEx.Bold);
-        var bodyFont = new XFont(bodyFamily, 10.5, XFontStyleEx.Regular);
-        var dropCapFont = new XFont(bodyFamily, 29, XFontStyleEx.Bold);
+        var subheadFont = new XFont(bodyFamily, bodySizePt + 2.0, XFontStyleEx.Bold);
+        var bodyFont = new XFont(bodyFamily, bodySizePt, XFontStyleEx.Regular);
+        var bodyBoldFont = new XFont(bodyFamily, bodySizePt, XFontStyleEx.Bold);
+        var bodyItalicFont = new XFont(bodyFamily, bodySizePt, XFontStyleEx.Italic);
+        var bodyBoldItalicFont = new XFont(bodyFamily, bodySizePt, XFontStyleEx.BoldItalic);
+        var dropCapFont = new XFont(bodyFamily, Math.Round(bodySizePt * 2.75, 1), XFontStyleEx.Bold);
         var metaFont = new XFont(bodyFamily, 8.5, XFontStyleEx.Regular);
         var darkBrush = new XSolidBrush(XColor.FromArgb(24, 24, 27));
         var mutedBrush = new XSolidBrush(XColor.FromArgb(100, 116, 139));
 
-        const double insideGutter = 54.0;
-        const double outsideMargin = 42.0;
+        var insideGutter = Math.Clamp(book.Compile.InsideGutterPt, 28.0, 96.0);
+        var outsideMargin = Math.Clamp(book.Compile.OutsideMarginPt, 24.0, 84.0);
         const double topMargin = 54.0;
         const double bottomMargin = 52.0;
-        var textW = pageW - insideGutter - outsideMargin;
-        const double lineH = 15.0;
+        var textW = Math.Max(140.0, pageW - insideGutter - outsideMargin);
+        var lineH = Math.Round(bodySizePt * lineSpacing, 1);
+        var paraIndentPt = Math.Clamp(book.Compile.FirstLineIndentPt, 0.0, 42.0);
 
         // 0. Optional Cover Image Page
         if (!string.IsNullOrWhiteSpace(book.Compile.CoverImagePath) && File.Exists(book.Compile.CoverImagePath))
@@ -474,9 +506,19 @@ public static class BookCompileEngine
                     {
                         var para = paras[p].Trim();
                         if (string.IsNullOrEmpty(para)) continue;
+                        if (para.StartsWith("## ", StringComparison.Ordinal))
+                        {
+                            if (y + lineH * 2 > pageH - bottomMargin) NewPage();
+                            y += 6;
+                            g.DrawString(para[3..].Trim(), subheadFont, darkBrush, new XPoint(OriginX(pageIdx), y), XStringFormats.TopLeft);
+                            y += lineH + 6;
+                            continue;
+                        }
+                        var isQuote = para.StartsWith("> ", StringComparison.Ordinal);
+                        if (isQuote) para = para[2..].Trim();
                         var isFirst = p == 0;
-                        var useDrop = isFirst && s == 0 && book.Compile.UseDropCaps && para.Length > 2;
-                        var firstIndent = isFirst ? 0.0 : 18.0;
+                        var useDrop = isFirst && !isQuote && s == 0 && book.Compile.UseDropCaps && para.Length > 2 && char.IsLetter(para[0]);
+                        var firstIndent = isQuote ? 20.0 : (isFirst ? 0.0 : paraIndentPt);
 
                         if (useDrop)
                         {
@@ -488,36 +530,54 @@ public static class BookCompileEngine
                             firstIndent = dcW;
                         }
 
-                        var words = para.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-                        var line = string.Empty;
+                        var styledWords = TokenizeInlineRuns(para, defaultItalic: isQuote);
+                        var lineWords = new List<(string Text, XFont Font, bool Underline)>();
+                        double curLineW = 0;
+                        var spaceW = g.MeasureString(" ", bodyFont).Width;
                         var lineNum = 0;
-                        foreach (var w in words)
+
+                        XFont PickFont(bool b, bool it) => (b, it) switch
                         {
-                            // Indent first 2 lines around a 2-line Drop Cap so line 1 never overlaps!
-                            var indent = useDrop ? (lineNum < 2 ? firstIndent : 0.0) : (lineNum == 0 ? firstIndent : 0.0);
-                            var avail = Math.Max(60, textW - indent);
-                            var cand = string.IsNullOrEmpty(line) ? w : $"{line} {w}";
-                            if (g.MeasureString(cand, bodyFont).Width > avail && !string.IsNullOrEmpty(line))
-                            {
-                                if (y + lineH > pageH - bottomMargin) NewPage();
-                                g.DrawString(line, bodyFont, darkBrush, new XPoint(OriginX(pageIdx) + indent, y), XStringFormats.TopLeft);
-                                y += lineH;
-                                lineNum++;
-                                line = w;
-                            }
-                            else
-                            {
-                                line = cand;
-                            }
-                        }
-                        if (!string.IsNullOrEmpty(line))
+                            (true, true) => bodyBoldItalicFont,
+                            (true, false) => bodyBoldFont,
+                            (false, true) => bodyItalicFont,
+                            _ => bodyFont
+                        };
+
+                        void FlushLine(bool endOfPara)
                         {
-                            var indent = useDrop ? (lineNum < 2 ? firstIndent : 0.0) : (lineNum == 0 ? firstIndent : 0.0);
+                            if (lineWords.Count == 0) return;
+                            var indent = isQuote ? 20.0 : (useDrop ? (lineNum < 2 ? firstIndent : 0.0) : (lineNum == 0 ? firstIndent : 0.0));
                             if (y + lineH > pageH - bottomMargin) NewPage();
-                            g.DrawString(line, bodyFont, darkBrush, new XPoint(OriginX(pageIdx) + indent, y), XStringFormats.TopLeft);
-                            y += lineH + 2.5;
+                            var x = OriginX(pageIdx) + indent;
+                            for (var wi = 0; wi < lineWords.Count; wi++)
+                            {
+                                var (wt, wf, wu) = lineWords[wi];
+                                g.DrawString(wt, wf, isQuote ? mutedBrush : darkBrush, new XPoint(x, y), XStringFormats.TopLeft);
+                                var wWidth = g.MeasureString(wt, wf).Width;
+                                if (wu)
+                                    g.DrawLine(new XPen(XColor.FromArgb(40, 40, 46), 0.6), x, y + bodySizePt + 1, x + wWidth, y + bodySizePt + 1);
+                                x += wWidth + spaceW;
+                            }
+                            y += endOfPara ? lineH + 2.5 : lineH;
                             lineNum++;
+                            lineWords.Clear();
+                            curLineW = 0;
                         }
+
+                        foreach (var (word, isB, isI, isU) in styledWords)
+                        {
+                            var wf = PickFont(isB, isI);
+                            var ww = g.MeasureString(word, wf).Width;
+                            var indent = isQuote ? 20.0 : (useDrop ? (lineNum < 2 ? firstIndent : 0.0) : (lineNum == 0 ? firstIndent : 0.0));
+                            var avail = Math.Max(60, textW - indent - (isQuote ? 16 : 0));
+                            var needed = lineWords.Count == 0 ? ww : curLineW + spaceW + ww;
+                            if (needed > avail && lineWords.Count > 0)
+                                FlushLine(false);
+                            lineWords.Add((word, wf, isU));
+                            curLineW = lineWords.Count == 1 ? ww : curLineW + spaceW + ww;
+                        }
+                        FlushLine(true);
                         if (useDrop && lineNum < 2)
                             y += lineH * (2 - lineNum);
                     }
@@ -701,6 +761,104 @@ public static class BookCompileEngine
         }
 
         File.Move(tmp, full, overwrite: true);
+    }
+
+    public static string FormatInlineXhtml(string text)
+    {
+        var sb = new StringBuilder(text.Length + 32);
+        var i = 0;
+        while (i < text.Length)
+        {
+            if (i + 3 < text.Length && text[i] == '*' && text[i + 1] == '*')
+            {
+                var close = text.IndexOf("**", i + 2, StringComparison.Ordinal);
+                if (close > i + 2)
+                {
+                    sb.Append("<strong>").Append(WebUtility.HtmlEncode(text[(i + 2)..close])).Append("</strong>");
+                    i = close + 2;
+                    continue;
+                }
+            }
+            if (i + 3 < text.Length && text[i] == '_' && text[i + 1] == '_')
+            {
+                var close = text.IndexOf("__", i + 2, StringComparison.Ordinal);
+                if (close > i + 2)
+                {
+                    sb.Append("<u>").Append(WebUtility.HtmlEncode(text[(i + 2)..close])).Append("</u>");
+                    i = close + 2;
+                    continue;
+                }
+            }
+            if (i + 2 < text.Length && text[i] == '*')
+            {
+                var close = text.IndexOf('*', i + 1);
+                if (close > i + 1)
+                {
+                    sb.Append("<em>").Append(WebUtility.HtmlEncode(text[(i + 1)..close])).Append("</em>");
+                    i = close + 1;
+                    continue;
+                }
+            }
+            sb.Append(WebUtility.HtmlEncode(text[i].ToString()));
+            i++;
+        }
+        return sb.ToString();
+    }
+
+    private static List<(string Word, bool Bold, bool Italic, bool Underline)> TokenizeInlineRuns(string para, bool defaultItalic = false)
+    {
+        var result = new List<(string, bool, bool, bool)>();
+        var i = 0;
+        void EmitSpan(string span, bool b, bool it, bool u)
+        {
+            foreach (var w in span.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+                result.Add((w, b, it || defaultItalic, u));
+        }
+
+        var plainStart = 0;
+        while (i < para.Length)
+        {
+            if (i + 3 < para.Length && para[i] == '*' && para[i + 1] == '*')
+            {
+                var close = para.IndexOf("**", i + 2, StringComparison.Ordinal);
+                if (close > i + 2)
+                {
+                    if (i > plainStart) EmitSpan(para[plainStart..i], false, false, false);
+                    EmitSpan(para[(i + 2)..close], true, false, false);
+                    i = close + 2;
+                    plainStart = i;
+                    continue;
+                }
+            }
+            if (i + 3 < para.Length && para[i] == '_' && para[i + 1] == '_')
+            {
+                var close = para.IndexOf("__", i + 2, StringComparison.Ordinal);
+                if (close > i + 2)
+                {
+                    if (i > plainStart) EmitSpan(para[plainStart..i], false, false, false);
+                    EmitSpan(para[(i + 2)..close], false, false, true);
+                    i = close + 2;
+                    plainStart = i;
+                    continue;
+                }
+            }
+            if (i + 2 < para.Length && para[i] == '*')
+            {
+                var close = para.IndexOf('*', i + 1);
+                if (close > i + 1)
+                {
+                    if (i > plainStart) EmitSpan(para[plainStart..i], false, false, false);
+                    EmitSpan(para[(i + 1)..close], false, true, false);
+                    i = close + 1;
+                    plainStart = i;
+                    continue;
+                }
+            }
+            i++;
+        }
+        if (plainStart < para.Length)
+            EmitSpan(para[plainStart..], false, false, false);
+        return result;
     }
 
     private sealed class BookPdfFontResolver : IFontResolver
