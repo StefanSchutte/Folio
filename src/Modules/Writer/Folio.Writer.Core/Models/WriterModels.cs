@@ -14,7 +14,25 @@ public enum WriterBlockKind
     Divider,
     Table,
     Image,
-    PageBreak
+    PageBreak,
+    Callout
+}
+
+public enum WriterPaperTint
+{
+    White,
+    WarmCream,
+    Sepia,
+    DarkPaper
+}
+
+public enum TextCaseKind
+{
+    Upper,
+    Lower,
+    Title,
+    Sentence,
+    Toggle
 }
 
 public enum WriterAlignment
@@ -148,6 +166,28 @@ public sealed record WriterFootnote(
     string BlockId,
     string Text);
 
+public sealed record WriterEndnote(
+    string Id,
+    int Number,
+    string BlockId,
+    string Text);
+
+public sealed record WriterIndexEntry(
+    string Id,
+    string Term,
+    string BlockId,
+    string? SubTerm = null);
+
+public sealed record WriterStyleTheme(
+    string Name,
+    string HeadingFont,
+    string BodyFont,
+    double BodySize,
+    string HeadingColorHex,
+    string BodyColorHex,
+    string AccentColorHex,
+    double LineSpacing);
+
 public sealed record WriterStats(int Words, int Characters, int Blocks, int EstimatedPages, int ReadingMinutes = 1);
 
 public sealed class WriterBlock
@@ -172,6 +212,10 @@ public sealed class WriterBlock
     public WriterTableBorderPreset TableBorderPreset { get; set; } = WriterTableBorderPreset.All;
     public bool TableStripedRows { get; set; } = true;
     public string? BookmarkName { get; set; }
+    public bool DropCap { get; set; }
+    public string CalloutTone { get; set; } = "Note";
+    public string? CaptionLabel { get; set; }
+    public double FirstLineIndentPt { get; set; }
     public byte[]? ImageBytes { get; set; }
     public double ImageWidthPercent { get; set; } = 80.0;
     public string ImageCaption { get; set; } = string.Empty;
@@ -604,6 +648,10 @@ public sealed class WriterBlock
             TableBorderPreset = TableBorderPreset,
             TableStripedRows = TableStripedRows,
             BookmarkName = BookmarkName,
+            DropCap = DropCap,
+            CalloutTone = CalloutTone,
+            CaptionLabel = CaptionLabel,
+            FirstLineIndentPt = FirstLineIndentPt,
             ImageBytes = ImageBytes is not null ? (byte[])ImageBytes.Clone() : null,
             ImageWidthPercent = ImageWidthPercent,
             ImageCaption = ImageCaption,
@@ -622,11 +670,20 @@ public sealed class WriterDocumentModel
     public bool TrackChangesEnabled { get; set; }
     public bool IsReadOnlyProtected { get; set; }
     public string WatermarkText { get; set; } = string.Empty;
+    public bool DifferentFirstPageHeader { get; set; }
+    public bool ShowLineNumbers { get; set; }
+    public bool ShowPageBorder { get; set; }
+    public bool SmartTypographyEnabled { get; set; } = true;
+    public WriterPaperTint PaperTint { get; set; } = WriterPaperTint.White;
+    public string ThemeName { get; set; } = "Modern";
     public WriterPageSetup PageSetup { get; set; } = new();
     public List<WriterBlock> Blocks { get; } = [];
     public List<WriterComment> Comments { get; } = [];
     public List<WriterFootnote> Footnotes { get; } = [];
+    public List<WriterEndnote> Endnotes { get; } = [];
     public List<WriterCitation> Citations { get; } = [];
+    public List<WriterIndexEntry> IndexEntries { get; } = [];
+    public HashSet<string> CustomDictionary { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     public int AcceptAllRevisions() => Blocks.Sum(b => b.AcceptAllRevisions());
     public int RejectAllRevisions() => Blocks.Sum(b => b.RejectAllRevisions());

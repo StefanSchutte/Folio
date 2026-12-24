@@ -50,7 +50,7 @@ jobs:
           chmod +x publish/folio-linux-x64/Folio
           # Boot the real single-file Linux binary under Xvfb with sample tabs (verifying SkiaSharp & native self-extract)
           set +e
-          timeout 8s xvfb-run -a ./publish/folio-linux-x64/Folio --sample-design --sample-sheet --sample-diff --sample-archive --sample-photo --sample-slides 2>desktop_stderr.log
+          timeout 8s xvfb-run -a ./publish/folio-linux-x64/Folio --sample-book --sample-design --sample-sheet --sample-diff --sample-archive --sample-photo --sample-slides 2>desktop_stderr.log
           rc=$?
           set -e
           cat desktop_stderr.log

@@ -151,6 +151,23 @@ public static class DocxSerializer
             }
         }
 
+        // Read EndnotesPart
+        var endnotesPart = mainPart.EndnotesPart;
+        if (endnotesPart?.Endnotes is { } docxEndnotes)
+        {
+            var eNum = 1;
+            foreach (var en in docxEndnotes.Elements<Endnote>())
+            {
+                var enId = en.Id?.Value ?? 0;
+                var enType = en.Type?.Value;
+                if (enId <= 0 || enType == FootnoteEndnoteValues.Separator || enType == FootnoteEndnoteValues.ContinuationSeparator)
+                    continue;
+                var enText = string.Join(" ", en.Elements<Paragraph>().Select(ExtractParagraphText)).Trim();
+                if (string.IsNullOrWhiteSpace(enText)) continue;
+                model.Endnotes.Add(new WriterEndnote(enId.ToString(CultureInfo.InvariantCulture), eNum++, string.Empty, enText));
+            }
+        }
+
         if (model.Blocks.Count == 0)
             model.Blocks.Add(WriterBlock.Create(WriterBlockKind.Paragraph));
 
@@ -240,6 +257,8 @@ public static class DocxSerializer
                 var sectPr = new SectionProperties(
                     pageSize,
                     new PageMargin { Top = mTwips, Bottom = mTwips, Left = (uint)mTwips, Right = (uint)mTwips });
+                if (model.DifferentFirstPageHeader)
+                    sectPr.AppendChild(new TitlePage());
 
                 if (model.Comments.Count > 0)
                 {
@@ -279,6 +298,27 @@ public static class DocxSerializer
                     }
                     fnPart.Footnotes = fnRoot;
                     fnPart.Footnotes.Save();
+                }
+
+                if (model.Endnotes.Count > 0)
+                {
+                    var enPart = mainPart.AddNewPart<EndnotesPart>();
+                    var enRoot = new Endnotes(
+                        new Endnote(new Paragraph(new Run(new SeparatorMark()))) { Type = FootnoteEndnoteValues.Separator, Id = -1 },
+                        new Endnote(new Paragraph(new Run(new ContinuationSeparatorMark()))) { Type = FootnoteEndnoteValues.ContinuationSeparator, Id = 0 });
+                    for (var ei = 0; ei < model.Endnotes.Count; ei++)
+                    {
+                        var en = model.Endnotes[ei];
+                        enRoot.AppendChild(new Endnote(
+                            new Paragraph(
+                                new Run(new RunProperties(new VerticalTextAlignment { Val = VerticalPositionValues.Superscript }), new EndnoteReferenceMark()),
+                                new Run(new Text(" " + en.Text) { Space = SpaceProcessingModeValues.Preserve })))
+                        {
+                            Id = ei + 1
+                        });
+                    }
+                    enPart.Endnotes = enRoot;
+                    enPart.Endnotes.Save();
                 }
 
                 if (!string.IsNullOrWhiteSpace(model.HeaderText))

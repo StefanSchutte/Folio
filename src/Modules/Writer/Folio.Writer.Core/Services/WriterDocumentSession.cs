@@ -1,5 +1,6 @@
 using Folio.Core.Abstractions;
 using Folio.Core.Services;
+using Folio.Writer.Core.AuthorStudio;
 using Folio.Writer.Core.IO;
 using Folio.Writer.Core.Models;
 
@@ -58,9 +59,16 @@ public sealed class WriterDocumentSession : IDocumentSession
     private int _mutationVersion;
     private int _cleanMutationVersion;
 
-    public WriterDocumentSession(WriterDocumentModel model, string? filePath = null, string defaultTitle = "Untitled.docx")
+    public WriterDocumentSession(
+        WriterDocumentModel model,
+        string? filePath = null,
+        string defaultTitle = "Untitled.docx",
+        BookProject? bookProject = null,
+        bool startInAuthorStudio = false)
     {
         Model = model;
+        Book = bookProject;
+        StartInAuthorStudio = startInAuthorStudio || bookProject is not null;
         _filePath = filePath;
         DefaultTitle = defaultTitle;
         SessionId = Guid.NewGuid().ToString("N");
@@ -68,6 +76,8 @@ public sealed class WriterDocumentSession : IDocumentSession
     }
 
     public WriterDocumentModel Model { get; }
+    public BookProject? Book { get; set; }
+    public bool StartInAuthorStudio { get; }
     public string DefaultTitle { get; }
     public string SessionId { get; }
     public string ModuleId => WriterDocumentModule.Id;
@@ -167,18 +177,22 @@ public sealed class WriterDocumentSession : IDocumentSession
     {
         var fullDest = Path.GetFullPath(destinationPath);
         var savedVersion = _mutationVersion;
-        var snapshot = new WriterDocumentModel
+        if (string.Equals(Path.GetExtension(fullDest), ".fbook", StringComparison.OrdinalIgnoreCase))
         {
-            Title = Path.GetFileNameWithoutExtension(fullDest),
-            HeaderText = Model.HeaderText,
-            FooterText = Model.FooterText,
-            ShowPageNumbers = Model.ShowPageNumbers,
-            LineSpacing = Model.LineSpacing,
-            PageSetup = Model.PageSetup with { }
-        };
-        snapshot.Blocks.AddRange(Model.Blocks.Select(b => b.Clone()));
-        snapshot.Comments.AddRange(Model.Comments.Select(c => c with { }));
-        snapshot.Footnotes.AddRange(Model.Footnotes.Select(f => f with { }));
+            var bookSnap = Book ?? BookProject.CreateFromWriterDocument(Model);
+            Book = bookSnap;
+            return Task.Run(() =>
+            {
+                BookCompileEngine.SaveFbook(bookSnap, fullDest);
+                Model.Title = bookSnap.Title;
+                _filePath = fullDest;
+                _cleanMutationVersion = savedVersion;
+                StateChanged?.Invoke(this, EventArgs.Empty);
+            }, cancellationToken);
+        }
+
+        var snapshot = CreateSnapshot();
+        snapshot.Title = Path.GetFileNameWithoutExtension(fullDest);
 
         return Task.Run(() =>
         {
@@ -213,11 +227,23 @@ public sealed class WriterDocumentSession : IDocumentSession
             ShowPageNumbers = Model.ShowPageNumbers,
             LineSpacing = Model.LineSpacing,
             TrackChangesEnabled = Model.TrackChangesEnabled,
+            IsReadOnlyProtected = Model.IsReadOnlyProtected,
+            WatermarkText = Model.WatermarkText,
+            DifferentFirstPageHeader = Model.DifferentFirstPageHeader,
+            ShowLineNumbers = Model.ShowLineNumbers,
+            ShowPageBorder = Model.ShowPageBorder,
+            SmartTypographyEnabled = Model.SmartTypographyEnabled,
+            PaperTint = Model.PaperTint,
+            ThemeName = Model.ThemeName,
             PageSetup = Model.PageSetup with { }
         };
         snapshot.Blocks.AddRange(Model.Blocks.Select(b => b.Clone()));
         snapshot.Comments.AddRange(Model.Comments.Select(c => c with { }));
         snapshot.Footnotes.AddRange(Model.Footnotes.Select(f => f with { }));
+        snapshot.Endnotes.AddRange(Model.Endnotes.Select(e => e with { }));
+        snapshot.Citations.AddRange(Model.Citations.Select(c => c with { }));
+        snapshot.IndexEntries.AddRange(Model.IndexEntries.Select(x => x with { }));
+        foreach (var w in Model.CustomDictionary) snapshot.CustomDictionary.Add(w);
         return snapshot;
     }
 
@@ -234,11 +260,11 @@ public sealed class WriterDocumentSession : IDocumentSession
 public sealed class WriterDocumentModule : IDocumentModule
 {
     public const string Id = "folio.writer";
-    private static readonly string[] Extensions = [".docx"];
+    private static readonly string[] Extensions = [".docx", ".fbook"];
 
     public string ModuleId => Id;
     public string DisplayName => "Writer";
-    public string Description => "Word-style rich document editor with A4 page canvas, tables, .docx storage, and PDF export.";
+    public string Description => "Word-style rich document editor & Pro Author Studio (.docx, .fbook) with EPUB 3.0 & print book compile.";
     public IReadOnlyList<string> SupportedExtensions => Extensions;
 
     public Task<IDocumentSession> OpenAsync(string filePath, CancellationToken cancellationToken = default)
@@ -246,9 +272,24 @@ public sealed class WriterDocumentModule : IDocumentModule
         return Task.Run<IDocumentSession>(() =>
         {
             var fullPath = Path.GetFullPath(filePath);
+            if (string.Equals(Path.GetExtension(fullPath), ".fbook", StringComparison.OrdinalIgnoreCase))
+            {
+                var book = BookCompileEngine.LoadFbook(fullPath);
+                var docModel = new WriterDocumentModel { Title = book.Title };
+                book.SyncToWriterDocument(docModel);
+                return new WriterDocumentSession(docModel, fullPath, Path.GetFileName(fullPath), book, startInAuthorStudio: true);
+            }
             var model = DocxSerializer.Load(fullPath);
             return new WriterDocumentSession(model, fullPath);
         }, cancellationToken);
+    }
+
+    public static WriterDocumentSession CreateSampleBook()
+    {
+        var book = BookProject.CreateSampleNovel();
+        var docModel = new WriterDocumentModel { Title = book.Title };
+        book.SyncToWriterDocument(docModel);
+        return new WriterDocumentSession(docModel, defaultTitle: "The Glass Meridian.fbook", bookProject: book, startInAuthorStudio: true);
     }
 
     public static WriterDocumentSession CreateNew(bool withSample = false)

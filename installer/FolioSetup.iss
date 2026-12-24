@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "8.0.0"
+  #define AppVersion "9.0.0"
 #endif
 
 #define AppName "Folio"
@@ -36,7 +36,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Additional icons:"; Flags: unchecked
-Name: "associate"; Description: "Register &Folio file associations (.fdesign, .fsheet) and 'Open with Folio' for documents"; GroupDescription: "Windows integration:"
+Name: "associate"; Description: "Register &Folio file associations (.fbook, .fdesign, .fsheet) and 'Open with Folio' for documents"; GroupDescription: "Windows integration:"
 
 [Files]
 Source: "..\publish\folio-win-x64\{#AppExeName}"; DestDir: "{app}"; Flags: ignoreversion
@@ -51,6 +51,11 @@ Root: HKA; Subkey: "Software\Classes\.fdesign"; ValueType: string; ValueName: ""
 Root: HKA; Subkey: "Software\Classes\Folio.Design"; ValueType: string; ValueName: ""; ValueData: "Folio Design File"; Flags: uninsdeletekey; Tasks: associate
 Root: HKA; Subkey: "Software\Classes\Folio.Design\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExeName}"",0"; Tasks: associate
 Root: HKA; Subkey: "Software\Classes\Folio.Design\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExeName}"" ""%1"""; Tasks: associate
+
+Root: HKA; Subkey: "Software\Classes\.fbook"; ValueType: string; ValueName: ""; ValueData: "Folio.Book"; Flags: uninsdeletevalue; Tasks: associate
+Root: HKA; Subkey: "Software\Classes\Folio.Book"; ValueType: string; ValueName: ""; ValueData: "Folio Author Studio Book"; Flags: uninsdeletekey; Tasks: associate
+Root: HKA; Subkey: "Software\Classes\Folio.Book\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExeName}"",0"; Tasks: associate
+Root: HKA; Subkey: "Software\Classes\Folio.Book\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExeName}"" ""%1"""; Tasks: associate
 
 Root: HKA; Subkey: "Software\Classes\.fsheet"; ValueType: string; ValueName: ""; ValueData: "Folio.Sheet"; Flags: uninsdeletevalue; Tasks: associate
 Root: HKA; Subkey: "Software\Classes\Folio.Sheet"; ValueType: string; ValueName: ""; ValueData: "Folio Spreadsheet"; Flags: uninsdeletekey; Tasks: associate

@@ -152,6 +152,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     public Func<bool, IDocumentSession>? NewSpreadsheetFactory { get; set; }
     public Func<bool, IDocumentSession>? NewDocumentFactory { get; set; }
     public Func<bool, IDocumentSession>? NewWriterFactory { get; set; }
+    public Func<bool, IDocumentSession>? NewBookFactory { get; set; }
     public Func<bool, IDocumentSession>? NewPhotoFactory { get; set; }
     public Func<bool, IDocumentSession>? NewSlidesFactory { get; set; }
     public Func<bool, IDocumentSession>? NewArchiveFactory { get; set; }
@@ -1078,6 +1079,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     public void OpenSampleWriterDocument() => OpenCreatedSession(NewWriterFactory, true, "Opened sample Project Proposal");
 
     [RelayCommand]
+    public void OpenSampleBook() => OpenCreatedSession(NewBookFactory, true, "Opened Author Studio sample novel 'The Glass Meridian'");
+
+    [RelayCommand]
     public void OpenSamplePhoto() => OpenCreatedSession(NewPhotoFactory, true, "Opened sample Landscape photo");
 
     [RelayCommand]
@@ -1208,6 +1212,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             new("file.sampleDesign", "Open Sample Design & Architecture Kit", "File", null, _ => { OpenSampleDesign(); return Task.CompletedTask; }, () => NewDesignFactory is not null),
             new("file.sampleSheet", "Open Sample Budget Spreadsheet", "File", null, _ => { OpenSampleSpreadsheet(); return Task.CompletedTask; }, () => NewSpreadsheetFactory is not null),
             new("file.sampleWriter", "Open Sample Project Proposal", "File", null, _ => { OpenSampleWriterDocument(); return Task.CompletedTask; }, () => NewWriterFactory is not null),
+        new("file.sampleBook", "Open Sample Novel in Author Studio (.fbook)", "File", null, _ => { OpenSampleBook(); return Task.CompletedTask; }, () => NewBookFactory is not null),
             new("file.sampleSlides", "Open Sample Pitch Deck", "File", null, _ => { OpenSampleSlides(); return Task.CompletedTask; }, () => NewSlidesFactory is not null),
             new("file.sampleDoc", "Open Sample Markdown Brief", "File", null, _ => { OpenSampleDocument(); return Task.CompletedTask; }, () => NewDocumentFactory is not null),
             new("file.samplePhoto", "Open Sample Photo", "File", null, _ => { OpenSamplePhoto(); return Task.CompletedTask; }, () => NewPhotoFactory is not null),

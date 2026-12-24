@@ -411,9 +411,49 @@ public sealed class WriterToPdfConverter : IDocumentConverter
                         y += block.SpacingAfterPt ?? 8;
                         break;
 
+                    case WriterBlockKind.Callout:
+                        EnsureSpace(lineH * 2);
+                        var coStartY = y;
+                        var coPage = page;
+                        var coFill = block.CalloutTone switch
+                        {
+                            "Tip" => XColor.FromArgb(236, 253, 245),
+                            "Warning" => XColor.FromArgb(254, 243, 199),
+                            "Sidebar" => XColor.FromArgb(241, 245, 249),
+                            _ => XColor.FromArgb(239, 246, 255)
+                        };
+                        var coAccent = block.CalloutTone switch
+                        {
+                            "Tip" => XColor.FromArgb(16, 185, 129),
+                            "Warning" => XColor.FromArgb(245, 158, 11),
+                            "Sidebar" => XColor.FromArgb(100, 116, 139),
+                            _ => XColor.FromArgb(59, 130, 246)
+                        };
+                        y += 6;
+                        DrawWrapped(block.Text, font, brush, marginX + indentPx + 14, contentW - indentPx - 24, lineH, block.Alignment, block.Underline, block.Strikethrough);
+                        y += 6;
+                        if (ReferenceEquals(page, coPage))
+                        {
+                            var boxH = Math.Max(lineH + 12, y - coStartY);
+                            gfx.DrawRectangle(new XSolidBrush(XColor.FromArgb(100, coFill.R, coFill.G, coFill.B)), marginX + indentPx, coStartY, contentW - indentPx, boxH);
+                            gfx.DrawRectangle(new XSolidBrush(coAccent), marginX + indentPx, coStartY, 3.2, boxH);
+                        }
+                        y += block.SpacingAfterPt ?? 8;
+                        break;
+
                     default:
                         var ox = CurrentOriginX();
-                        if (block.HasRichRuns)
+                        if (block.DropCap && !string.IsNullOrWhiteSpace(block.Text) && block.Text.Length > 1)
+                        {
+                            EnsureSpace(lineH * 2.5);
+                            var trimmed = block.Text.TrimStart();
+                            var dcFont = new XFont(MapFamily(block.FontFamily), Math.Clamp(block.FontSize * 2.8, 22, 48), XFontStyleEx.Bold);
+                            var dcLetter = trimmed[..1].ToUpperInvariant();
+                            var dcW = gfx.MeasureString(dcLetter, dcFont).Width + 6;
+                            gfx.DrawString(dcLetter, dcFont, brush, new XPoint(ox + indentPx, y - 3), XStringFormats.TopLeft);
+                            DrawWrapped(trimmed[1..], font, brush, ox + indentPx + dcW, contentW - indentPx - dcW, lineH, block.Alignment, block.Underline, block.Strikethrough);
+                        }
+                        else if (block.HasRichRuns)
                             DrawRichRuns(block, ox + indentPx, contentW - indentPx, lineH);
                         else
                             DrawWrapped(block.Text, font, brush, ox + indentPx, contentW - indentPx, lineH, block.Alignment, block.Underline, block.Strikethrough);
@@ -444,6 +484,22 @@ public sealed class WriterToPdfConverter : IDocumentConverter
                 }
             }
 
+            // Endnotes section
+            if (model.Endnotes.Count > 0)
+            {
+                EnsureSpace(42);
+                y += 18;
+                var enHdrFont = new XFont("FolioSans", 12.0, XFontStyleEx.Bold);
+                gfx.DrawString("Endnotes", enHdrFont, new XSolidBrush(XColor.FromArgb(15, 23, 42)), new XPoint(marginX, y), XStringFormats.TopLeft);
+                y += 18;
+                var enFont = new XFont("FolioSans", 9.5, XFontStyleEx.Regular);
+                var enBrush = new XSolidBrush(XColor.FromArgb(51, 65, 85));
+                foreach (var en in model.Endnotes.OrderBy(e => e.Number))
+                {
+                    DrawWrapped(string.Create(CultureInfo.InvariantCulture, $"({ToRomanLower(en.Number)}) {en.Text}"), enFont, enBrush, marginX, fullContentW, 14, WriterAlignment.Left, false, false);
+                }
+            }
+
             }
             finally
             {
@@ -455,16 +511,20 @@ public sealed class WriterToPdfConverter : IDocumentConverter
             var hasFooterText = !string.IsNullOrWhiteSpace(model.FooterText);
             var hasWatermark = !string.IsNullOrWhiteSpace(model.WatermarkText);
             var showNums = model.ShowPageNumbers && (doc.PageCount > 1 || hasFooterText || hasHeader);
-            if (hasHeader || hasFooterText || showNums || hasWatermark)
+            if (hasHeader || hasFooterText || showNums || hasWatermark || model.ShowPageBorder)
             {
                 var metaFont = new XFont("FolioSans", 8.5, XFontStyleEx.Regular);
                 var metaBrush = new XSolidBrush(XColor.FromArgb(148, 163, 184));
                 var rulePen = new XPen(XColor.FromArgb(226, 232, 240), 0.5);
+                var borderPen = new XPen(XColor.FromArgb(148, 163, 184), 0.9);
                 var wmFont = new XFont("FolioSans", 52, XFontStyleEx.Bold);
                 var wmBrush = new XSolidBrush(XColor.FromArgb(28, 100, 116, 139));
                 for (var i = 0; i < doc.PageCount; i++)
                 {
                     using var fg = XGraphics.FromPdfPage(doc.Pages[i], XGraphicsPdfPageOptions.Append);
+                    var suppressChrome = model.DifferentFirstPageHeader && i == 0;
+                    if (model.ShowPageBorder)
+                        fg.DrawRectangle(borderPen, 24, 24, pageW - 48, pageH - 48);
                     if (hasWatermark)
                     {
                         var st = fg.Save();
@@ -473,12 +533,12 @@ public sealed class WriterToPdfConverter : IDocumentConverter
                         fg.DrawString(model.WatermarkText.Trim(), wmFont, wmBrush, new XRect(-pageW / 2.0, -40, pageW, 80), XStringFormats.Center);
                         fg.Restore(st);
                     }
-                    if (hasHeader)
+                    if (hasHeader && !suppressChrome)
                     {
                         fg.DrawString(model.HeaderText, metaFont, metaBrush, new XRect(marginX, 22, fullContentW, 16), XStringFormats.CenterRight);
                         fg.DrawLine(rulePen, marginX, 40, pageW - marginX, 40);
                     }
-                    if (hasFooterText || showNums)
+                    if ((hasFooterText || showNums) && !suppressChrome)
                     {
                         fg.DrawLine(rulePen, marginX, pageH - 42, pageW - marginX, pageH - 42);
                         if (hasFooterText)
@@ -486,7 +546,7 @@ public sealed class WriterToPdfConverter : IDocumentConverter
                         if (showNums)
                         {
                             var label = string.Create(CultureInfo.InvariantCulture, $"Page {i + 1} of {doc.PageCount}");
-                            fg.DrawString(label, metaFont, metaBrush, new XRect(marginX, pageH - 36, contentW, 18), hasFooterText ? XStringFormats.CenterRight : XStringFormats.Center);
+                            fg.DrawString(label, metaFont, metaBrush, new XRect(marginX, pageH - 36, fullContentW, 18), hasFooterText ? XStringFormats.CenterRight : XStringFormats.Center);
                         }
                     }
                 }
@@ -503,6 +563,14 @@ public sealed class WriterToPdfConverter : IDocumentConverter
             }
             throw;
         }
+    }
+
+    private static string ToRomanLower(int n)
+    {
+        (int Val, string Sym)[] map = [(100, "c"), (90, "xc"), (50, "l"), (40, "xl"), (10, "x"), (9, "ix"), (5, "v"), (4, "iv"), (1, "i")];
+        var sb = new System.Text.StringBuilder();
+        foreach (var (v, s) in map) { while (n >= v) { sb.Append(s); n -= v; } }
+        return sb.Length > 0 ? sb.ToString() : n.ToString(CultureInfo.InvariantCulture);
     }
 
     private static string MapFamily(string? family)

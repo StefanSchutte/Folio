@@ -63,6 +63,7 @@ public partial class App : Application
             viewModel.NewSpreadsheetFactory = sample => SheetDocumentModule.CreateNew(sample);
             viewModel.NewDocumentFactory = sample => DocDocumentModule.CreateNew(sample);
             viewModel.NewWriterFactory = sample => WriterDocumentModule.CreateNew(sample);
+            viewModel.NewBookFactory = _ => WriterDocumentModule.CreateSampleBook();
             viewModel.NewPhotoFactory = sample => PhotoDocumentModule.CreateNew(sample);
             viewModel.NewSlidesFactory = sample => SlideDocumentModule.CreateNew(sample);
             viewModel.NewArchiveFactory = _ => ArchiveDocumentModule.CreateSample();
@@ -97,6 +98,8 @@ public partial class App : Application
                 var openSampleArchive = false;
                 var openSampleDiff = false;
                 var openSampleDesign = false;
+                var openSampleBook = false;
+                string? initialBookTab = null;
                 var openConvertHub = false;
                 for (var i = 0; i < desktop.Args.Length; i++)
                 {
@@ -142,6 +145,14 @@ public partial class App : Application
                     {
                         openSampleDesign = true;
                     }
+                    else if (string.Equals(arg, "--sample-book", StringComparison.OrdinalIgnoreCase))
+                    {
+                        openSampleBook = true;
+                    }
+                    else if (string.Equals(arg, "--book-tab", StringComparison.OrdinalIgnoreCase) && i + 1 < desktop.Args.Length)
+                    {
+                        initialBookTab = desktop.Args[++i];
+                    }
                     else if (File.Exists(arg))
                     {
                         filesToOpen.Add(arg);
@@ -151,7 +162,7 @@ public partial class App : Application
                 if (openConvertHub)
                     viewModel.SelectHomeSection("Convert");
 
-                if (filesToOpen.Count > 0 || openSampleSheet || openSampleDoc || openSampleWriter || openSamplePhoto || openSampleSlides || openSampleArchive || openSampleDiff || openSampleDesign)
+                if (filesToOpen.Count > 0 || openSampleSheet || openSampleDoc || openSampleWriter || openSamplePhoto || openSampleSlides || openSampleArchive || openSampleDiff || openSampleDesign || openSampleBook)
                 {
                     mainWindow.Opened += async (_, _) =>
                     {
@@ -161,6 +172,15 @@ public partial class App : Application
                             viewModel.OpenSampleDocument();
                         if (openSampleWriter)
                             viewModel.OpenSampleWriterDocument();
+                        if (openSampleBook)
+                        {
+                            viewModel.OpenSampleBook();
+                            if (!string.IsNullOrWhiteSpace(initialBookTab) &&
+                                viewModel.ActiveTab?.Content is Avalonia.Controls.Control { DataContext: Folio.Writer.UI.ViewModels.WriterViewModel wvm })
+                            {
+                                wvm.AuthorStudio?.SetTab(initialBookTab);
+                            }
+                        }
                         if (openSamplePhoto)
                             viewModel.OpenSamplePhoto();
                         if (openSampleSlides)

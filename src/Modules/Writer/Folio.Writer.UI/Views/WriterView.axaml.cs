@@ -5,6 +5,7 @@ using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Folio.Writer.Core.Models;
+using Folio.Writer.Core.Services;
 using Folio.Writer.UI.ViewModels;
 
 namespace Folio.Writer.UI.Views;
@@ -166,6 +167,37 @@ public partial class WriterView : UserControl
     {
         if (sender is Button { Tag: string id })
             ViewModel?.DeleteFootnote(id);
+    }
+
+    private void OnDeleteEndnoteClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string id })
+            ViewModel?.DeleteEndnote(id);
+    }
+
+    private void OnSymbolClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string glyph })
+            ViewModel?.InsertSymbol(glyph);
+    }
+
+    private void OnAddDictWordClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string word })
+            ViewModel?.AddToCustomDictionary(word);
+    }
+
+    private void OnAcceptSpellSuggestionClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Content: string suggestion } btn) return;
+        foreach (var anc in btn.GetVisualAncestors())
+        {
+            if (anc is Control { DataContext: SpellIssue issue })
+            {
+                ViewModel?.ReplaceMisspelledWord(issue, suggestion);
+                return;
+            }
+        }
     }
 
     private void OnJumpToCommentClicked(object? sender, RoutedEventArgs e)

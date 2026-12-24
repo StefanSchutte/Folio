@@ -148,14 +148,32 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
         _isTrackChangesEnabled = session.Model.TrackChangesEnabled;
         _isReadOnlyProtected = session.Model.IsReadOnlyProtected;
         _watermarkText = session.Model.WatermarkText;
+        _differentFirstPageHeader = session.Model.DifferentFirstPageHeader;
+        _showLineNumbers = session.Model.ShowLineNumbers;
+        _showPageBorder = session.Model.ShowPageBorder;
+        _smartTypographyEnabled = session.Model.SmartTypographyEnabled;
+        _selectedTheme = session.Model.ThemeName;
+        _selectedPaperTint = session.Model.PaperTint switch
+        {
+            WriterPaperTint.WarmCream => "Warm Cream",
+            WriterPaperTint.Sepia => "Sepia",
+            WriterPaperTint.DarkPaper => "Dark Paper",
+            _ => "White"
+        };
 
         RebuildBlocks();
         SyncComments();
         SyncFootnotes();
+        SyncEndnotes();
         RebuildOutline();
         if (Blocks.Count > 0)
             SelectBlock(Blocks[0]);
         UpdateTelemetry();
+        if (session.StartInAuthorStudio)
+        {
+            EnsureAuthorStudio();
+            _isAuthorStudioMode = true;
+        }
     }
 
     public ObservableCollection<WriterBlockViewModel> Blocks { get; } = [];
@@ -209,6 +227,7 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
     {
         if (_syncingRibbon) return;
         _session.Model.WatermarkText = value ?? string.Empty;
+        OnPropertyChanged(nameof(HasWatermark));
         OnDocumentMutated();
     }
 
@@ -260,6 +279,7 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
         });
         OnPropertyChanged(nameof(PaperCanvasWidth));
         OnPropertyChanged(nameof(PaperCanvasPadding));
+        OnPropertyChanged(nameof(PaperMarginPixels));
     }
 
     private void SyncComments()
@@ -753,6 +773,7 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
             RebuildBlocks();
             SyncComments();
             SyncFootnotes();
+            SyncEndnotes();
             RebuildOutline();
             if (Blocks.Count > 0) SelectBlock(Blocks[0]);
             OnPropertyChanged(nameof(HasPendingRevisions));
@@ -1252,6 +1273,7 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
                     : string.Empty;
             }
         }
+        RefreshBlockDisplayDecorations();
     }
 
     private void OnDocumentMutated()
@@ -1371,6 +1393,13 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
         new("writer.table", "Writer: Insert Table", "Writer", null, _ => { InsertTable(); return Task.CompletedTask; }),
         new("writer.divider", "Writer: Insert Divider", "Writer", null, _ => { InsertDivider(); return Task.CompletedTask; }),
         new("writer.quote", "Writer: Insert Quote", "Writer", null, _ => { InsertQuote(); return Task.CompletedTask; }),
+        new("writer.callout", "Writer: Insert Callout Card", "Writer", null, _ => { InsertCallout("Note"); return Task.CompletedTask; }),
+        new("writer.spell", "Writer: Offline Spell Check", "Writer", "F7", _ => { RunSpellCheck(); return Task.CompletedTask; }),
+        new("writer.compareDocx", "Writer: Compare & Redline Two .docx Files...", "Writer", null, _ => CompareWithDocxAsync()),
+        new("writer.smartTypo", "Writer: Apply Smart Typography (Quotes & Em-Dashes)", "Writer", null, _ => { ApplySmartTypography(); return Task.CompletedTask; }),
+        new("writer.refreshRefs", "Writer: Refresh Captions & Cross-References (F9)", "Writer", "F9", _ => { RefreshCrossRefs(); return Task.CompletedTask; }),
+        new("writer.insertIndex", "Writer: Generate Alphabetical Index", "Writer", null, _ => { InsertIndex(); return Task.CompletedTask; }),
+        new("writer.authorStudio", "Writer: Toggle Author Studio (Book / Novel Mode)", "Writer", null, _ => { SetWriterMode(IsAuthorStudioMode ? "Document" : "Author"); return Task.CompletedTask; }),
         new("writer.exportPdf", "Export Word Document to PDF...", "Writer", null, _ => ExportPdfAsync()),
         new("writer.exportMd", "Export Word Document to Markdown (.md)...", "Writer", null, _ => ExportMarkdownAsync())
     ];
@@ -1379,6 +1408,7 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
     {
         _session.StateChanged -= OnSessionStateChanged;
         _session.BlocksReplaced -= OnSessionBlocksReplaced;
+        AuthorStudio?.Dispose();
         foreach (var b in Blocks) b.Dispose();
         Blocks.Clear();
     }

@@ -68,6 +68,15 @@ public sealed partial class WriterBlockViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private double _lineSpacing = 1.45;
 
+    [ObservableProperty]
+    private string _lineNumberLabel = string.Empty;
+
+    [ObservableProperty]
+    private bool _showFormattingMarks;
+
+    [ObservableProperty]
+    private bool _isDarkPaper;
+
     public WriterBlockViewModel(WriterBlock model, double lineSpacing, Action onChanged, Func<bool>? isTrackChanges = null)
     {
         Model = model;
@@ -95,8 +104,31 @@ public sealed partial class WriterBlockViewModel : ObservableObject, IDisposable
     public bool ShowPlainEditor => IsTextBlock && !ShowRichPreview;
     public bool IsListItem => Model.Kind is WriterBlockKind.BulletItem or WriterBlockKind.NumberedItem;
     public bool IsQuote => Model.Kind == WriterBlockKind.Quote;
+    public bool IsCallout => Model.Kind == WriterBlockKind.Callout;
+    public bool HasDropCap => Model.DropCap && IsTextBlock && !string.IsNullOrWhiteSpace(Text);
+    public string DropCapLetter => HasDropCap ? Text.TrimStart()[..1].ToUpperInvariant() : string.Empty;
     public bool IsUnderlined => Model.Underline;
     public bool IsStruck => Model.Strikethrough;
+
+    public IBrush CalloutBackground => IsCallout
+        ? Model.CalloutTone switch
+        {
+            "Tip" => new SolidColorBrush(Color.Parse("#ECFDF5")),
+            "Warning" => new SolidColorBrush(Color.Parse("#FEF3C7")),
+            "Sidebar" => new SolidColorBrush(Color.Parse("#F1F5F9")),
+            _ => new SolidColorBrush(Color.Parse("#EFF6FF"))
+        }
+        : Brushes.Transparent;
+
+    public IBrush BlockAccentBorderBrush => IsCallout
+        ? Model.CalloutTone switch
+        {
+            "Tip" => new SolidColorBrush(Color.Parse("#10B981")),
+            "Warning" => new SolidColorBrush(Color.Parse("#F59E0B")),
+            "Sidebar" => new SolidColorBrush(Color.Parse("#64748B")),
+            _ => new SolidColorBrush(Color.Parse("#3B82F6"))
+        }
+        : new SolidColorBrush(Color.Parse("#6366F1"));
 
     public IReadOnlyList<WriterInlineRun> EffectivePreviewRuns => Model.HasRichRuns
         ? Model.Runs
@@ -147,6 +179,8 @@ public sealed partial class WriterBlockViewModel : ObservableObject, IDisposable
     {
         get
         {
+            if (IsDarkPaper)
+                return new SolidColorBrush(Color.Parse("#E2E8F0"));
             try { return new SolidColorBrush(Color.Parse(Model.TextColorHex)); }
             catch { return new SolidColorBrush(Color.Parse("#111827")); }
         }
@@ -185,8 +219,10 @@ public sealed partial class WriterBlockViewModel : ObservableObject, IDisposable
         }
     }
 
-    public Thickness QuoteBorderThickness => IsQuote ? new Thickness(3, 0, 0, 0) : new Thickness(0);
-    public Thickness QuotePadding => IsQuote ? new Thickness(14, 4, 4, 4) : new Thickness(0);
+    public Thickness QuoteBorderThickness => IsQuote || IsCallout ? new Thickness(3, 0, 0, 0) : new Thickness(0);
+    public Thickness QuotePadding => IsCallout ? new Thickness(14, 10, 12, 10) : IsQuote ? new Thickness(14, 4, 4, 4) : new Thickness(0);
+
+    partial void OnIsDarkPaperChanged(bool value) => OnPropertyChanged(nameof(AvaloniaForeground));
 
     public string Watermark => Model.Kind switch
     {
