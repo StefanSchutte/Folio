@@ -21,14 +21,16 @@ echo "==> Publishing Folio (${RID}, v${VERSION})..."
 rm -rf "${PUBLISH_DIR}" "${STAGE_DIR}"
 mkdir -p "${MACOS_DIR}" "${RESOURCES_DIR}" "${DIST_DIR}"
 
-# Publish self-contained multi-file directly into Folio.app/Contents/MacOS/ so native .dylibs
-# (AvaloniaNative, SkiaSharp, HarfBuzzSharp, PDFium) sign cleanly and launch without temp extraction.
+# Publish self-contained single-file for managed assemblies while keeping native .dylibs
+# (AvaloniaNative, SkiaSharp, HarfBuzzSharp, PDFium) unpacked beside Folio in Contents/MacOS/
+# so every Mach-O binary signs cleanly with zero loose .dll subcomponents and zero temp extraction.
 dotnet publish "${REPO_ROOT}/src/Folio.Desktop/Folio.Desktop.csproj" \
   -c Release \
   -r "${RID}" \
   --self-contained true \
-  -p:PublishSingleFile=false \
+  -p:PublishSingleFile=true \
   -p:IncludeNativeLibrariesForSelfExtract=false \
+  -p:EnableCompressionInSingleFile=true \
   -p:DebugType=none \
   -p:DebugSymbols=false \
   -o "${PUBLISH_DIR}"
@@ -36,6 +38,7 @@ dotnet publish "${REPO_ROOT}/src/Folio.Desktop/Folio.Desktop.csproj" \
 cp -R "${PUBLISH_DIR}/." "${MACOS_DIR}/"
 chmod +x "${MACOS_DIR}/Folio"
 test -f "${MACOS_DIR}/Folio"
+ls -lh "${MACOS_DIR}"
 
 echo "==> Generating Retina macOS Folio.icns..."
 SRC_ICON="${REPO_ROOT}/src/Folio.Desktop/Assets/folio.png"
@@ -64,9 +67,9 @@ else
   SIGN_ARGS=(--force --timestamp=none --sign -)
 fi
 
-# Strip pre-existing vendor signatures (e.g., .NET runtime dylibs) before inside-out signing
-# so codesign never trips over stale embedded signature timestamps on CI runners.
-find "${MACOS_DIR}" -type f \( -name "*.dylib" -o -name "*.so" -o -name "createdump" \) -print0 | while IFS= read -r -d '' bin; do
+# Strip pre-existing vendor signatures (e.g., .NET runtime dylibs) and sign every subcomponent
+# inside Contents/MacOS/ before signing the main Folio executable and outer Folio.app bundle.
+find "${MACOS_DIR}" -type f ! -name "Folio" -print0 | while IFS= read -r -d '' bin; do
   codesign --remove-signature "${bin}" 2>/dev/null || true
   codesign "${SIGN_ARGS[@]}" "${bin}"
 done
