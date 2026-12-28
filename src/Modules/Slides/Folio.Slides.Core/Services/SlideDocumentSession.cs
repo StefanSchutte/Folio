@@ -206,6 +206,15 @@ public sealed class SlideDocumentSession : IDocumentSession
                     if (!string.IsNullOrEmpty(el.Text) && el.Text.Contains(find, cmp))
                     {
                         el.Text = el.Text.Replace(find, replace ?? string.Empty, cmp);
+                        if (el.RichRuns.Count > 0)
+                        {
+                            for (var ri = 0; ri < el.RichRuns.Count; ri++)
+                            {
+                                var run = el.RichRuns[ri];
+                                if (!string.IsNullOrEmpty(run.Text) && run.Text.Contains(find, cmp))
+                                    el.RichRuns[ri] = run with { Text = run.Text.Replace(find, replace ?? string.Empty, cmp) };
+                            }
+                        }
                         totalReplacements++;
                     }
                     foreach (var row in el.TableRows)
@@ -261,6 +270,17 @@ public sealed class SlideDocumentSession : IDocumentSession
         if (string.IsNullOrWhiteSpace(_filePath))
             throw new InvalidOperationException("No file path set. Use Save As first.");
         return SaveAsAsync(_filePath, cancellationToken);
+    }
+
+    public Task<bool> TryWriteRecoverySnapshotAsync(string snapshotPath, CancellationToken cancellationToken = default)
+    {
+        var snapshot = CreateDeckSnapshot();
+        var fullDest = Path.GetFullPath(snapshotPath);
+        return Task.Run(() =>
+        {
+            PptxSerializer.Save(snapshot, fullDest);
+            return true;
+        }, cancellationToken);
     }
 
     public Task SaveAsAsync(string destinationPath, CancellationToken cancellationToken = default)

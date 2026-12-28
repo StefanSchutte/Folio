@@ -468,7 +468,7 @@ public sealed class DesignCanvasControl : Control
         }
 
         // Multi-pass soft blurred drop shadow on ALL shapes
-        if (n.HasShadow && fillBrush is not null && n.Kind != DesignNodeKind.Text)
+        if (n.HasShadow && (fillBrush is not null || n.Kind == DesignNodeKind.Image) && n.Kind != DesignNodeKind.Text)
         {
             var shBase = ParseColor(n.ShadowColorHex, Color.FromArgb(95, 0, 0, 0));
             var blur = Math.Clamp(n.ShadowBlur, 0, 48);
@@ -480,12 +480,12 @@ public sealed class DesignCanvasControl : Control
                 var shBrush = new SolidColorBrush(Color.FromArgb(passAlpha, shBase.R, shBase.G, shBase.B));
                 using (ctx.PushTransform(Matrix.CreateTranslation(n.ShadowOffsetX, n.ShadowOffsetY)))
                 {
-                    DrawNodeShapeGeometry(ctx, n, rect.Inflate(spread), shBrush, null);
+                    DrawNodeShapeGeometry(ctx, n, rect.Inflate(spread), shBrush, null, isShadowPass: true);
                 }
             }
         }
 
-        DrawNodeShapeGeometry(ctx, n, rect, fillBrush, strokePen);
+        DrawNodeShapeGeometry(ctx, n, rect, fillBrush, strokePen, isShadowPass: false);
 
         if (n.Kind == DesignNodeKind.Frame)
         {
@@ -541,7 +541,7 @@ public sealed class DesignCanvasControl : Control
         _ = page;
     }
 
-    private void DrawNodeShapeGeometry(DrawingContext ctx, DesignNode n, Rect rect, IBrush? fillBrush, Pen? strokePen)
+    private void DrawNodeShapeGeometry(DrawingContext ctx, DesignNode n, Rect rect, IBrush? fillBrush, Pen? strokePen, bool isShadowPass = false)
     {
         switch (n.Kind)
         {
@@ -648,12 +648,14 @@ public sealed class DesignCanvasControl : Control
             }
             case DesignNodeKind.Image when !string.IsNullOrEmpty(n.ImageBase64):
             {
-                if (strokePen is null && fillBrush is not null)
+                if (isShadowPass)
                 {
                     ctx.DrawRectangle(fillBrush, null, rect);
                 }
                 else
                 {
+                    if (fillBrush is not null)
+                        ctx.DrawRectangle(fillBrush, null, rect);
                     var bmp = GetOrDecodeImage(n.Id, n.ImageBase64);
                     if (bmp is not null)
                         ctx.DrawImage(bmp, rect);
@@ -678,30 +680,44 @@ public sealed class DesignCanvasControl : Control
         var geo = new StreamGeometry();
         if (anchors.Count < 2) return geo;
         using var gc = geo.Open();
-        gc.BeginFigure(new Point(originX + anchors[0].X, originY + anchors[0].Y), closed);
-        for (var i = 1; i < anchors.Count; i++)
+        if (anchors.Any(a => a.IsSubPathStart))
+            gc.SetFillRule(FillRule.EvenOdd);
+
+        var contourStart = 0;
+        for (var i = 0; i <= anchors.Count; i++)
         {
-            var prev = anchors[i - 1];
-            var cur = anchors[i];
-            if (DesignVectorEngine.IsStraightSegment(prev, cur))
-                gc.LineTo(new Point(originX + cur.X, originY + cur.Y));
-            else
-                gc.CubicBezierTo(
-                    new Point(originX + prev.X + prev.OutDx, originY + prev.Y + prev.OutDy),
-                    new Point(originX + cur.X + cur.InDx, originY + cur.Y + cur.InDy),
-                    new Point(originX + cur.X, originY + cur.Y));
+            var isBreak = i == anchors.Count || (i > contourStart && anchors[i].IsSubPathStart);
+            if (!isBreak) continue;
+
+            if (i - contourStart >= 2)
+            {
+                var first = anchors[contourStart];
+                gc.BeginFigure(new Point(originX + first.X, originY + first.Y), closed);
+                for (var j = contourStart + 1; j < i; j++)
+                {
+                    var prev = anchors[j - 1];
+                    var cur = anchors[j];
+                    if (DesignVectorEngine.IsStraightSegment(prev, cur))
+                        gc.LineTo(new Point(originX + cur.X, originY + cur.Y));
+                    else
+                        gc.CubicBezierTo(
+                            new Point(originX + prev.X + prev.OutDx, originY + prev.Y + prev.OutDy),
+                            new Point(originX + cur.X + cur.InDx, originY + cur.Y + cur.InDy),
+                            new Point(originX + cur.X, originY + cur.Y));
+                }
+                if (closed)
+                {
+                    var last = anchors[i - 1];
+                    if (!DesignVectorEngine.IsStraightSegment(last, first))
+                        gc.CubicBezierTo(
+                            new Point(originX + last.X + last.OutDx, originY + last.Y + last.OutDy),
+                            new Point(originX + first.X + first.InDx, originY + first.Y + first.InDy),
+                            new Point(originX + first.X, originY + first.Y));
+                }
+                gc.EndFigure(closed);
+            }
+            contourStart = i;
         }
-        if (closed)
-        {
-            var last = anchors[^1];
-            var first = anchors[0];
-            if (!DesignVectorEngine.IsStraightSegment(last, first))
-                gc.CubicBezierTo(
-                    new Point(originX + last.X + last.OutDx, originY + last.Y + last.OutDy),
-                    new Point(originX + first.X + first.InDx, originY + first.Y + first.InDy),
-                    new Point(originX + first.X, originY + first.Y));
-        }
-        gc.EndFigure(closed);
         return geo;
     }
 
@@ -1398,7 +1414,7 @@ public sealed class DesignCanvasControl : Control
                     if (init.Pts is { Count: >= 2 } origPts)
                         n.Points = origPts.Select(pt => new DesignPoint(pt.X * sx, pt.Y * sy)).ToList();
                     if (init.Anchors is { Count: >= 2 } origAnchors)
-                        n.BezierAnchors = origAnchors.Select(a => new BezierAnchor(a.X * sx, a.Y * sy, a.InDx * sx, a.InDy * sy, a.OutDx * sx, a.OutDy * sy)).ToList();
+                        n.BezierAnchors = origAnchors.Select(a => new BezierAnchor(a.X * sx, a.Y * sy, a.InDx * sx, a.InDy * sy, a.OutDx * sx, a.OutDy * sy, a.IsSubPathStart)).ToList();
                 }
                 if (n.IsFrame && n.AutoLayout != AutoLayoutDirection.None)
                     DesignLayoutEngine.ApplyAutoLayout(Page, n);
@@ -1487,14 +1503,26 @@ public sealed class DesignCanvasControl : Control
             {
                 var finalAnchors = bNode.BezierAnchors.ToList();
                 bNode.BezierAnchors = initAnchors.ToList();
+                var minAx = finalAnchors.Min(a => a.X);
+                var minAy = finalAnchors.Min(a => a.Y);
+                var maxAx = finalAnchors.Max(a => a.X);
+                var maxAy = finalAnchors.Max(a => a.Y);
+                var normalized = finalAnchors
+                    .Select(a => a with { X = Math.Round(a.X - minAx, 1), Y = Math.Round(a.Y - minAy, 1) })
+                    .ToList();
                 var pageId = Page.Id;
                 CommitMutation?.Invoke("Edit Vector Path", doc =>
                 {
                     var target = doc.Pages.FirstOrDefault(p => p.Id == pageId)?.Nodes.FirstOrDefault(n => n.Id == bNodeId);
                     if (target is null) return;
-                    target.BezierAnchors = finalAnchors.ToList();
-                    target.Points = finalAnchors.Select(a => new DesignPoint(a.X, a.Y)).ToList();
+                    target.X = Math.Round(target.X + minAx, 1);
+                    target.Y = Math.Round(target.Y + minAy, 1);
+                    target.Width = Math.Max(4, Math.Round(maxAx - minAx, 1));
+                    target.Height = Math.Max(4, Math.Round(maxAy - minAy, 1));
+                    target.BezierAnchors = normalized.ToList();
+                    target.Points = normalized.Select(a => new DesignPoint(a.X, a.Y)).ToList();
                 });
+                SelectionChanged?.Invoke();
             }
             _editingBezierNodeId = null;
             _editingBezierIndex = -1;
@@ -1751,6 +1779,15 @@ public sealed class DesignCanvasControl : Control
         SelectedIds.Add(pathNode.Id);
         SetToolAndNotify(DesignTool.Select);
         SelectionChanged?.Invoke();
+        InvalidateVisual();
+    }
+
+    public void CancelPenPath()
+    {
+        if (_penAnchors.Count == 0 && _mode != InteractionMode.DrawPenHandle) return;
+        _penAnchors.Clear();
+        if (_mode == InteractionMode.DrawPenHandle)
+            _mode = InteractionMode.None;
         InvalidateVisual();
     }
 

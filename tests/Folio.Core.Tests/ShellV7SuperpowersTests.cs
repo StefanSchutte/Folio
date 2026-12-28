@@ -112,6 +112,31 @@ public sealed class ShellV7SuperpowersTests : IDisposable
         Assert.Equal("file.exportPdf", palette.RecentCommandIds[0]);
     }
 
+    [Fact]
+    public void V12Fixes_CrashRecoverySnapshotsPersistReadAndCleanUpSafely()
+    {
+        var svc = new JsonUserSettingsService(_tempDir);
+        var snapDir = Path.Combine(svc.RecoveryDirectory, "snapshots");
+        Directory.CreateDirectory(snapDir);
+        var snapFile = Path.Combine(snapDir, "dirty_notes.md");
+        File.WriteAllText(snapFile, "# Unsaved draft");
+
+        svc.WriteRecoverySnapshots([
+            new RecoverySnapshotEntry(snapFile, null, "Notes.md", "folio.docs")
+        ]);
+
+        var read = svc.ReadRecoverySnapshots();
+        var entry = Assert.Single(read);
+        Assert.Equal("folio.docs", entry.ModuleId);
+        Assert.Equal("Notes.md", entry.DisplayTitle);
+        Assert.Null(entry.OriginalFilePath);
+        Assert.Equal(snapFile, entry.SnapshotPath);
+
+        svc.ClearRecoveryManifest();
+        Assert.Empty(svc.ReadRecoverySnapshots());
+        Assert.False(File.Exists(snapFile));
+    }
+
     private sealed class StubConverter(string src, string dst, string name) : IDocumentConverter
     {
         public string SourceExtension => src;

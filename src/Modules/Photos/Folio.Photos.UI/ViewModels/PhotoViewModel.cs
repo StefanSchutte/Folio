@@ -152,14 +152,32 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
     private double _radialMaskExposure = 0.5; // -2..+2 EV
 
     [ObservableProperty]
+    private double _radialMaskSaturation = 12; // -100..+100
+
+    [ObservableProperty]
+    private double _radialMaskWarmth; // -100..+100
+
+    [ObservableProperty]
     private bool _radialMaskInvert;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsRating1))]
+    [NotifyPropertyChangedFor(nameof(IsRating2))]
+    [NotifyPropertyChangedFor(nameof(IsRating3))]
+    [NotifyPropertyChangedFor(nameof(IsRating4))]
+    [NotifyPropertyChangedFor(nameof(IsRating5))]
     private int _currentRating;
 
     [ObservableProperty]
     private int _minRatingFilter;
 
+    public bool IsRating1 => CurrentRating >= 1;
+    public bool IsRating2 => CurrentRating >= 2;
+    public bool IsRating3 => CurrentRating >= 3;
+    public bool IsRating4 => CurrentRating >= 4;
+    public bool IsRating5 => CurrentRating >= 5;
+    public bool HasSavedFile => !string.IsNullOrWhiteSpace(_session.FilePath);
+    public PhotoCropRect? ActiveNonDestructiveCrop => _session.Adjustments.NonDestructiveCrop;
     public bool HasNonDestructiveCrop => _session.Adjustments.NonDestructiveCrop is { IsValid: true };
     public bool HasSpotHeals => _session.Adjustments.SpotHeals is { Count: > 0 };
     public bool HasRadialMasks => _session.Adjustments.RadialMasks is { Count: > 0 };
@@ -277,7 +295,12 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
     public IReadOnlyList<PhotoMarkupItem> Markups => _session.Markups;
     public bool HasMarkups => _session.Markups.Count > 0;
     public bool HasSelectedMarkup => !string.IsNullOrEmpty(SelectedMarkupId);
-    public bool IsMarkupActive => !string.Equals(ActiveMarkupTool, "None", StringComparison.OrdinalIgnoreCase);
+    public bool IsSpotHealActive => string.Equals(ActiveMarkupTool, "SpotHeal", StringComparison.OrdinalIgnoreCase);
+    public bool IsRadialMaskActive => string.Equals(ActiveMarkupTool, "RadialMask", StringComparison.OrdinalIgnoreCase);
+    public bool IsMarkupActive =>
+        !string.Equals(ActiveMarkupTool, "None", StringComparison.OrdinalIgnoreCase) &&
+        !IsSpotHealActive &&
+        !IsRadialMaskActive;
     public bool IsDirty => _session.IsDirty;
     public bool CanUndo => _session.CommandHistory.CanUndo;
     public bool CanRedo => _session.CommandHistory.CanRedo;
@@ -366,9 +389,11 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
             NoiseReduction = Math.Round(a.NoiseReduction * 100);
             FilmGrain = Math.Round(a.FilmGrain * 100);
             OnPropertyChanged(nameof(HasNonDestructiveCrop));
+            OnPropertyChanged(nameof(ActiveNonDestructiveCrop));
             OnPropertyChanged(nameof(HasSpotHeals));
             OnPropertyChanged(nameof(HasRadialMasks));
             OnPropertyChanged(nameof(LocalRetouchSummary));
+            OnPropertyChanged(nameof(HasSavedFile));
             _hslMixer = a.HslMixer ?? PhotoHslMixer.Identity;
             var ch = _hslMixer.GetChannel(SelectedHslChannel);
             HslChannelHue = Math.Round(ch.Hue, 1);
@@ -401,7 +426,7 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
 
     private bool _disposed;
     private static readonly StringComparison PathComparison =
-        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
     private void RefreshMetadataAndSiblings(bool force = false)
     {
@@ -470,13 +495,15 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
     private void RebuildFilmstrip(string currentFullPath, Dictionary<string, int> ratings)
     {
         FilmstripItems.Clear();
-        foreach (var sib in _siblings.Take(40))
+        var decoded = 0;
+        foreach (var sib in _siblings)
         {
             var name = Path.GetFileName(sib);
             var r = ratings.TryGetValue(name, out var rv) ? rv : 0;
             var isCur = string.Equals(Path.GetFullPath(sib), currentFullPath, PathComparison);
             if (MinRatingFilter > 0 && r < MinRatingFilter && !isCur) continue;
-            var thumb = GetOrLoadThumbnail(sib);
+            var thumb = decoded < 200 ? GetOrLoadThumbnail(sib) : (_thumbnailCache.TryGetValue(sib, out var cached) ? cached : null);
+            if (thumb is not null) decoded++;
             FilmstripItems.Add(new PhotoFilmstripItem(sib, name, isCur, thumb, r));
         }
     }
@@ -609,18 +636,33 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
 
     public void OnSpotHealDrawn(double targetX, double targetY, double sourceX, double sourceY)
     {
-        _session.AddSpotHeal(new PhotoSpotHeal(Guid.NewGuid().ToString("N")[..8], targetX, targetY, sourceX, sourceY, 0.035));
+        _session.AddSpotHealFromViewport(targetX, targetY, sourceX, sourceY, 0.035);
     }
 
     public void OnRadialMaskDrawn(double cx, double cy, double rx, double ry)
     {
-        _session.AddRadialMask(new PhotoRadialMask(
-            Guid.NewGuid().ToString("N")[..8],
+        _session.AddRadialMaskFromViewport(
             cx, cy, rx, ry,
-            ExposureDelta: (float)RadialMaskExposure,
-            SaturationDelta: 0.12f,
-            WarmthDelta: 0f,
-            Invert: RadialMaskInvert));
+            exposureDelta: (float)RadialMaskExposure,
+            saturationDelta: (float)(RadialMaskSaturation / 100.0),
+            warmthDelta: (float)(RadialMaskWarmth / 100.0),
+            invert: RadialMaskInvert);
+    }
+
+    partial void OnRadialMaskExposureChanged(double value) => UpdateLastRadialMaskLive(recordUndo: false);
+    partial void OnRadialMaskSaturationChanged(double value) => UpdateLastRadialMaskLive(recordUndo: false);
+    partial void OnRadialMaskWarmthChanged(double value) => UpdateLastRadialMaskLive(recordUndo: false);
+    partial void OnRadialMaskInvertChanged(bool value) => UpdateLastRadialMaskLive(recordUndo: true);
+
+    private void UpdateLastRadialMaskLive(bool recordUndo)
+    {
+        if (_syncingSliders || !HasRadialMasks) return;
+        _session.UpdateLastRadialMask(
+            (float)RadialMaskExposure,
+            (float)(RadialMaskSaturation / 100.0),
+            (float)(RadialMaskWarmth / 100.0),
+            RadialMaskInvert,
+            recordUndo);
     }
 
     partial void OnSelectedHslChannelChanged(int value)
@@ -740,7 +782,12 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
         return true;
     }
     partial void OnExportQualityChanged(int value) => UpdateEstimatedSize();
-    partial void OnActiveMarkupToolChanged(string value) => OnPropertyChanged(nameof(IsMarkupActive));
+    partial void OnActiveMarkupToolChanged(string value)
+    {
+        OnPropertyChanged(nameof(IsMarkupActive));
+        OnPropertyChanged(nameof(IsSpotHealActive));
+        OnPropertyChanged(nameof(IsRadialMaskActive));
+    }
     partial void OnGrayscaleChanged(bool value) => PushAdjustments(recordUndo: true);
     partial void OnSepiaChanged(bool value) => PushAdjustments(recordUndo: true);
     partial void OnInvertChanged(bool value) => PushAdjustments(recordUndo: true);
@@ -785,7 +832,7 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
     public void ApplyPreset(string name)
     {
         ActivePreset = name.ToLowerInvariant();
-        _session.SetAdjustments(PhotoAdjustments.Preset(name), recordUndo: true);
+        _session.SetAdjustments(PhotoAdjustments.Preset(name).PreservingSpatialFrom(_session.Adjustments), recordUndo: true);
     }
 
     [RelayCommand]
@@ -871,7 +918,7 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
     public void SetMarkupTool(string tool)
     {
         ActiveMarkupTool = string.Equals(ActiveMarkupTool, tool, StringComparison.OrdinalIgnoreCase) ? "None" : tool;
-        if (IsMarkupActive) IsCropMode = false;
+        if (!string.Equals(ActiveMarkupTool, "None", StringComparison.OrdinalIgnoreCase)) IsCropMode = false;
     }
 
     [RelayCommand]
@@ -883,9 +930,8 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
         var text = kind == PhotoMarkupKind.Text
             ? (string.IsNullOrWhiteSpace(MarkupTextInput) ? "Callout" : MarkupTextInput.Trim())
             : string.Empty;
-        var item = new PhotoMarkupItem(
-            Guid.NewGuid().ToString("N"), kind, x1, y1, x2, y2, text, MarkupColorHex, (float)Math.Clamp(MarkupStrokeWidth, 1.5, 14.0), nextStep);
-        _session.AddMarkup(item);
+        var item = _session.AddMarkupFromViewport(
+            kind, x1, y1, x2, y2, text, MarkupColorHex, (float)Math.Clamp(MarkupStrokeWidth, 1.5, 14.0), nextStep);
         SelectedMarkupId = item.Id;
     }
 

@@ -60,10 +60,10 @@ public sealed class ArchiveDocumentSession : IDocumentSession
         => Task.Run(() => ArchiveService.ExtractEntryToFile(FilePath, entry.FullName, destinationFile, ZipPassword), ct);
 
     public Task<int> ExtractEntriesAsync(IReadOnlyList<ArchiveEntryInfo> entries, string destinationFolder, ExtractConflictPolicy policy = ExtractConflictPolicy.Overwrite, CancellationToken ct = default)
-        => Task.Run(() => ArchiveService.ExtractEntries(FilePath, entries, destinationFolder, policy), ct);
+        => Task.Run(() => ArchiveService.ExtractEntries(FilePath, entries, destinationFolder, policy, ZipPassword), ct);
 
     public Task<IReadOnlyList<ArchiveContentMatch>> SearchContentAsync(string query, CancellationToken ct = default)
-        => Task.Run(() => ArchiveService.SearchTextInArchive(FilePath, query), ct);
+        => Task.Run(() => ArchiveService.SearchTextInArchive(FilePath, query, password: ZipPassword), ct);
 
     public Task<string> ExtractEntryForPreviewAsync(ArchiveEntryInfo entry, CancellationToken ct = default)
     {
@@ -174,13 +174,13 @@ public sealed class ArchiveDocumentSession : IDocumentSession
     }
 
     public Task<ArchiveEntryChecksum> ComputeChecksumAsync(ArchiveEntryInfo entry, CancellationToken ct = default)
-        => Task.Run(() => ArchiveService.ComputeEntryChecksum(FilePath, entry.FullName), ct);
+        => Task.Run(() => ArchiveService.ComputeEntryChecksum(FilePath, entry.FullName, ZipPassword), ct);
 
     public Task ConvertFormatAsync(string destinationPath, CompressionLevel level = CompressionLevel.Optimal, CancellationToken ct = default)
-        => Task.Run(() => ArchiveService.ConvertArchiveFormat(FilePath, destinationPath, level), ct);
+        => Task.Run(() => ArchiveService.ConvertArchiveFormat(FilePath, destinationPath, level, ZipPassword), ct);
 
     public Task<ArchiveVerifyResult> VerifyIntegrityAsync(CancellationToken ct = default)
-        => Task.Run(() => ArchiveService.VerifyIntegrity(FilePath, ct), ct);
+        => Task.Run(() => ArchiveService.VerifyIntegrity(FilePath, ZipPassword, ct), ct);
 
     public Task<byte[]> ReadEntryPreviewAsync(ArchiveEntryInfo entry, int maxBytes = 65536, CancellationToken ct = default)
         => Task.Run(() => ArchiveService.ReadEntryPreviewBytes(FilePath, entry.FullName, maxBytes, ZipPassword), ct);
@@ -213,7 +213,7 @@ public sealed class ArchiveDocumentSession : IDocumentSession
 public sealed class ArchiveDocumentModule : IDocumentModule
 {
     public const string Id = "folio.archive";
-    private static readonly string[] Extensions = [".zip", ".tar", ".tgz", ".gz", ".fvault", ".7z", ".rar", ".zst"];
+    private static readonly string[] Extensions = [".zip", ".tar", ".tgz", ".gz", ".fvault", ".7z", ".rar", ".zst", ".tzst"];
 
     public string ModuleId => Id;
     public string DisplayName => "Archive";

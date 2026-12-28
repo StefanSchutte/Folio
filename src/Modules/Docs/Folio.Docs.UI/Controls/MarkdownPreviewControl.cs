@@ -291,7 +291,8 @@ public sealed partial class MarkdownPreviewControl : StackPanel
                         var childVisited = new HashSet<string>(visitedTransclusions, StringComparer.OrdinalIgnoreCase) { tr.Target };
                         var subBlocks = MarkdownParser.Parse(embeddedMd);
                         var subStack = new StackPanel { Spacing = 8 };
-                        RenderBlocksInto(subStack.Children, subBlocks, ref globalTaskIndex, childVisited, transclusionDepth + 1);
+                        var embeddedTaskIndex = 0;
+                        RenderBlocksInto(subStack.Children, subBlocks, ref embeddedTaskIndex, childVisited, transclusionDepth + 1);
                         cardStack.Children.Add(subStack);
                     }
                     else
@@ -590,9 +591,10 @@ public sealed partial class MarkdownPreviewControl : StackPanel
                 case TaskListBlock tl:
                 {
                     var list = new StackPanel { Spacing = 6 };
+                    var isTranscluded = transclusionDepth > 0;
                     foreach (var item in tl.Items)
                     {
-                        var taskIdx = globalTaskIndex++;
+                        var taskIdx = isTranscluded ? -1 : globalTaskIndex++;
                         var row = new Grid { ColumnDefinitions = new ColumnDefinitions("24,*") };
                         var box = new Button
                         {
@@ -606,13 +608,15 @@ public sealed partial class MarkdownPreviewControl : StackPanel
                             VerticalAlignment = VerticalAlignment.Top,
                             HorizontalContentAlignment = HorizontalAlignment.Center,
                             VerticalContentAlignment = VerticalAlignment.Center,
-                            Cursor = new Cursor(StandardCursorType.Hand),
+                            IsEnabled = !isTranscluded,
+                            Cursor = isTranscluded ? Cursor.Default : new Cursor(StandardCursorType.Hand),
                             BorderBrush = item.IsChecked ? accent : border,
                             BorderThickness = new Thickness(1.4),
                             Background = item.IsChecked ? accent : Brushes.Transparent,
                             Content = item.IsChecked ? new TextBlock { Text = "✓", FontSize = 9.5, FontWeight = FontWeight.Bold, Foreground = Brushes.White } : null
                         };
-                        box.Click += (_, _) => TaskToggled?.Invoke(this, taskIdx);
+                        if (!isTranscluded)
+                            box.Click += (_, _) => TaskToggled?.Invoke(this, taskIdx);
                         var tb = BuildInlineTextBlock(item.Inlines, 14, FontWeight.Normal, item.IsChecked ? textMuted : textSecondary, accent, accentSubtle);
                         if (item.IsChecked) tb.TextDecorations = TextDecorations.Strikethrough;
                         tb.LineHeight = 22;

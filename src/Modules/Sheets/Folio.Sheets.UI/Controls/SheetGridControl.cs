@@ -187,10 +187,20 @@ public sealed class SheetGridControl : Control, ICustomHitTest
         return DefaultRowHeight;
     }
 
+    private SheetModel? _cachedWrapModel;
+    private int _cachedWrapVersion = -1;
+    private int _colWidthVersion;
+
     private void RecomputeAutoWrapRowHeights()
     {
-        _autoRowHeights.Clear();
         var model = Model;
+        if (ReferenceEquals(model, _cachedWrapModel) && GridVersion == _cachedWrapVersion && _colWidthVersion == _cachedColWidthVersion)
+            return;
+
+        _cachedWrapModel = model;
+        _cachedWrapVersion = GridVersion;
+        _cachedColWidthVersion = _colWidthVersion;
+        _autoRowHeights.Clear();
         if (model is null) return;
         var tf = new Typeface(FontFamily.Default);
         foreach (var (addr, st) in model.GetAllStyles())
@@ -208,6 +218,8 @@ public sealed class SheetGridControl : Control, ICustomHitTest
                 _autoRowHeights[addr.Row] = needed;
         }
     }
+
+    private int _cachedColWidthVersion = -1;
 
     private bool IsRowHidden(int row) => HiddenRows is { Count: > 0 } h && h.Contains(row);
 
@@ -390,6 +402,7 @@ public sealed class SheetGridControl : Control, ICustomHitTest
             if (ft.Width + 26 > maxW) maxW = ft.Width + 26;
         }
         _colWidths[col] = Math.Clamp(maxW, 64, 420);
+        _colWidthVersion++;
         InvalidateVisual();
     }
 
@@ -524,6 +537,7 @@ public sealed class SheetGridControl : Control, ICustomHitTest
         if (_resizingCol >= 0)
         {
             _colWidths[_resizingCol] = Math.Clamp(_resizeStartSize + (pos.X - _resizeStartCoord), 44, 480);
+            _colWidthVersion++;
             InvalidateVisual();
             return;
         }

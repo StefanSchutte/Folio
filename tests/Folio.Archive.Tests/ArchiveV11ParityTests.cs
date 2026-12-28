@@ -142,4 +142,76 @@ public sealed class ArchiveV11ParityTests
             if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
         }
     }
+
+    [Fact]
+    public void V12Fixes_AllFiveCoreOperationsWorkAcross7zRarTarZstEncryptedZipAndVault()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"folio_arc_v12_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var dupBytes = Encoding.UTF8.GetBytes("duplicate needle content\nsecond line");
+
+            // 1) .7z with duplicate entries
+            var szPath = Path.Combine(tempDir, "multi.7z");
+            ExtendedArchiveFormats.CreateStore7z([
+                ("a.txt", dupBytes),
+                ("sub/b.txt", dupBytes),
+                ("c.txt", Encoding.UTF8.GetBytes("unique payload"))
+            ], szPath);
+            var szOut = Path.Combine(tempDir, "sz_sel");
+            Assert.Equal(1, ArchiveService.ExtractEntries(szPath, [ArchiveService.ListEntries(szPath).First(e => e.FullName == "sub/b.txt")], szOut));
+            Assert.True(File.Exists(Path.Combine(szOut, "sub", "b.txt")));
+            Assert.NotEmpty(ArchiveService.SearchTextInArchive(szPath, "needle"));
+            Assert.Equal(dupBytes.Length, ArchiveService.ComputeEntryChecksum(szPath, "a.txt").SizeBytes);
+            Assert.True(ArchiveService.VerifyIntegrity(szPath).IsValid);
+            Assert.Single(ArchiveVaultCrypto.FindDuplicateEntries(szPath));
+
+            // 2) .rar with duplicate entries
+            var rarPath = Path.Combine(tempDir, "multi.rar");
+            ExtendedArchiveFormats.CreateStoreRar5([("x.txt", dupBytes), ("y.txt", dupBytes)], rarPath);
+            Assert.NotEmpty(ArchiveService.SearchTextInArchive(rarPath, "needle"));
+            Assert.True(ArchiveService.VerifyIntegrity(rarPath).IsValid);
+            Assert.Single(ArchiveVaultCrypto.FindDuplicateEntries(rarPath));
+            Assert.Equal(dupBytes.Length, ArchiveService.ComputeEntryChecksum(rarPath, "x.txt").SizeBytes);
+
+            // 3) .tzst (.tar.zst)
+            var srcDir = Path.Combine(tempDir, "src");
+            Directory.CreateDirectory(srcDir);
+            File.WriteAllBytes(Path.Combine(srcDir, "one.txt"), dupBytes);
+            File.WriteAllBytes(Path.Combine(srcDir, "two.txt"), dupBytes);
+            var rawTar = Path.Combine(tempDir, "t.tar");
+            TarFile.CreateFromDirectory(srcDir, rawTar, includeBaseDirectory: false);
+            var tzstPath = Path.Combine(tempDir, "bundle.tzst");
+            ExtendedArchiveFormats.CompressToZstd(File.ReadAllBytes(rawTar), tzstPath);
+            Assert.Equal(ArchiveKind.TarZstd, ArchiveService.DetectKind(tzstPath));
+            Assert.NotEmpty(ArchiveService.SearchTextInArchive(tzstPath, "needle"));
+            Assert.True(ArchiveService.VerifyIntegrity(tzstPath).IsValid);
+            Assert.Single(ArchiveVaultCrypto.FindDuplicateEntries(tzstPath));
+
+            // 4) Password-protected AES-256 ZIP — all 5 ops + ConvertArchiveFormat with password
+            var encZip = Path.Combine(tempDir, "locked.zip");
+            EncryptedZipCodec.CreateEncryptedZip(srcDir, encZip, "Pass1234!", useAes256: true);
+            Assert.NotEmpty(ArchiveService.SearchTextInArchive(encZip, "needle", password: "Pass1234!"));
+            Assert.Equal(dupBytes.Length, ArchiveService.ComputeEntryChecksum(encZip, "one.txt", password: "Pass1234!").SizeBytes);
+            Assert.True(ArchiveService.VerifyIntegrity(encZip, password: "Pass1234!").IsValid);
+            Assert.False(ArchiveService.VerifyIntegrity(encZip, password: "Wrong!").IsValid);
+            Assert.Single(ArchiveVaultCrypto.FindDuplicateEntries(encZip, password: "Pass1234!"));
+            var convertedTar = Path.Combine(tempDir, "converted.tar.gz");
+            ArchiveService.ConvertArchiveFormat(encZip, convertedTar, password: "Pass1234!");
+            Assert.Equal(2, ArchiveService.ListEntries(convertedTar).Count(e => !e.IsDirectory));
+
+            // 5) .fvault VerifyIntegrity & ComputeEntryChecksum do not crash into TarReader
+            var vaultPath = Path.Combine(tempDir, "box.fvault");
+            ArchiveVaultCrypto.EncryptFileToVault(rawTar, vaultPath, "VaultPass!");
+            Assert.True(ArchiveService.VerifyIntegrity(vaultPath).IsValid);
+            Assert.True(ArchiveService.VerifyIntegrity(vaultPath, password: "VaultPass!").IsValid);
+            Assert.False(ArchiveService.VerifyIntegrity(vaultPath, password: "Wrong!").IsValid);
+            Assert.True(ArchiveService.ComputeEntryChecksum(vaultPath, "Encrypted Vault").SizeBytes > 0);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
+        }
+    }
 }

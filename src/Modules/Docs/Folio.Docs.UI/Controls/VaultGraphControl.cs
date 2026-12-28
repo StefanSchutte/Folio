@@ -77,7 +77,7 @@ public sealed class VaultGraphControl : Control
         if (g is null || g.Nodes.Count == 0)
         {
             var empty = new FormattedText("Open a Vault folder with Markdown notes & [[wikilinks]] to explore your Knowledge Graph.",
-                CultureInfo.CurrentCulture, FlowDirection.LeftToRight, new Typeface("Segoe UI"), 12.5,
+                CultureInfo.CurrentCulture, FlowDirection.LeftToRight, Typeface.Default, 12.5,
                 new SolidColorBrush(Color.FromRgb(148, 163, 184)))
             {
                 MaxTextWidth = Math.Max(200, Bounds.Width - 48),
@@ -102,7 +102,7 @@ public sealed class VaultGraphControl : Control
         var activeBrush = new SolidColorBrush(Color.FromRgb(251, 191, 36));
         var nodePen = new Pen(new SolidColorBrush(Color.FromRgb(248, 250, 252)), 1.4);
         var labelBrush = new SolidColorBrush(Color.FromRgb(226, 232, 240));
-        var tf = new Typeface("Segoe UI", FontStyle.Normal, FontWeight.Medium);
+        var tf = new Typeface(FontFamily.Default, FontStyle.Normal, FontWeight.Medium);
 
         foreach (var n in g.Nodes)
         {
@@ -116,7 +116,7 @@ public sealed class VaultGraphControl : Control
 
         var hint = new FormattedText(
             string.Create(CultureInfo.InvariantCulture, $"Zoom {Math.Round(_zoom * 100)}%  ·  Wheel to zoom  ·  Drag nodes or canvas  ·  Click node to open"),
-            CultureInfo.CurrentCulture, FlowDirection.LeftToRight, new Typeface("Segoe UI"), 10.5,
+            CultureInfo.CurrentCulture, FlowDirection.LeftToRight, Typeface.Default, 10.5,
             new SolidColorBrush(Color.FromRgb(148, 163, 184)));
         context.DrawText(hint, new Point(14, Bounds.Height - 24));
     }

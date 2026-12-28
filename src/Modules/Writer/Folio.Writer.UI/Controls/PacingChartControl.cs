@@ -87,7 +87,7 @@ public sealed class PacingChartControl : Control
         if (pts is null || pts.Count == 0)
         {
             var empty = new FormattedText("Run Prose Diagnostics to graph sentence pacing & rhythm.",
-                CultureInfo.CurrentCulture, FlowDirection.LeftToRight, new Typeface("Segoe UI"), 11.5,
+                CultureInfo.CurrentCulture, FlowDirection.LeftToRight, Typeface.Default, 11.5,
                 new SolidColorBrush(Color.FromRgb(148, 163, 184)));
             context.DrawText(empty, new Point(14, h / 2 - empty.Height / 2));
             return;
@@ -128,7 +128,7 @@ public sealed class PacingChartControl : Control
             : "Sentence Pacing (click any bar to jump to scene) · Teal ≤10 · Indigo 11–24 · Amber 25–34 · Red 35+";
 
         var legend = new FormattedText(statusStr,
-            CultureInfo.CurrentCulture, FlowDirection.LeftToRight, new Typeface("Segoe UI"), 9.5,
+            CultureInfo.CurrentCulture, FlowDirection.LeftToRight, Typeface.Default, 9.5,
             new SolidColorBrush(_hoveredIndex >= 0 ? Color.FromRgb(226, 232, 240) : Color.FromRgb(148, 163, 184)));
         context.DrawText(legend, new Point(padX, h - 15));
     }

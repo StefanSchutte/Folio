@@ -273,9 +273,11 @@ public partial class DocView : UserControl
             UpdatePaneColumns();
         else if (e.PropertyName == nameof(DocViewModel.IsTypewriterMode))
         {
-            var pad = ViewModel?.IsTypewriterMode == true ? new Thickness(20, 220, 20, 220) : new Thickness(20, 22);
+            var typewriter = ViewModel?.IsTypewriterMode == true;
+            var pad = typewriter ? new Thickness(20, 220, 20, 220) : new Thickness(20, 22);
             EditorBox.Padding = pad;
             EditorHighlightLayer.Padding = pad;
+            LineNumbersGutter.Padding = typewriter ? new Thickness(10, 220, 8, 220) : new Thickness(10, 22, 8, 22);
         }
     }
 

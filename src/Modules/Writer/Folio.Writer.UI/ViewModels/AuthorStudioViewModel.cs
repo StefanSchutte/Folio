@@ -223,9 +223,39 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
     public bool CanUndo => _session.CommandHistory.CanUndo;
     public bool CanRedo => _session.CommandHistory.CanRedo;
 
+    private string? _pendingProseBeforeJson;
+    private DispatcherTimer? _proseUndoTimer;
+
+    private void BeginPendingProseEdit()
+    {
+        if (_pendingProseBeforeJson is null)
+            _pendingProseBeforeJson = System.Text.Json.JsonSerializer.Serialize(Book);
+        if (_proseUndoTimer is null)
+        {
+            _proseUndoTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(900) };
+            _proseUndoTimer.Tick += (_, _) => FlushPendingProseUndo();
+        }
+        _proseUndoTimer.Stop();
+        _proseUndoTimer.Start();
+    }
+
+    private void FlushPendingProseUndo()
+    {
+        _proseUndoTimer?.Stop();
+        if (_pendingProseBeforeJson is null) return;
+        var before = _pendingProseBeforeJson;
+        _pendingProseBeforeJson = null;
+        _session.Book = Book;
+        var after = System.Text.Json.JsonSerializer.Serialize(Book);
+        _session.RecordBookSnapshotCommand("Edit Scene Prose", before, after);
+        OnPropertyChanged(nameof(CanUndo));
+        OnPropertyChanged(nameof(CanRedo));
+    }
+
     [RelayCommand]
     public void Undo()
     {
+        FlushPendingProseUndo();
         if (_session.Undo())
             StatusMessage = "Undid last Author Studio change";
     }
@@ -233,12 +263,14 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
     [RelayCommand]
     public void Redo()
     {
+        FlushPendingProseUndo();
         if (_session.Redo())
             StatusMessage = "Redid Author Studio change";
     }
 
     private void ExecuteBookMutation(string description, Action mutate)
     {
+        FlushPendingProseUndo();
         _session.Book = Book;
         _session.ExecuteBookSnapshotCommand(description, mutate);
         OnPropertyChanged(nameof(CanUndo));
@@ -566,6 +598,7 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
     partial void OnEditorTitleChanged(string value)
     {
         if (_syncing || SelectedNode is null) return;
+        BeginPendingProseEdit();
         SelectedNode.Title = value ?? string.Empty;
         RefreshCollections();
         NotifyBookChanged();
@@ -574,6 +607,7 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
     partial void OnEditorContentChanged(string value)
     {
         if (_syncing || SelectedNode is null) return;
+        BeginPendingProseEdit();
         if (IsScriveningsMode && _activeScriveningsScenes.Count > 0)
         {
             ApplyScriveningsEditBack(value ?? string.Empty);
@@ -618,19 +652,20 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
         }
     }
 
-    partial void OnEditorSynopsisChanged(string value) { if (!_syncing && SelectedNode is not null) { SelectedNode.Synopsis = value ?? string.Empty; NotifyBookChanged(); } }
-    partial void OnEditorPovChanged(string value) { if (!_syncing && SelectedNode is not null) { SelectedNode.PovCharacter = value ?? string.Empty; NotifyBookChanged(); } }
-    partial void OnEditorLocationChanged(string value) { if (!_syncing && SelectedNode is not null) { SelectedNode.Location = value ?? string.Empty; NotifyBookChanged(); } }
+    partial void OnEditorSynopsisChanged(string value) { if (!_syncing && SelectedNode is not null) { BeginPendingProseEdit(); SelectedNode.Synopsis = value ?? string.Empty; NotifyBookChanged(); } }
+    partial void OnEditorPovChanged(string value) { if (!_syncing && SelectedNode is not null) { BeginPendingProseEdit(); SelectedNode.PovCharacter = value ?? string.Empty; NotifyBookChanged(); } }
+    partial void OnEditorLocationChanged(string value) { if (!_syncing && SelectedNode is not null) { BeginPendingProseEdit(); SelectedNode.Location = value ?? string.Empty; NotifyBookChanged(); } }
     partial void OnEditorStoryDateChanged(string value)
     {
         if (_syncing || SelectedNode is null) return;
+        BeginPendingProseEdit();
         SelectedNode.StoryDate = value ?? string.Empty;
         TimelineWarnings.Clear();
         foreach (var w in Book.DetectTimelineConflicts()) TimelineWarnings.Add(w);
         OnPropertyChanged(nameof(HasTimelineWarnings));
         NotifyBookChanged();
     }
-    partial void OnEditorNotesChanged(string value) { if (!_syncing && SelectedNode is not null) { SelectedNode.Notes = value ?? string.Empty; NotifyBookChanged(); } }
+    partial void OnEditorNotesChanged(string value) { if (!_syncing && SelectedNode is not null) { BeginPendingProseEdit(); SelectedNode.Notes = value ?? string.Empty; NotifyBookChanged(); } }
     partial void OnEditorStatusChanged(string value)
     {
         if (_syncing || SelectedNode is null) return;
@@ -1329,12 +1364,6 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
     partial void OnSelectedProseCategoryChanged(string value) { if (!_syncing) ApplyProseCategoryFilter(); }
 
     [RelayCommand]
-    public void SetProseCategory(string? cat)
-    {
-        if (!string.IsNullOrWhiteSpace(cat)) SelectedProseCategory = cat;
-    }
-
-    [RelayCommand]
     public void RunProseAnalysis()
     {
         ProseDiagnosticsReport report;
@@ -1508,6 +1537,7 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
 
     public void Dispose()
     {
+        _proseUndoTimer?.Stop();
         _sprintTimer.Stop();
         _sprintTimer.Tick -= OnSprintTick;
         _session.BookReplaced -= OnSessionBookReplaced;

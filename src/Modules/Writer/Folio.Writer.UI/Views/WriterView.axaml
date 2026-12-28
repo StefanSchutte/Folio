@@ -730,6 +730,7 @@
                                     Padding="2,1" />
                                 <TextBox IsVisible="{Binding ShowPlainEditor}"
                                          Classes="writer-block"
+                                         AcceptsTab="True"
                                          Text="{Binding DisplayEditorText}"
                                          IsReadOnly="{Binding #RootWriter.((vm:WriterViewModel)DataContext).IsReadOnlyProtected}"
                                          Watermark="{Binding Watermark}"

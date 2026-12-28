@@ -243,7 +243,13 @@ public partial class SlidesView : UserControl
 
         if (secondary is not null)
         {
+            presenter.WindowStartupLocation = WindowStartupLocation.Manual;
             presenter.Position = secondary.Bounds.Position;
+            presenter.Opened += (_, _) =>
+            {
+                presenter.Position = secondary.Bounds.Position;
+                presenter.WindowState = WindowState.FullScreen;
+            };
             presenter.Show();
             var console = new PresenterConsoleWindow(presenter);
             if (primary is not null)
@@ -263,6 +269,7 @@ public partial class SlidesView : UserControl
         }
         else
         {
+            presenter.Opened += (_, _) => presenter.WindowState = WindowState.FullScreen;
             presenter.Show();
         }
     }

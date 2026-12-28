@@ -303,14 +303,56 @@ public static class ArchiveVaultCrypto
         zip.Comment = comment ?? string.Empty;
     }
 
-    public static IReadOnlyList<ArchiveDuplicateGroup> FindDuplicateEntries(string archivePath)
+    public static bool VerifyVaultHeader(string vaultPath, string? password = null)
+    {
+        if (!File.Exists(vaultPath)) return false;
+        using var fs = File.OpenRead(vaultPath);
+        if (fs.Length < 8 + SaltLen + NonceLen + TagLen) return false;
+        var magic = new byte[8];
+        if (ReadExactOrEof(fs, magic) < 8) return false;
+        var isV1 = magic.AsSpan().SequenceEqual(MagicV1);
+        var isV2 = magic.AsSpan().SequenceEqual(MagicV2);
+        if (!isV1 && !isV2) return false;
+
+        if (!string.IsNullOrEmpty(password))
+        {
+            var tmpOut = Path.Combine(Path.GetTempPath(), $"folio_vault_verify_{Guid.NewGuid():N}.tmp");
+            try
+            {
+                DecryptVaultToFile(vaultPath, tmpOut, password);
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+            finally
+            {
+                if (File.Exists(tmpOut)) { try { File.Delete(tmpOut); } catch { /* ignore */ } }
+            }
+        }
+        return true;
+    }
+
+    public static IReadOnlyList<ArchiveDuplicateGroup> FindDuplicateEntries(string archivePath, string? password = null)
     {
         var kind = ArchiveService.DetectKind(archivePath);
-        if (kind is Models.ArchiveKind.Gzip or Models.ArchiveKind.Vault)
+        if (kind is Models.ArchiveKind.Gzip or Models.ArchiveKind.Vault or Models.ArchiveKind.Zstd)
             return [];
 
         var byHash = new Dictionary<string, (long Size, List<string> Paths)>(StringComparer.Ordinal);
         var buf = new byte[32768];
+
+        void HashBytesAndRecord(string fullName, byte[] data)
+        {
+            var hex = Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant();
+            if (!byHash.TryGetValue(hex, out var bucket))
+            {
+                bucket = (data.Length, []);
+                byHash[hex] = bucket;
+            }
+            bucket.Paths.Add(fullName);
+        }
 
         void HashAndRecord(string fullName, Stream? stream)
         {
@@ -332,7 +374,24 @@ public static class ArchiveVaultCrypto
             bucket.Paths.Add(fullName);
         }
 
-        if (kind == Models.ArchiveKind.Zip)
+        if (kind == Models.ArchiveKind.Zip && EncryptedZipCodec.IsEncryptedZip(archivePath))
+        {
+            EncryptedZipCodec.ForEachFileEntry(archivePath, password ?? string.Empty, (norm, readBytes) =>
+            {
+                try { HashBytesAndRecord(norm, readBytes()); }
+                catch { /* skip unreadable */ }
+            });
+        }
+        else if (kind is Models.ArchiveKind.SevenZip or Models.ArchiveKind.Rar or Models.ArchiveKind.TarZstd)
+        {
+            ExtendedArchiveFormats.ForEachEntry(archivePath, kind, (norm, isDir, readBytes) =>
+            {
+                if (isDir) return;
+                try { HashBytesAndRecord(norm, readBytes()); }
+                catch { /* skip unreadable */ }
+            });
+        }
+        else if (kind == Models.ArchiveKind.Zip)
         {
             using var zip = ZipFile.OpenRead(archivePath);
             foreach (var e in zip.Entries)

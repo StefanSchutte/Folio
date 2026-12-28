@@ -92,6 +92,14 @@ public sealed partial class DocViewModel : ObservableObject, ISessionCommandCont
     [ObservableProperty]
     private string? _activeTagFilter;
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasPendingDeleteFile))]
+    [NotifyPropertyChangedFor(nameof(PendingDeleteLabel))]
+    private VaultFileItem? _pendingDeleteFile;
+
+    public bool HasPendingDeleteFile => PendingDeleteFile is not null;
+    public string PendingDeleteLabel => PendingDeleteFile is not null ? $"Delete \"{PendingDeleteFile.Name}\"?" : string.Empty;
+
     private string? _vaultFolderPath;
     private List<VaultFileItem> _allVaultFiles = [];
 
@@ -275,6 +283,8 @@ public sealed partial class DocViewModel : ObservableObject, ISessionCommandCont
         OnPropertyChanged(nameof(HasActiveTagFilter));
         OnPropertyChanged(nameof(BaseDirectory));
         RefreshBacklinks();
+        if (IsGraphOpen)
+            VaultGraph = VaultGraphService.BuildGraph(folderPath);
     }
 
     private void ApplyVaultFilter()
@@ -347,8 +357,17 @@ public sealed partial class DocViewModel : ObservableObject, ISessionCommandCont
     }
 
     [RelayCommand]
-    public void DeleteVaultFile(VaultFileItem? item)
+    public void RequestDeleteVaultFile(VaultFileItem? item)
     {
+        if (item is null || string.IsNullOrWhiteSpace(item.FullPath) || !File.Exists(item.FullPath)) return;
+        PendingDeleteFile = item;
+    }
+
+    [RelayCommand]
+    public void ConfirmDeleteVaultFile()
+    {
+        var item = PendingDeleteFile;
+        PendingDeleteFile = null;
         if (item is null || string.IsNullOrWhiteSpace(item.FullPath) || !File.Exists(item.FullPath)) return;
         try
         {
@@ -358,6 +377,12 @@ public sealed partial class DocViewModel : ObservableObject, ISessionCommandCont
         }
         catch { /* ignore locked file */ }
     }
+
+    [RelayCommand]
+    public void CancelDeleteVaultFile() => PendingDeleteFile = null;
+
+    [RelayCommand]
+    public void DeleteVaultFile(VaultFileItem? item) => RequestDeleteVaultFile(item);
 
     [RelayCommand]
     public async Task OpenVaultFileAsync(VaultFileItem? item)

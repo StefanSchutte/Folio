@@ -38,10 +38,34 @@ public static class MyersDiff
 
         string[] left = rawLeft;
         string[] right = rawRight;
+        int[]? leftOrigLines = null;
+        int[]? rightOrigLines = null;
         if (opts.IgnoreBlankLines)
         {
-            left = rawLeft.Where(l => !string.IsNullOrWhiteSpace(l)).ToArray();
-            right = rawRight.Where(l => !string.IsNullOrWhiteSpace(l)).ToArray();
+            var leftFiltered = new List<string>(rawLeft.Length);
+            var leftMap = new List<int>(rawLeft.Length);
+            for (var i = 0; i < rawLeft.Length; i++)
+            {
+                if (!string.IsNullOrWhiteSpace(rawLeft[i]))
+                {
+                    leftFiltered.Add(rawLeft[i]);
+                    leftMap.Add(i + 1);
+                }
+            }
+            var rightFiltered = new List<string>(rawRight.Length);
+            var rightMap = new List<int>(rawRight.Length);
+            for (var i = 0; i < rawRight.Length; i++)
+            {
+                if (!string.IsNullOrWhiteSpace(rawRight[i]))
+                {
+                    rightFiltered.Add(rawRight[i]);
+                    rightMap.Add(i + 1);
+                }
+            }
+            left = leftFiltered.ToArray();
+            right = rightFiltered.ToArray();
+            leftOrigLines = leftMap.ToArray();
+            rightOrigLines = rightMap.ToArray();
         }
 
         var normLeft = NormalizeAll(left, opts);
@@ -92,6 +116,19 @@ public static class MyersDiff
             var li = n - suffix + i;
             var ri = m - suffix + i;
             unified.Add(new(DiffLineKind.Unchanged, li + 1, ri + 1, left[li], right[ri]));
+        }
+
+        if (leftOrigLines is not null && rightOrigLines is not null)
+        {
+            for (var k = 0; k < unified.Count; k++)
+            {
+                var u = unified[k];
+                unified[k] = u with
+                {
+                    LeftLine = u.LeftLine.HasValue ? leftOrigLines[u.LeftLine.Value - 1] : null,
+                    RightLine = u.RightLine.HasValue ? rightOrigLines[u.RightLine.Value - 1] : null
+                };
+            }
         }
 
         return BuildResult(unified, opts);

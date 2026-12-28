@@ -382,10 +382,18 @@ public partial class WriterView : UserControl
 
         if (e.Key == Key.Tab)
         {
-            ViewModel.SelectBlock(block);
-            if (e.KeyModifiers.HasFlag(KeyModifiers.Shift)) ViewModel.IndentDecrease();
-            else ViewModel.IndentIncrease();
-            e.Handled = true;
+            // Shift+Tab always outdents; Tab indents list items or at column 0 when no custom tab stops exist.
+            // Otherwise let AcceptsTab="True" insert a real '\t' character to align with ruler tab stops!
+            var shouldIndentBlock = block.IsListItem
+                || e.KeyModifiers.HasFlag(KeyModifiers.Shift)
+                || (tb.CaretIndex == 0 && block.TabStopsPt.Count == 0);
+            if (shouldIndentBlock)
+            {
+                ViewModel.SelectBlock(block);
+                if (e.KeyModifiers.HasFlag(KeyModifiers.Shift)) ViewModel.IndentDecrease();
+                else ViewModel.IndentIncrease();
+                e.Handled = true;
+            }
             return;
         }
 

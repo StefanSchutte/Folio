@@ -393,9 +393,14 @@
                       <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="vm:PdfFormFieldItem">
                           <StackPanel Spacing="3" Margin="0,0,0,8">
-                            <TextBlock Text="{Binding Name}" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource FolioTextSecondary}" />
+                            <Grid ColumnDefinitions="*,Auto">
+                              <TextBlock Grid.Column="0" Text="{Binding Name}" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource FolioTextSecondary}" TextTrimming="CharacterEllipsis" />
+                              <TextBlock Grid.Column="1" Text="{Binding KindBadge}" FontSize="9" Foreground="{DynamicResource FolioTextMuted}" VerticalAlignment="Center" />
+                            </Grid>
                             <TextBox IsVisible="{Binding IsTextField}" Classes="compact" Text="{Binding Value}" HorizontalContentAlignment="Left" />
                             <CheckBox IsVisible="{Binding IsCheckBox}" IsChecked="{Binding IsChecked}" Content="Checked" FontSize="11.5" />
+                            <ComboBox IsVisible="{Binding IsChoiceField}" ItemsSource="{Binding Options}" SelectedItem="{Binding Value}" HorizontalAlignment="Stretch" FontSize="11" />
+                            <TextBox IsVisible="{Binding IsSignatureField}" Classes="compact" Text="{Binding Value}" Watermark="Signer name / use Sign tool…" HorizontalContentAlignment="Left" />
                           </StackPanel>
                         </DataTemplate>
                       </ItemsControl.ItemTemplate>
@@ -619,39 +624,73 @@
             </Panel>
           </Grid>
 
-          <!-- Annotations / Notes Summary List -->
-          <Grid Grid.Row="2" IsVisible="{Binding ShowNotesTab}" Margin="8">
-            <TextBlock Text="No annotations on this document yet."
-                       IsVisible="{Binding NoAnnotationItems}"
-                       FontSize="11.5" TextWrapping="Wrap" Margin="8,16"
-                       Foreground="{DynamicResource FolioTextMuted}" />
-            <ScrollViewer IsVisible="{Binding HasAnnotationItems}" VerticalScrollBarVisibility="Auto">
-              <ItemsControl ItemsSource="{Binding AnnotationItems}">
-                <ItemsControl.ItemTemplate>
-                  <DataTemplate x:DataType="vm:PdfAnnotationSummaryItem">
-                    <Border Background="{DynamicResource FolioChromeBg}" BorderBrush="{DynamicResource FolioBorderSubtleBrush}"
-                            BorderThickness="1" CornerRadius="6" Padding="7,5" Margin="0,0,0,6">
-                      <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
-                        <Button Grid.Row="0" Grid.RowSpan="2" Grid.Column="0" Classes="toolbar" Padding="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
-                                Click="OnAnnotationItemClicked" Tag="{Binding}">
-                          <StackPanel Spacing="2">
-                            <StackPanel Orientation="Horizontal" Spacing="5">
-                              <TextBlock Text="{Binding KindLabel}" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource FolioAccentBrush}" />
-                              <TextBlock Text="{Binding PageNumber, StringFormat='p.{0}'}" FontSize="10" Foreground="{DynamicResource FolioTextMuted}" />
+          <!-- Annotations / Notes Summary List + Sticky Note Thread Inspector -->
+          <Grid Grid.Row="2" IsVisible="{Binding ShowNotesTab}" RowDefinitions="*,Auto" Margin="8" RowSpacing="8">
+            <Panel Grid.Row="0">
+              <TextBlock Text="No annotations on this document yet."
+                         IsVisible="{Binding NoAnnotationItems}"
+                         FontSize="11.5" TextWrapping="Wrap" Margin="8,16"
+                         Foreground="{DynamicResource FolioTextMuted}" />
+              <ScrollViewer IsVisible="{Binding HasAnnotationItems}" VerticalScrollBarVisibility="Auto">
+                <ItemsControl ItemsSource="{Binding AnnotationItems}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:PdfAnnotationSummaryItem">
+                      <Border Background="{DynamicResource FolioChromeBg}" BorderBrush="{DynamicResource FolioBorderSubtleBrush}"
+                              BorderThickness="1" CornerRadius="6" Padding="7,5" Margin="0,0,0,6">
+                        <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
+                          <Button Grid.Row="0" Grid.RowSpan="2" Grid.Column="0" Classes="toolbar" Padding="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                                  Click="OnAnnotationItemClicked" Tag="{Binding}">
+                            <StackPanel Spacing="2">
+                              <StackPanel Orientation="Horizontal" Spacing="5">
+                                <TextBlock Text="{Binding KindLabel}" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource FolioAccentBrush}" />
+                                <TextBlock Text="{Binding PageNumber, StringFormat='p.{0}'}" FontSize="10" Foreground="{DynamicResource FolioTextMuted}" />
+                              </StackPanel>
+                              <TextBlock Text="{Binding DetailText}" FontSize="11" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource FolioTextPrimary}" />
                             </StackPanel>
-                            <TextBlock Text="{Binding DetailText}" FontSize="11" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource FolioTextPrimary}" />
+                          </Button>
+                          <Button Grid.Row="0" Grid.Column="1" Classes="toolbar danger" Width="20" Height="20" MinHeight="20" Padding="0"
+                                  ToolTip.Tip="Remove annotation" Click="OnDeleteAnnotationItemClicked" Tag="{Binding}">
+                            <uiControls:FolioIcon Data="{StaticResource IconClose}" Size="10" />
+                          </Button>
+                        </Grid>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
+            </Panel>
+
+            <!-- Selected Sticky Note Thread Editor & Replies -->
+            <Border Grid.Row="1" IsVisible="{Binding IsSelectedStickyNote}"
+                    Background="{DynamicResource FolioChromeBg}" BorderBrush="{DynamicResource FolioAccentBrush}"
+                    BorderThickness="1" CornerRadius="6" Padding="8">
+              <StackPanel Spacing="6">
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBlock Grid.Column="0" Text="{Binding SelectedStickyNoteAuthor, StringFormat='NOTE · {0}'}" FontSize="9.5" FontWeight="Bold" Foreground="{DynamicResource FolioAccentBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                  <Button Grid.Column="1" Classes="toolbar" Command="{Binding ToggleSelectedStickyNoteResolvedCommand}" Content="{Binding ResolveStickyButtonText}" FontSize="9.5" MinHeight="20" Padding="5,1" />
+                </Grid>
+                <TextBox Classes="compact" Text="{Binding SelectedStickyNoteText}" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="62" FontSize="11" Watermark="Edit sticky note…" HorizontalContentAlignment="Left" />
+                <Button Classes="toolbar" Command="{Binding SaveSelectedStickyNoteTextCommand}" Content="Save Note Text" FontSize="10" MinHeight="22" HorizontalAlignment="Stretch" />
+                <ScrollViewer MaxHeight="90" VerticalScrollBarVisibility="Auto">
+                  <ItemsControl ItemsSource="{Binding SelectedStickyReplies}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="models:StickyNoteReply">
+                        <Border Background="{DynamicResource FolioSurfaceBg}" CornerRadius="4" Padding="5,3" Margin="0,0,0,4">
+                          <StackPanel Spacing="1">
+                            <TextBlock Text="{Binding Author}" FontSize="9" FontWeight="Bold" Foreground="{DynamicResource FolioTextMuted}" />
+                            <TextBlock Text="{Binding Text}" FontSize="10.5" TextWrapping="Wrap" Foreground="{DynamicResource FolioTextPrimary}" />
                           </StackPanel>
-                        </Button>
-                        <Button Grid.Row="0" Grid.Column="1" Classes="toolbar danger" Width="20" Height="20" MinHeight="20" Padding="0"
-                                ToolTip.Tip="Remove annotation" Click="OnDeleteAnnotationItemClicked" Tag="{Binding}">
-                          <uiControls:FolioIcon Data="{StaticResource IconClose}" Size="10" />
-                        </Button>
-                      </Grid>
-                    </Border>
-                  </DataTemplate>
-                </ItemsControl.ItemTemplate>
-              </ItemsControl>
-            </ScrollViewer>
+                        </Border>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </ScrollViewer>
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
+                  <TextBox Grid.Column="0" Classes="compact" Text="{Binding StickyReplyInput}" FontSize="10.5" Watermark="Add reply…" HorizontalContentAlignment="Left" />
+                  <Button Grid.Column="1" Classes="primary" Command="{Binding ReplyToSelectedStickyNoteCommand}" Content="Send" FontSize="10" MinHeight="24" Padding="6,2" />
+                </Grid>
+              </StackPanel>
+            </Border>
           </Grid>
 
           <Border Grid.Row="3" Background="{DynamicResource FolioBorderSubtleBrush}" />

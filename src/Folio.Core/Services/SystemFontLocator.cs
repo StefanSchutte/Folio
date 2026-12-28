@@ -20,6 +20,7 @@ public static class SystemFontLocator
 
     private static readonly ConcurrentDictionary<string, byte[]> ByteCache = new(StringComparer.Ordinal);
     private static readonly Lazy<List<string>> LinuxFontIndex = new(ScanLinuxFonts);
+    private static readonly Lazy<List<string>> MacFontIndex = new(ScanMacFonts);
 
     private static readonly string[] WindowsSansRegular = ["segoeui.ttf", "arial.ttf", "calibri.ttf", "tahoma.ttf"];
     private static readonly string[] WindowsSansBold = ["segoeuib.ttf", "arialbd.ttf", "calibrib.ttf", "tahomabd.ttf"];
@@ -225,12 +226,58 @@ public static class SystemFontLocator
         if (exactVariantOnly)
             return null;
 
+        // Fall back to regular weight of the requested family first (preserving Serif/Mono on macOS)
+        var familyFallback = family switch
+        {
+            FolioFontFamily.Serif => MacSerifRegular,
+            FolioFontFamily.Mono => MacMonoRegular,
+            _ => MacSansRegular
+        };
+        foreach (var path in familyFallback)
+        {
+            if (File.Exists(path))
+                return path;
+        }
+
         foreach (var path in MacSansRegular)
         {
             if (File.Exists(path))
                 return path;
         }
-        return null;
+
+        // Dynamic scan of macOS Supplemental / Library / User font directories
+        var scanned = MacFontIndex.Value;
+        return scanned.Count > 0 ? scanned[0] : null;
+    }
+
+    private static List<string> ScanMacFonts()
+    {
+        var results = new List<string>();
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var roots = new List<string>
+        {
+            "/System/Library/Fonts/Supplemental",
+            "/Library/Fonts",
+            "/System/Library/Fonts"
+        };
+        if (!string.IsNullOrEmpty(home))
+            roots.Add(Path.Combine(home, "Library", "Fonts"));
+
+        foreach (var root in roots)
+        {
+            if (!Directory.Exists(root)) continue;
+            try
+            {
+                results.AddRange(Directory.EnumerateFiles(root, "*.ttf", new EnumerationOptions
+                {
+                    RecurseSubdirectories = true,
+                    IgnoreInaccessible = true
+                }));
+            }
+            catch { /* ignore inaccessible font dirs */ }
+        }
+        results.Sort(StringComparer.Ordinal);
+        return results;
     }
 
     private static string? FindLinuxFont(FolioFontFamily family, bool bold, bool italic, bool exactVariantOnly)

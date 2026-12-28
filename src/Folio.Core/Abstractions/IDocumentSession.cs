@@ -29,6 +29,14 @@ public interface IDocumentSession : IAsyncDisposable
     Task SaveAsAsync(string destinationPath, CancellationToken cancellationToken = default);
     Task<PrintableDocument?> PrepareForPrintAsync(CancellationToken cancellationToken = default)
         => Task.FromResult<PrintableDocument?>(null);
+
+    /// <summary>
+    /// Writes a crash-recovery snapshot of dirty in-memory state to <paramref name="snapshotPath"/>
+    /// without mutating <see cref="FilePath"/>, <see cref="Title"/>, or <see cref="IsDirty"/>.
+    /// </summary>
+    Task<bool> TryWriteRecoverySnapshotAsync(string snapshotPath, CancellationToken cancellationToken = default)
+        => Task.FromResult(false);
+
     bool Undo() => CommandHistory.Undo();
     bool Redo() => CommandHistory.Redo();
 }

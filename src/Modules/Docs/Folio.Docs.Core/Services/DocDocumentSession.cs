@@ -200,6 +200,15 @@ public sealed class DocDocumentSession : IDocumentSession
     public Task ExportDocxAsync(string destinationPath, CancellationToken cancellationToken = default)
         => Task.Run(() => DocToDocxConverter.ExportMarkdownToDocx(_content, Path.GetFileNameWithoutExtension(Title), destinationPath, cancellationToken), cancellationToken);
 
+    public async Task<bool> TryWriteRecoverySnapshotAsync(string snapshotPath, CancellationToken cancellationToken = default)
+    {
+        var snapshot = _content;
+        var dir = Path.GetDirectoryName(snapshotPath);
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+        await File.WriteAllTextAsync(snapshotPath, snapshot, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), cancellationToken);
+        return true;
+    }
+
     public async Task<PrintableDocument?> PrepareForPrintAsync(CancellationToken cancellationToken = default)
     {
         var tempPdf = Path.Combine(Path.GetTempPath(), $"folio_print_{Guid.NewGuid():N}.pdf");

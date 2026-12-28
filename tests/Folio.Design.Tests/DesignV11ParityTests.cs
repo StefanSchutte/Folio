@@ -102,4 +102,54 @@ public sealed class DesignV11ParityTests
         var png = DesignSerializer.RenderPageToPng(page, scale: 1.0);
         Assert.True(png.Length > 200);
     }
+
+    [Fact]
+    public void V12Fixes_MermaidSubgraphsDoNotOverlap_BooleanSubtractPreservesHoles_FlipAndSingleBoxShadow()
+    {
+        // 1. Mermaid subgraph layout must arrange child nodes without stacking at (0,0)
+        const string mermaid = """
+            flowchart LR
+              subgraph Backend
+                API[API Gateway] --> DB[(Postgres)]
+              end
+              Client([Web Client]) --> API
+            """;
+        var page = MermaidDiagramImporter.ParseToPage(mermaid);
+        var api = page.Nodes.Single(n => n.Text.Contains("API", StringComparison.Ordinal));
+        var db = page.Nodes.Single(n => n.Text.Contains("Postgres", StringComparison.Ordinal));
+        var client = page.Nodes.Single(n => n.Text.Contains("Web Client", StringComparison.Ordinal));
+        var frame = page.Nodes.Single(n => n.IsFrame);
+
+        Assert.True(db.X > api.X + api.Width * 0.5, $"Expected DB ({db.X}) to lie right of API ({api.X}) inside subgraph");
+        Assert.True(api.X >= frame.X && api.X + api.Width <= frame.X + frame.Width);
+        Assert.True(db.X >= frame.X && db.X + db.Width <= frame.X + frame.Width);
+        Assert.True(frame.X > client.X + client.Width * 0.5, $"Expected subgraph frame ({frame.X}) right of Client ({client.X})");
+
+        // 2. Boolean Subtract concentric hole preserves inner contour (IsSubPathStart + fill-rule="evenodd")
+        var outer = new DesignNode { Name = "Outer", Kind = DesignNodeKind.Rectangle, X = 0, Y = 0, Width = 160, Height = 160 };
+        var inner = new DesignNode { Name = "Inner", Kind = DesignNodeKind.Rectangle, X = 40, Y = 40, Width = 80, Height = 80 };
+        var donut = DesignVectorEngine.PerformBooleanOp([outer, inner], VectorBooleanOp.Subtract);
+        Assert.NotNull(donut);
+        Assert.Contains(donut.BezierAnchors, a => a.IsSubPathStart);
+        var donutSvg = DesignSerializer.ExportSvg(new DesignPage { Nodes = [donut] });
+        Assert.Contains("fill-rule=\"evenodd\"", donutSvg, StringComparison.Ordinal);
+
+        // 3. Flip H/V mirrors BezierAnchors and their tangent handles
+        var pathNode = new DesignNode
+        {
+            Kind = DesignNodeKind.Path,
+            Width = 100,
+            Height = 80,
+            BezierAnchors = [new BezierAnchor(10, 20, -5, 4, 8, -3), new BezierAnchor(90, 60, -6, 2, 0, 0)]
+        };
+        DesignVectorEngine.FlipNodeGeometry(pathNode, horizontal: true);
+        Assert.Equal(90, pathNode.BezierAnchors[0].X);
+        Assert.Equal(5, pathNode.BezierAnchors[0].InDx);
+        Assert.Equal(-8, pathNode.BezierAnchors[0].OutDx);
+
+        // 4. Dev Mode CSS emits exactly ONE box-shadow declaration
+        var shadowed = new DesignNode { Name = "Card", HasShadow = true, ShadowOffsetX = 2, ShadowOffsetY = 6, ShadowBlur = 12, ShadowColorHex = "#55000000" };
+        var css = DesignCssGenerator.GenerateCss(shadowed);
+        Assert.Equal(1, css.Split("box-shadow:", StringSplitOptions.None).Length - 1);
+    }
 }

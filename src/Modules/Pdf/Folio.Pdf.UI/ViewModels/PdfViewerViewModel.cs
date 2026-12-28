@@ -33,15 +33,22 @@ public sealed partial class PdfFormFieldItem : ObservableObject
     public PdfFormFieldItem(PdfFormFieldInfo info, Action<string, string, bool> onChanged)
     {
         Name = info.Name;
-        IsCheckBox = info.IsCheckBox;
+        Kind = info.Kind;
+        IsCheckBox = info.IsCheckBox || info.Kind == PdfFormFieldKind.CheckBox;
+        Options = info.Options ?? [];
         _value = info.Value;
         _isChecked = info.IsChecked;
         _onChanged = onChanged;
     }
 
     public string Name { get; }
+    public PdfFormFieldKind Kind { get; }
+    public IReadOnlyList<string> Options { get; }
     public bool IsCheckBox { get; }
-    public bool IsTextField => !IsCheckBox;
+    public bool IsChoiceField => Kind is PdfFormFieldKind.Dropdown or PdfFormFieldKind.RadioGroup && Options.Count > 0;
+    public bool IsSignatureField => Kind == PdfFormFieldKind.Signature;
+    public bool IsTextField => !IsCheckBox && !IsChoiceField && !IsSignatureField;
+    public string KindBadge => Kind.ToString().ToUpperInvariant();
 
     partial void OnValueChanged(string value) => _onChanged(Name, value ?? string.Empty, IsChecked);
     partial void OnIsCheckedChanged(bool value) => _onChanged(Name, Value ?? string.Empty, value);
@@ -285,6 +292,21 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
 
     [ObservableProperty]
     private string _stickyReplyInput = string.Empty;
+
+    [ObservableProperty]
+    private string _selectedStickyNoteText = string.Empty;
+
+    [ObservableProperty]
+    private string _selectedStickyNoteAuthor = string.Empty;
+
+    [ObservableProperty]
+    private bool _selectedStickyNoteResolved;
+
+    [ObservableProperty]
+    private bool _isSelectedStickyNote;
+
+    public ObservableCollection<StickyNoteReply> SelectedStickyReplies { get; } = [];
+    public string ResolveStickyButtonText => SelectedStickyNoteResolved ? "Reopen" : "Resolve ✓";
 
     public static IReadOnlyList<string> FormFieldKindOptions { get; } = ["Text", "CheckBox", "RadioGroup", "Dropdown", "Signature"];
 
@@ -1027,6 +1049,12 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
     public void OnAnnotationCreated(string pageId, PdfAnnotation annotation)
     {
         _session.AddAnnotation(pageId, annotation);
+        if (annotation is StickyNoteAnnotation)
+        {
+            OnAnnotationSelected(pageId, annotation);
+            ShowNotes();
+            IsThumbnailRailVisible = true;
+        }
     }
 
     public void OnAnnotationSelected(string pageId, PdfAnnotation? annotation)
@@ -1035,6 +1063,35 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
         _selectedAnnotation = annotation;
         SelectedAnnotationId = annotation?.Id;
         OnPropertyChanged(nameof(HasSelectedAnnotation));
+        RefreshSelectedStickyState();
+    }
+
+    private void RefreshSelectedStickyState()
+    {
+        SelectedStickyReplies.Clear();
+        if (_selectedAnnotationPageId is not null && _selectedAnnotation is StickyNoteAnnotation sn)
+        {
+            // Re-fetch latest instance from page model in case it was edited
+            var page = _session.Model.Pages.FirstOrDefault(p => p.Id == _selectedAnnotationPageId);
+            var latest = page?.Annotations.OfType<StickyNoteAnnotation>().FirstOrDefault(a => a.Id == sn.Id) ?? sn;
+            _selectedAnnotation = latest;
+            IsSelectedStickyNote = true;
+            SelectedStickyNoteText = latest.Text;
+            SelectedStickyNoteAuthor = latest.Author;
+            SelectedStickyNoteResolved = latest.IsResolved;
+            if (latest.Replies is not null)
+            {
+                foreach (var r in latest.Replies) SelectedStickyReplies.Add(r);
+            }
+        }
+        else
+        {
+            IsSelectedStickyNote = false;
+            SelectedStickyNoteText = string.Empty;
+            SelectedStickyNoteAuthor = string.Empty;
+            SelectedStickyNoteResolved = false;
+        }
+        OnPropertyChanged(nameof(ResolveStickyButtonText));
     }
 
     public void OnAnnotationMoved(string pageId, string annotationId, double dx, double dy)
@@ -1229,6 +1286,7 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
         _selectedAnnotation = null;
         SelectedAnnotationId = null;
         OnPropertyChanged(nameof(HasSelectedAnnotation));
+        RefreshSelectedStickyState();
     }
 
     private async Task RunSearchAsync(string query)
@@ -1652,24 +1710,52 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
             _session.ReorderPage(page.LogicalIndex, target);
     }
 
+    [RelayCommand]
+    public void SaveSelectedStickyNoteText()
+    {
+        if (_selectedAnnotationPageId is null || _selectedAnnotation is not StickyNoteAnnotation sn || string.IsNullOrWhiteSpace(SelectedStickyNoteText))
+            return;
+        _session.UpdateStickyNoteText(_selectedAnnotationPageId, sn.Id, SelectedStickyNoteText);
+        RefreshSelectedStickyState();
+        SyncAnnotationItems();
+        TelemetryText = "Updated sticky note text";
+    }
+
+    [RelayCommand]
     public void ReplyToSelectedStickyNote()
     {
         if (_selectedAnnotationPageId is null || _selectedAnnotation is not StickyNoteAnnotation sn || string.IsNullOrWhiteSpace(StickyReplyInput))
             return;
         _session.AddStickyNoteReply(_selectedAnnotationPageId, sn.Id, StickyReplyInput);
         StickyReplyInput = string.Empty;
+        RefreshSelectedStickyState();
+        SyncAnnotationItems();
         TelemetryText = "Added reply to sticky note thread";
+    }
+
+    [RelayCommand]
+    public void ToggleSelectedStickyNoteResolved()
+    {
+        if (_selectedAnnotationPageId is null || _selectedAnnotation is not StickyNoteAnnotation sn)
+            return;
+        _session.ToggleStickyNoteResolved(_selectedAnnotationPageId, sn.Id);
+        RefreshSelectedStickyState();
+        SyncAnnotationItems();
+        TelemetryText = SelectedStickyNoteResolved ? "Marked sticky note resolved" : "Reopened sticky note";
     }
 
     public void ToggleStickyNoteResolved(PdfAnnotationSummaryItem item)
     {
         if (item.Annotation is StickyNoteAnnotation sn)
+        {
             _session.ToggleStickyNoteResolved(item.PageId, sn.Id);
+            RefreshSelectedStickyState();
+            SyncAnnotationItems();
+        }
     }
 
     public async Task OnFormFieldDrawnAsync(string pageId, NormalizedRect rect)
     {
-        if (!File.Exists(_session.Model.FilePath)) return;
         var pageIdx = _session.Model.Pages.FindIndex(p => string.Equals(p.Id, pageId, StringComparison.Ordinal));
         if (pageIdx < 0) return;
 
@@ -1683,11 +1769,19 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
         var dest = await _fileDialogService.ShowSaveFileAsync($"{baseName}_form.pdf", ".pdf");
         if (string.IsNullOrWhiteSpace(dest)) return;
 
-        await Task.Run(() => PdfProTools.AddInteractiveFormFields(
-            _session.Model.FilePath,
-            dest,
-            [new PdfNewFormFieldSpec(pageIdx, name, kind == PdfFormFieldKind.CheckBox, rect, string.Empty, kind, opts)],
-            _session.Model.OpenPassword));
+        var (workPdf, workPwd, deleteTemp) = await _session.PrepareWorkingPdfAsync();
+        try
+        {
+            await Task.Run(() => PdfProTools.AddInteractiveFormFields(
+                workPdf,
+                dest,
+                [new PdfNewFormFieldSpec(pageIdx, name, kind == PdfFormFieldKind.CheckBox, rect, string.Empty, kind, opts)],
+                workPwd));
+        }
+        finally
+        {
+            if (deleteTemp && File.Exists(workPdf)) { try { File.Delete(workPdf); } catch { /* ignore */ } }
+        }
 
         ActiveTool = PdfEditTool.Select;
         TelemetryText = $"Placed {kind} field '{name}' → {Path.GetFileName(dest)}";
@@ -1765,7 +1859,7 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
     public void RunPreflightAudit()
     {
         if (!File.Exists(_session.Model.FilePath)) return;
-        var report = PdfProTools.RunPreflight(_session.Model.FilePath);
+        var report = PdfProTools.RunPreflight(_session.Model.FilePath, _session.Model.OpenPassword);
         PreflightChecks.Clear();
         foreach (var check in report.Checks) PreflightChecks.Add(check);
         PreflightSummary = $"{report.FileName} · {FormatBytes(report.FileSizeBytes)} · {report.SummaryText}";
@@ -1807,9 +1901,18 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
 
         var fieldName = isCheck ? $"CheckBox_{CurrentPage}" : $"TextField_{CurrentPage}";
         var rect = isCheck ? new NormalizedRect(0.12, 0.22, 0.04, 0.03) : new NormalizedRect(0.12, 0.18, 0.36, 0.045);
-        await Task.Run(() => PdfProTools.AddInteractiveFormFields(
-            _session.Model.FilePath, dest,
-            [new PdfNewFormFieldSpec(Math.Max(0, CurrentPage - 1), fieldName, isCheck, rect)]));
+        var (workPdf, workPwd, deleteTemp) = await _session.PrepareWorkingPdfAsync();
+        try
+        {
+            await Task.Run(() => PdfProTools.AddInteractiveFormFields(
+                workPdf, dest,
+                [new PdfNewFormFieldSpec(Math.Max(0, CurrentPage - 1), fieldName, isCheck, rect)],
+                workPwd));
+        }
+        finally
+        {
+            if (deleteTemp && File.Exists(workPdf)) { try { File.Delete(workPdf); } catch { /* ignore */ } }
+        }
 
         TelemetryText = $"Created fillable {(isCheck ? "Checkbox" : "Text")} field in {Path.GetFileName(dest)}";
         if (_openFileInShell is not null) await _openFileInShell(dest);
@@ -1823,7 +1926,7 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
         var dest = await _fileDialogService.ShowSaveFileAsync($"{baseName}_sealed.pdf", ".pdf");
         if (string.IsNullOrWhiteSpace(dest)) return;
 
-        var sha = await Task.Run(() => PdfProTools.ExportWithIntegritySeal(_session.Model.FilePath, dest, Environment.UserName));
+        var sha = await Task.Run(() => PdfProTools.ExportWithIntegritySeal(_session.Model.FilePath, dest, Environment.UserName, _session.Model.OpenPassword));
         TelemetryText = $"SHA-256 Integrity Seal embedded ({sha[..12]}…)";
         if (_openFileInShell is not null) await _openFileInShell(dest);
     }

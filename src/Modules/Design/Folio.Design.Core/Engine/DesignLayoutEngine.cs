@@ -273,21 +273,141 @@ public static class DesignLayoutEngine
 
     /// <summary>
     /// Algorithmic hierarchical auto-layout (draw.io style) using topological layering.
+    /// Supports both free top-level nodes and subgraph Frames containing child nodes.
     /// </summary>
     public static int AutoArrangeDiagram(DesignPage page, bool leftToRight, double originX = 80, double originY = 80)
     {
-        var shapes = page.Nodes.Where(n => !n.IsConnector && !n.IsFrame && n.IsVisible && string.IsNullOrEmpty(n.ParentId)).ToList();
-        if (shapes.Count == 0)
-            return 0;
+        var visibleConnectors = page.Nodes.Where(n => n.IsConnector && n.IsVisible).ToList();
+        var visibleFrames = page.Nodes.Where(n => n.IsFrame && n.IsVisible).ToList();
 
-        var shapeById = shapes.ToDictionary(s => s.Id, StringComparer.Ordinal);
-        var outgoing = shapes.ToDictionary(s => s.Id, _ => new List<string>(), StringComparer.Ordinal);
-        var inDegree = shapes.ToDictionary(s => s.Id, _ => 0, StringComparer.Ordinal);
+        // 1. Arrange children inside each subgraph frame first and fit each frame cleanly around its children
+        var frameChildren = new Dictionary<string, List<DesignNode>>(StringComparer.Ordinal);
+        var arrangedCount = 0;
 
-        foreach (var conn in page.Nodes.Where(n => n.IsConnector && n.IsVisible))
+        foreach (var frame in visibleFrames)
         {
-            if (conn.SourceNodeId is { } s && conn.TargetNodeId is { } t &&
-                shapeById.ContainsKey(s) && shapeById.ContainsKey(t) && !string.Equals(s, t, StringComparison.Ordinal))
+            var children = page.Nodes
+                .Where(n => !n.IsConnector && !n.IsFrame && n.IsVisible && string.Equals(n.ParentId, frame.Id, StringComparison.Ordinal))
+                .ToList();
+            if (children.Count == 0) continue;
+
+            frameChildren[frame.Id] = children;
+            var childMap = children.ToDictionary(c => c.Id, c => c.Id, StringComparer.Ordinal);
+            ArrangeLayerGraph(children, visibleConnectors, childMap, leftToRight, 0, 0, gapMain: 68, gapCross: 36, centerTargetCross: 0);
+            arrangedCount += children.Count;
+
+            const double padX = 28;
+            const double padTop = 36;
+            const double padBottom = 28;
+            var minX = children.Min(c => c.X);
+            var minY = children.Min(c => c.Y);
+            var maxX = children.Max(c => c.X + c.Width);
+            var maxY = children.Max(c => c.Y + c.Height);
+
+            frame.Width = Math.Max(180, Math.Round((maxX - minX) + padX * 2));
+            frame.Height = Math.Max(120, Math.Round((maxY - minY) + padTop + padBottom));
+
+            // Position children cleanly inside frame's current origin before top-level placement
+            var shiftX = frame.X + padX - minX;
+            var shiftY = frame.Y + padTop - minY;
+            foreach (var c in children)
+            {
+                c.X = Math.Round(c.X + shiftX);
+                c.Y = Math.Round(c.Y + shiftY);
+            }
+        }
+
+        // 2. Arrange top-level items: free shapes + subgraph frames that contain children
+        var freeShapes = page.Nodes
+            .Where(n => !n.IsConnector && !n.IsFrame && n.IsVisible && string.IsNullOrEmpty(n.ParentId))
+            .ToList();
+        var topLevelItems = new List<DesignNode>(freeShapes.Count + frameChildren.Count);
+        topLevelItems.AddRange(freeShapes);
+        foreach (var frame in visibleFrames)
+        {
+            if (frameChildren.ContainsKey(frame.Id))
+                topLevelItems.Add(frame);
+        }
+
+        if (topLevelItems.Count == 0)
+            return arrangedCount;
+
+        // Map every node ID (including child nodes inside subgraphs) to its top-level representative
+        var nodeToTopId = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var item in topLevelItems)
+            nodeToTopId[item.Id] = item.Id;
+        foreach (var (frameId, children) in frameChildren)
+        {
+            foreach (var c in children)
+                nodeToTopId[c.Id] = frameId;
+        }
+
+        // Record previous frame positions so moving a frame moves all its children together
+        var prevFramePos = frameChildren.Keys.ToDictionary(
+            id => id,
+            id =>
+            {
+                var f = visibleFrames.First(x => string.Equals(x.Id, id, StringComparison.Ordinal));
+                return (f.X, f.Y);
+            },
+            StringComparer.Ordinal);
+
+        ArrangeLayerGraph(
+            topLevelItems,
+            visibleConnectors,
+            nodeToTopId,
+            leftToRight,
+            originX,
+            originY,
+            gapMain: 90,
+            gapCross: 52,
+            centerTargetCross: leftToRight ? 420 : 760);
+
+        foreach (var (frameId, children) in frameChildren)
+        {
+            var f = visibleFrames.First(x => string.Equals(x.Id, frameId, StringComparison.Ordinal));
+            var (oldX, oldY) = prevFramePos[frameId];
+            var dx = f.X - oldX;
+            var dy = f.Y - oldY;
+            if (Math.Abs(dx) > 0.01 || Math.Abs(dy) > 0.01)
+            {
+                foreach (var c in children)
+                {
+                    c.X = Math.Round(c.X + dx);
+                    c.Y = Math.Round(c.Y + dy);
+                }
+            }
+        }
+
+        return arrangedCount + freeShapes.Count;
+    }
+
+    private static void ArrangeLayerGraph(
+        List<DesignNode> items,
+        List<DesignNode> connectors,
+        Dictionary<string, string> nodeToItemId,
+        bool leftToRight,
+        double originX,
+        double originY,
+        double gapMain,
+        double gapCross,
+        double centerTargetCross)
+    {
+        if (items.Count == 0) return;
+
+        var itemById = items.ToDictionary(s => s.Id, StringComparer.Ordinal);
+        var outgoing = items.ToDictionary(s => s.Id, _ => new List<string>(), StringComparer.Ordinal);
+        var inDegree = items.ToDictionary(s => s.Id, _ => 0, StringComparer.Ordinal);
+        var seenEdges = new HashSet<(string, string)>();
+
+        foreach (var conn in connectors)
+        {
+            if (conn.SourceNodeId is { } rawS && conn.TargetNodeId is { } rawT &&
+                nodeToItemId.TryGetValue(rawS, out var s) &&
+                nodeToItemId.TryGetValue(rawT, out var t) &&
+                itemById.ContainsKey(s) && itemById.ContainsKey(t) &&
+                !string.Equals(s, t, StringComparison.Ordinal) &&
+                seenEdges.Add((s, t)))
             {
                 outgoing[s].Add(t);
                 inDegree[t]++;
@@ -300,11 +420,9 @@ public static class DesignLayoutEngine
         foreach (var root in queue)
             layerOf[root] = 0;
 
-        var visited = 0;
         while (queue.Count > 0)
         {
             var cur = queue.Dequeue();
-            visited++;
             var curLayer = layerOf[cur];
             foreach (var next in outgoing[cur])
             {
@@ -315,17 +433,14 @@ public static class DesignLayoutEngine
             }
         }
 
-        // Any cyclic/disconnected remainder goes into next layer
         var fallbackLayer = layerOf.Count > 0 ? layerOf.Values.Max() + 1 : 0;
-        foreach (var s in shapes)
+        foreach (var s in items)
         {
             if (!layerOf.ContainsKey(s.Id))
                 layerOf[s.Id] = fallbackLayer;
         }
 
-        var groups = shapes.GroupBy(s => layerOf[s.Id]).OrderBy(g => g.Key).ToList();
-        const double gapMain = 90;
-        const double gapCross = 52;
+        var groups = items.GroupBy(s => layerOf[s.Id]).OrderBy(g => g.Key).ToList();
 
         if (leftToRight)
         {
@@ -335,11 +450,11 @@ public static class DesignLayoutEngine
                 var list = g.ToList();
                 var colW = list.Max(n => n.Width);
                 var totalH = list.Sum(n => n.Height) + gapCross * (list.Count - 1);
-                var curY = originY + Math.Max(0, (420 - totalH) / 2.0);
+                var curY = originY + Math.Max(0, (centerTargetCross - totalH) / 2.0);
                 foreach (var n in list)
                 {
-                    n.X = curX + (colW - n.Width) / 2.0;
-                    n.Y = curY;
+                    n.X = Math.Round(curX + (colW - n.Width) / 2.0);
+                    n.Y = Math.Round(curY);
                     curY += n.Height + gapCross;
                 }
                 curX += colW + gapMain;
@@ -353,18 +468,16 @@ public static class DesignLayoutEngine
                 var list = g.ToList();
                 var rowH = list.Max(n => n.Height);
                 var totalW = list.Sum(n => n.Width) + gapCross * (list.Count - 1);
-                var curX = originX + Math.Max(0, (760 - totalW) / 2.0);
+                var curX = originX + Math.Max(0, (centerTargetCross - totalW) / 2.0);
                 foreach (var n in list)
                 {
-                    n.X = curX;
-                    n.Y = curY + (rowH - n.Height) / 2.0;
+                    n.X = Math.Round(curX);
+                    n.Y = Math.Round(curY + (rowH - n.Height) / 2.0);
                     curX += n.Width + gapCross;
                 }
                 curY += rowH + gapMain;
             }
         }
-
-        return shapes.Count;
     }
 
     public static (double SnappedX, double SnappedY, List<SnapGuide> Guides) ComputeSnap(

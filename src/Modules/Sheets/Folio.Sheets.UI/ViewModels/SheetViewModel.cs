@@ -166,6 +166,7 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
 
         _renameSheetInput = _session.Model.Name;
         RefreshSheetTabs();
+        RebuildEmbeddedCharts();
         SyncFormulaBar();
         UpdateTelemetry();
     }
@@ -360,9 +361,17 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
     }
 
     [RelayCommand]
+    public void SetBorderColor(string? hex)
+    {
+        var color = string.IsNullOrWhiteSpace(hex) || hex == "clear" ? null : hex;
+        _session.UpdateStyle(_selection.Expand(), s => s with { BorderColorHex = color });
+        TelemetryText = color is null ? "Reset border color" : $"Set border color {color}";
+    }
+
+    [RelayCommand]
     public void SetSheetTabColor(string? hex)
     {
-        Model.TabColorHex = string.IsNullOrWhiteSpace(hex) || hex == "clear" ? null : hex;
+        _session.SetSheetTabColor(hex);
         RefreshSheetTabs();
         TelemetryText = Model.TabColorHex is null ? "Cleared sheet tab color" : $"Set tab color {Model.TabColorHex}";
     }
@@ -377,7 +386,7 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
         if (norm.Start != norm.End)
         {
             sourceA1 = $"{norm.Start.ToA1()}:{norm.End.ToA1()}";
-            target = new CellAddress(norm.Start.Row, Math.Min(50, norm.End.Column + 1));
+            target = new CellAddress(norm.Start.Row, norm.End.Column + 1);
         }
         else
         {
@@ -386,9 +395,23 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
             sourceA1 = $"{new CellAddress(SelectedCell.Row, cStart).ToA1()}:{new CellAddress(SelectedCell.Row, cEnd).ToA1()}";
             target = SelectedCell;
         }
-        Model.SetSparkline(target, new CellSparkline(sourceA1, kind, "#4F8CFF"));
-        GridVersion++;
+        _session.SetSparkline(target, new CellSparkline(sourceA1, kind, "#4F8CFF"));
         TelemetryText = $"Inserted {kind} sparkline at {target.ToA1()} ({sourceA1})";
+    }
+
+    [RelayCommand]
+    public void RemoveSparkline()
+    {
+        var count = 0;
+        foreach (var addr in _selection.Expand())
+        {
+            if (Model.GetSparkline(addr) is not null)
+            {
+                _session.SetSparkline(addr, null);
+                count++;
+            }
+        }
+        TelemetryText = count > 0 ? $"Removed {count} sparkline(s)" : "No sparkline in selection";
     }
 
     [RelayCommand]
@@ -406,15 +429,18 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
             Width = 360,
             Height = 230
         };
-        Model.EmbeddedCharts.Add(chart);
-        RebuildEmbeddedCharts();
+        _session.AddEmbeddedChart(chart);
         TelemetryText = $"Pinned resizable {ChartKind} chart onto sheet (saved in .xlsx <c:chart>)";
     }
 
     public void RemoveEmbeddedChart(string chartId)
     {
-        Model.EmbeddedCharts.RemoveAll(c => string.Equals(c.Id, chartId, StringComparison.Ordinal));
-        RebuildEmbeddedCharts();
+        _session.RemoveEmbeddedChart(chartId);
+    }
+
+    public void CommitEmbeddedChartGeometry(EmbeddedChartOverlayViewModel overlay)
+    {
+        _session.UpdateEmbeddedChartGeometry(overlay.Id, overlay.X, overlay.Y, overlay.Width, overlay.Height);
     }
 
     public void RebuildEmbeddedCharts()

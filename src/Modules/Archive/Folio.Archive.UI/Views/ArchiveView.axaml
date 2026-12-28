@@ -229,7 +229,7 @@
                 <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
                   <uiControls:FolioIcon Data="{StaticResource IconFolder}" Size="14" IsVisible="{Binding IsDirectory}" Stroke="{DynamicResource FolioBadgeArchiveFg}" />
                   <uiControls:FolioIcon Data="{StaticResource IconFile}" Size="14" IsVisible="{Binding !IsDirectory}" Stroke="{DynamicResource FolioTextSecondary}" />
-                  <TextBlock Text="{Binding Name}" FontSize="12.5" Foreground="{DynamicResource FolioTextPrimary}" TextTrimming="CharacterEllipsis" />
+                  <TextBlock Text="{Binding DisplayLabel}" FontSize="12.5" Foreground="{DynamicResource FolioTextPrimary}" TextTrimming="CharacterEllipsis" />
                 </StackPanel>
                 <TextBlock Grid.Column="1" Text="{Binding TypeLabel}" FontSize="11.5" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
                 <TextBlock Grid.Column="2" Text="{Binding SizeLabel}" FontSize="11.5" VerticalAlignment="Center" HorizontalAlignment="Right" Foreground="{DynamicResource FolioTextSecondary}" />

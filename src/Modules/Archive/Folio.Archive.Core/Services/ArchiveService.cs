@@ -192,22 +192,15 @@ public static class ArchiveService
 
         if (kind is ArchiveKind.SevenZip or ArchiveKind.Rar or ArchiveKind.Zstd or ArchiveKind.TarZstd)
         {
-            var items = ListEntries(archivePath);
-            foreach (var it in items)
+            ExtendedArchiveFormats.ForEachEntry(archivePath, kind, (norm, isDir, readBytes) =>
             {
-                var target = ResolveSafePath(fullRoot, it.FullName, isDirectory: it.IsDirectory);
-                if (it.IsDirectory) { Directory.CreateDirectory(target); continue; }
-                if (!overwrite && File.Exists(target)) continue;
+                var target = ResolveSafePath(fullRoot, norm, isDirectory: isDir);
+                if (isDir) { Directory.CreateDirectory(target); return; }
+                if (!overwrite && File.Exists(target)) return;
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                var data = kind switch
-                {
-                    ArchiveKind.SevenZip => ExtendedArchiveFormats.Read7zEntryBytes(archivePath, it.FullName),
-                    ArchiveKind.Rar => ExtendedArchiveFormats.ReadRarEntryBytes(archivePath, it.FullName),
-                    _ => ExtendedArchiveFormats.ReadZstdEntryBytes(archivePath, kind == ArchiveKind.TarZstd, it.FullName)
-                };
-                File.WriteAllBytes(target, data);
+                File.WriteAllBytes(target, readBytes());
                 count++;
-            }
+            });
             return count;
         }
 
@@ -562,7 +555,12 @@ public static class ArchiveService
         }
     }
 
-    public static int ExtractEntries(string archivePath, IReadOnlyList<ArchiveEntryInfo> entries, string destinationFolder, ExtractConflictPolicy policy = ExtractConflictPolicy.Overwrite)
+    public static int ExtractEntries(
+        string archivePath,
+        IReadOnlyList<ArchiveEntryInfo> entries,
+        string destinationFolder,
+        ExtractConflictPolicy policy = ExtractConflictPolicy.Overwrite,
+        string? password = null)
     {
         var effectiveDest = policy == ExtractConflictPolicy.AutoSubfolder
             ? Path.Combine(Path.GetFullPath(destinationFolder), Path.GetFileNameWithoutExtension(archivePath))
@@ -570,6 +568,10 @@ public static class ArchiveService
         var fullRoot = Path.GetFullPath(effectiveDest);
         if (!fullRoot.EndsWith(Path.DirectorySeparatorChar)) fullRoot += Path.DirectorySeparatorChar;
         Directory.CreateDirectory(fullRoot);
+
+        var kind = DetectKind(archivePath);
+        if (kind == ArchiveKind.Vault)
+            throw new InvalidOperationException("Encrypted .fvault archives must be decrypted with your passphrase before extraction.");
 
         var allEntries = ListEntries(archivePath);
         var filesToExtract = new HashSet<string>(StringComparer.Ordinal);
@@ -590,15 +592,31 @@ public static class ArchiveService
 
         if (filesToExtract.Count == 0) return 0;
         var overwrite = policy != ExtractConflictPolicy.Skip;
-        var kind = DetectKind(archivePath);
         var count = 0;
+
+        if (kind == ArchiveKind.Zip && EncryptedZipCodec.IsEncryptedZip(archivePath))
+            return EncryptedZipCodec.ExtractSelected(archivePath, filesToExtract, destinationFolder, password ?? string.Empty, policy);
+
+        if (kind is ArchiveKind.SevenZip or ArchiveKind.Rar or ArchiveKind.Zstd or ArchiveKind.TarZstd)
+        {
+            ExtendedArchiveFormats.ForEachEntry(archivePath, kind, (norm, isDir, readBytes) =>
+            {
+                if (isDir || !filesToExtract.Contains(NormalizeArchivePath(norm))) return;
+                var target = ResolveSafePath(fullRoot, norm, isDirectory: false);
+                if (!overwrite && File.Exists(target)) return;
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                File.WriteAllBytes(target, readBytes());
+                count++;
+            });
+            return count;
+        }
 
         if (kind == ArchiveKind.Gzip)
         {
             var inner = GetGzipInnerName(archivePath);
             var target = ResolveSafePath(fullRoot, inner, isDirectory: false);
             if (!overwrite && File.Exists(target)) return 0;
-            ExtractEntryToFile(archivePath, inner, target);
+            ExtractEntryToFile(archivePath, inner, target, password);
             return 1;
         }
 
@@ -637,13 +655,35 @@ public static class ArchiveService
         return count;
     }
 
-    public static IReadOnlyList<ArchiveContentMatch> SearchTextInArchive(string archivePath, string query, int maxMatches = 120)
+    public static IReadOnlyList<ArchiveContentMatch> SearchTextInArchive(
+        string archivePath,
+        string query,
+        int maxMatches = 120,
+        string? password = null)
     {
         if (string.IsNullOrWhiteSpace(query)) return [];
         var kind = DetectKind(archivePath);
         if (kind == ArchiveKind.Vault) return [];
         var matches = new List<ArchiveContentMatch>();
         const int maxEntryBytes = 1024 * 1024;
+
+        void ScanBytes(string entryName, byte[] bytes)
+        {
+            if (bytes.Length == 0 || matches.Count >= maxMatches) return;
+            var slice = bytes.Length > maxEntryBytes ? bytes[..maxEntryBytes] : bytes;
+            if (Array.IndexOf(slice, (byte)0) >= 0) return;
+            var text = Encoding.UTF8.GetString(slice);
+            var lines = text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+            for (var i = 0; i < lines.Length && matches.Count < maxMatches; i++)
+            {
+                if (lines[i].Contains(query, StringComparison.OrdinalIgnoreCase))
+                {
+                    var preview = lines[i].Trim();
+                    if (preview.Length > 120) preview = preview[..120] + "…";
+                    matches.Add(new ArchiveContentMatch(entryName, i + 1, preview));
+                }
+            }
+        }
 
         void ScanStream(string entryName, Stream? stream)
         {
@@ -658,19 +698,27 @@ public static class ArchiveService
                 ms.Write(buf, 0, n);
                 rem -= n;
             }
-            var bytes = ms.ToArray();
-            if (bytes.Length == 0 || Array.IndexOf(bytes, (byte)0) >= 0) return;
-            var text = Encoding.UTF8.GetString(bytes);
-            var lines = text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
-            for (var i = 0; i < lines.Length && matches.Count < maxMatches; i++)
+            ScanBytes(entryName, ms.ToArray());
+        }
+
+        if (kind == ArchiveKind.Zip && EncryptedZipCodec.IsEncryptedZip(archivePath))
+        {
+            EncryptedZipCodec.ForEachFileEntry(archivePath, password ?? string.Empty, (norm, readBytes) =>
             {
-                if (lines[i].Contains(query, StringComparison.OrdinalIgnoreCase))
-                {
-                    var preview = lines[i].Trim();
-                    if (preview.Length > 120) preview = preview[..120] + "…";
-                    matches.Add(new ArchiveContentMatch(entryName, i + 1, preview));
-                }
-            }
+                if (matches.Count >= maxMatches) return;
+                ScanBytes(norm, readBytes());
+            });
+            return matches;
+        }
+
+        if (kind is ArchiveKind.SevenZip or ArchiveKind.Rar or ArchiveKind.Zstd or ArchiveKind.TarZstd)
+        {
+            ExtendedArchiveFormats.ForEachEntry(archivePath, kind, (norm, isDir, readBytes) =>
+            {
+                if (isDir || matches.Count >= maxMatches) return;
+                ScanBytes(norm, readBytes());
+            });
+            return matches;
         }
 
         if (kind == ArchiveKind.Gzip)
@@ -716,13 +764,17 @@ public static class ArchiveService
         using var zip = ZipFile.Open(fullDest, ZipArchiveMode.Create);
     }
 
-    public static void ConvertArchiveFormat(string sourceArchivePath, string destinationArchivePath, CompressionLevel level = CompressionLevel.Optimal)
+    public static void ConvertArchiveFormat(
+        string sourceArchivePath,
+        string destinationArchivePath,
+        CompressionLevel level = CompressionLevel.Optimal,
+        string? password = null)
     {
         var tempStage = Path.Combine(Path.GetTempPath(), $"folio_arconv_{Guid.NewGuid():N}");
         try
         {
             Directory.CreateDirectory(tempStage);
-            ExtractAll(sourceArchivePath, tempStage);
+            ExtractAll(sourceArchivePath, tempStage, ExtractConflictPolicy.Overwrite, password);
             CreateArchiveFromFolder(tempStage, destinationArchivePath, level);
         }
         finally
@@ -734,7 +786,7 @@ public static class ArchiveService
         }
     }
 
-    public static ArchiveEntryChecksum ComputeEntryChecksum(string archivePath, string entryFullName)
+    public static ArchiveEntryChecksum ComputeEntryChecksum(string archivePath, string entryFullName, string? password = null)
     {
         var targetNorm = NormalizeArchivePath(entryFullName);
         var kind = DetectKind(archivePath);
@@ -755,7 +807,34 @@ public static class ArchiveService
             }
         }
 
-        if (kind == ArchiveKind.Gzip)
+        void HashBytes(byte[] bytes)
+        {
+            sha.AppendData(bytes);
+            crc = UpdateCrc32(crc, bytes);
+            size = bytes.Length;
+        }
+
+        if (kind == ArchiveKind.Vault)
+        {
+            using var fs = File.OpenRead(archivePath);
+            HashStream(fs);
+        }
+        else if (kind == ArchiveKind.Zip && EncryptedZipCodec.IsEncryptedZip(archivePath))
+        {
+            var data = EncryptedZipCodec.ReadEntryBytes(archivePath, targetNorm, password ?? string.Empty);
+            HashBytes(data);
+        }
+        else if (kind is ArchiveKind.SevenZip or ArchiveKind.Rar or ArchiveKind.Zstd or ArchiveKind.TarZstd)
+        {
+            var data = kind switch
+            {
+                ArchiveKind.SevenZip => ExtendedArchiveFormats.Read7zEntryBytes(archivePath, targetNorm),
+                ArchiveKind.Rar => ExtendedArchiveFormats.ReadRarEntryBytes(archivePath, targetNorm),
+                _ => ExtendedArchiveFormats.ReadZstdEntryBytes(archivePath, kind == ArchiveKind.TarZstd, targetNorm)
+            };
+            HashBytes(data);
+        }
+        else if (kind == ArchiveKind.Gzip)
         {
             using var fs = File.OpenRead(archivePath);
             using var gz = new GZipStream(fs, CompressionMode.Decompress);
@@ -875,13 +954,70 @@ public static class ArchiveService
         }
     }
 
-    public static ArchiveVerifyResult VerifyIntegrity(string archivePath, CancellationToken ct = default)
+    public static ArchiveVerifyResult VerifyIntegrity(string archivePath, string? password = null, CancellationToken ct = default)
     {
         var kind = DetectKind(archivePath);
         var failed = new List<string>();
         var total = 0;
         var ok = 0;
         var buf = new byte[32768];
+
+        if (kind == ArchiveKind.Vault)
+        {
+            total = 1;
+            if (ArchiveVaultCrypto.VerifyVaultHeader(archivePath, password))
+                ok = 1;
+            else
+                failed.Add(Path.GetFileName(archivePath));
+            return new ArchiveVerifyResult(total, ok, failed);
+        }
+
+        if (kind == ArchiveKind.Zip && EncryptedZipCodec.IsEncryptedZip(archivePath))
+        {
+            EncryptedZipCodec.ForEachFileEntry(archivePath, password ?? string.Empty, (norm, readBytes) =>
+            {
+                ct.ThrowIfCancellationRequested();
+                total++;
+                try
+                {
+                    _ = readBytes();
+                    ok++;
+                }
+                catch
+                {
+                    failed.Add(norm);
+                }
+            });
+            return new ArchiveVerifyResult(total, ok, failed);
+        }
+
+        if (kind is ArchiveKind.SevenZip or ArchiveKind.Rar or ArchiveKind.Zstd or ArchiveKind.TarZstd)
+        {
+            try
+            {
+                ExtendedArchiveFormats.ForEachEntry(archivePath, kind, (norm, isDir, readBytes) =>
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (isDir) return;
+                    total++;
+                    try
+                    {
+                        _ = readBytes();
+                        ok++;
+                    }
+                    catch
+                    {
+                        failed.Add(norm);
+                    }
+                }, ct);
+            }
+            catch
+            {
+                if (total == 0) total = 1;
+                failed.Add(Path.GetFileName(archivePath));
+            }
+            return new ArchiveVerifyResult(total, ok, failed);
+        }
 
         if (kind == ArchiveKind.Gzip)
         {
@@ -1024,7 +1160,7 @@ public static class ArchiveService
     {
         var relative = NormalizeArchivePath(entryName);
         var combined = Path.GetFullPath(Path.Combine(fullRootWithSep, relative));
-        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         var isRootSelf = string.Equals(combined + Path.DirectorySeparatorChar, fullRootWithSep, comparison) ||
                          string.Equals(combined, fullRootWithSep, comparison);
         if (!combined.StartsWith(fullRootWithSep, comparison) && !(isDirectory && isRootSelf))

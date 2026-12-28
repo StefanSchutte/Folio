@@ -120,28 +120,31 @@ public sealed class DocToPdfConverter(string sourceExtension) : IDocumentConvert
             var mutedBrush = new XSolidBrush(XColor.FromArgb(75, 85, 99));
             var linkBrush = new XSolidBrush(XColor.FromArgb(37, 99, 235));
             var codeBgBrush = new XSolidBrush(XColor.FromArgb(241, 245, 249));
+            var highlightBgBrush = new XSolidBrush(XColor.FromArgb(254, 240, 138));
 
             void DrawRichInlines(IReadOnlyList<MarkdownInline> inlines, double baseSize, XBrush defaultBrush, double x, double maxW, double lineHeight, bool forceBold = false, bool forceItalic = false)
             {
                 var curX = x;
                 EnsureSpace(lineHeight);
 
-                void EmitInlines(IReadOnlyList<MarkdownInline> nodes, bool boldAcc, bool italicAcc, bool strikeAcc)
+                void EmitInlines(IReadOnlyList<MarkdownInline> nodes, bool boldAcc, bool italicAcc, bool strikeAcc, bool highlightAcc)
                 {
                     foreach (var inline in nodes)
                     {
-                        if (inline is BoldInline { Children.Count: > 0 } bKids) { EmitInlines(bKids.Children, true, italicAcc, strikeAcc); continue; }
-                        if (inline is ItalicInline { Children.Count: > 0 } iKids) { EmitInlines(iKids.Children, boldAcc, true, strikeAcc); continue; }
-                        if (inline is BoldItalicInline { Children.Count: > 0 } biKids) { EmitInlines(biKids.Children, true, true, strikeAcc); continue; }
-                        if (inline is StrikethroughInline { Children.Count: > 0 } sKids) { EmitInlines(sKids.Children, boldAcc, italicAcc, true); continue; }
-                        if (inline is HighlightInline { Children.Count: > 0 } hKids) { EmitInlines(hKids.Children, boldAcc, italicAcc, strikeAcc); continue; }
+                        if (inline is BoldInline { Children.Count: > 0 } bKids) { EmitInlines(bKids.Children, true, italicAcc, strikeAcc, highlightAcc); continue; }
+                        if (inline is ItalicInline { Children.Count: > 0 } iKids) { EmitInlines(iKids.Children, boldAcc, true, strikeAcc, highlightAcc); continue; }
+                        if (inline is BoldItalicInline { Children.Count: > 0 } biKids) { EmitInlines(biKids.Children, true, true, strikeAcc, highlightAcc); continue; }
+                        if (inline is StrikethroughInline { Children.Count: > 0 } sKids) { EmitInlines(sKids.Children, boldAcc, italicAcc, true, highlightAcc); continue; }
+                        if (inline is HighlightInline { Children.Count: > 0 } hKids) { EmitInlines(hKids.Children, boldAcc, italicAcc, strikeAcc, true); continue; }
 
                         var isBold = boldAcc || inline is BoldInline or BoldItalicInline;
-                        var isItalic = italicAcc || inline is ItalicInline or BoldItalicInline;
+                        var isItalic = italicAcc || inline is ItalicInline or BoldItalicInline or MathInline;
                         var isCode = inline is CodeInline;
                         var isStrike = strikeAcc || inline is StrikethroughInline;
+                        var isHighlight = highlightAcc || inline is HighlightInline;
                         var isLink = inline is LinkInline or WikiLinkInline;
                         var isSup = inline is FootnoteRefInline or SuperscriptInline;
+                        var isSub = inline is SubscriptInline;
 
                         var style = (isBold, isItalic) switch
                         {
@@ -155,7 +158,7 @@ public sealed class DocToPdfConverter(string sourceExtension) : IDocumentConvert
 
                         var font = isCode
                             ? new XFont("FolioMono", Math.Max(8, baseSize - 1.0), XFontStyleEx.Regular)
-                            : new XFont("FolioSans", isSup ? Math.Max(7, baseSize * 0.72) : baseSize, style);
+                            : new XFont("FolioSans", (isSup || isSub) ? Math.Max(7, baseSize * 0.72) : baseSize, style);
                         var brush = isLink ? linkBrush : defaultBrush;
 
                         var rawText = inline switch
@@ -191,15 +194,18 @@ public sealed class DocToPdfConverter(string sourceExtension) : IDocumentConvert
                                 EnsureSpace(lineHeight);
                                 curX = x;
                             }
-                            if (isCode)
+                            if (isHighlight)
+                                gfx.DrawRectangle(highlightBgBrush, curX - 1, y, sz.Width + 2, lineHeight - 2);
+                            else if (isCode)
                                 gfx.DrawRectangle(codeBgBrush, curX - 1, y, sz.Width + 2, lineHeight - 2);
-                            gfx.DrawString(piece, font, brush, new XPoint(curX, isSup ? y - 2 : y), XStringFormats.TopLeft);
+                            var drawY = isSup ? y - 2 : (isSub ? y + 3 : y);
+                            gfx.DrawString(piece, font, brush, new XPoint(curX, drawY), XStringFormats.TopLeft);
                             curX += sz.Width;
                         }
                     }
                 }
 
-                EmitInlines(inlines, forceBold, forceItalic, strikeAcc: false);
+                EmitInlines(inlines, forceBold, forceItalic, strikeAcc: false, highlightAcc: false);
                 y += lineHeight;
             }
 
@@ -370,6 +376,26 @@ public sealed class DocToPdfConverter(string sourceExtension) : IDocumentConvert
                         break;
                     }
 
+                    case MathBlock mb:
+                    {
+                        var mathFont = new XFont("FolioSans", 11.5, XFontStyleEx.Italic);
+                        EnsureSpace(34);
+                        gfx.DrawRectangle(new XPen(XColor.FromArgb(203, 213, 225), 0.7), new XSolidBrush(XColor.FromArgb(248, 250, 252)), margin, y, contentW, 28);
+                        gfx.DrawString(mb.Expression, mathFont, primaryBrush, new XRect(margin + 10, y, contentW - 20, 28), XStringFormats.Center);
+                        y += 36;
+                        break;
+                    }
+
+                    case TransclusionBlock tr:
+                    {
+                        var trLabel = tr.Heading is not null ? $"{tr.Target}#{tr.Heading}" : tr.Target;
+                        EnsureSpace(28);
+                        gfx.DrawRectangle(new XPen(XColor.FromArgb(124, 58, 237), 0.8), new XSolidBrush(XColor.FromArgb(245, 243, 255)), margin, y, contentW, 24);
+                        gfx.DrawString($"Embedded Note: {trLabel}", new XFont("FolioSans", 9.5, XFontStyleEx.Bold), new XSolidBrush(XColor.FromArgb(109, 40, 217)), new XRect(margin + 10, y, contentW - 20, 24), XStringFormats.CenterLeft);
+                        y += 32;
+                        break;
+                    }
+
                     case TableBlock tb:
                     {
                         var cols = Math.Max(1, tb.Headers.Count);
@@ -378,12 +404,21 @@ public sealed class DocToPdfConverter(string sourceExtension) : IDocumentConvert
                         var gridPen = new XPen(XColor.FromArgb(209, 213, 219), 0.6);
                         var boldCell = new XFont("FolioSans", 9, XFontStyleEx.Bold);
                         var regCell = new XFont("FolioSans", 9, XFontStyleEx.Regular);
+                        XStringFormat AlignFormat(int colIdx) =>
+                            tb.Alignments is not null && colIdx < tb.Alignments.Count
+                                ? tb.Alignments[colIdx] switch
+                                {
+                                    TableColumnAlignment.Center => XStringFormats.Center,
+                                    TableColumnAlignment.Right => XStringFormats.CenterRight,
+                                    _ => XStringFormats.CenterLeft
+                                }
+                                : XStringFormats.CenterLeft;
                         EnsureSpace(rowH * 2);
                         gfx.DrawRectangle(gridPen, new XSolidBrush(XColor.FromArgb(243, 244, 246)), margin, y, contentW, rowH);
                         for (var c = 0; c < cols; c++)
                         {
                             gfx.DrawRectangle(gridPen, margin + c * colW, y, colW, rowH);
-                            gfx.DrawString(MarkdownParser.ToPlainText(MarkdownParser.ParseInlines(tb.Headers[c])), boldCell, primaryBrush, new XRect(margin + c * colW + 4, y, colW - 8, rowH), XStringFormats.CenterLeft);
+                            gfx.DrawString(MarkdownParser.ToPlainText(MarkdownParser.ParseInlines(tb.Headers[c])), boldCell, primaryBrush, new XRect(margin + c * colW + 4, y, colW - 8, rowH), AlignFormat(c));
                         }
                         y += rowH;
                         foreach (var row in tb.Rows)
@@ -393,7 +428,7 @@ public sealed class DocToPdfConverter(string sourceExtension) : IDocumentConvert
                             {
                                 gfx.DrawRectangle(gridPen, margin + c * colW, y, colW, rowH);
                                 var txt = c < row.Count ? MarkdownParser.ToPlainText(MarkdownParser.ParseInlines(row[c])) : string.Empty;
-                                gfx.DrawString(txt, regCell, primaryBrush, new XRect(margin + c * colW + 4, y, colW - 8, rowH), XStringFormats.CenterLeft);
+                                gfx.DrawString(txt, regCell, primaryBrush, new XRect(margin + c * colW + 4, y, colW - 8, rowH), AlignFormat(c));
                             }
                             y += rowH;
                         }

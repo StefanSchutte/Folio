@@ -127,6 +127,22 @@ public sealed class PdfDocumentSession : IDocumentSession
         StateChanged?.Invoke(this, EventArgs.Empty);
     }
 
+    public void UpdateStickyNoteText(string pageId, string noteId, string newText)
+    {
+        if (string.IsNullOrWhiteSpace(newText)) return;
+        var page = Model.Pages.FirstOrDefault(p => p.Id == pageId);
+        if (page is null) return;
+        var idx = page.Annotations.FindIndex(a => a is StickyNoteAnnotation && string.Equals(a.Id, noteId, StringComparison.Ordinal));
+        if (idx < 0) return;
+        var orig = (StickyNoteAnnotation)page.Annotations[idx];
+        var trimmed = newText.Trim();
+        if (string.Equals(orig.Text, trimmed, StringComparison.Ordinal)) return;
+        page.Annotations[idx] = orig with { Text = trimmed };
+        _mutationVersion++;
+        AnnotationsChanged?.Invoke(this, pageId);
+        StateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
     public void ToggleStickyNoteResolved(string pageId, string noteId)
     {
         var page = Model.Pages.FirstOrDefault(p => p.Id == pageId);
@@ -143,8 +159,41 @@ public sealed class PdfDocumentSession : IDocumentSession
     public Task<PdfCompressionResult> CompressToAsync(string destinationPath, PdfCompressionPreset preset, CancellationToken cancellationToken = default)
         => PdfProTools.CompressPdfAsync(Model.FilePath, destinationPath, preset, Model.OpenPassword, cancellationToken);
 
-    public Task<OcrDocumentResult> RunOfflineOcrAsync(string destinationPath, int dpi = 160, CancellationToken cancellationToken = default)
-        => PdfOfflineOcrEngine.MakeSearchablePdfAsync(Model, _renderScheduler, destinationPath, dpi, cancellationToken);
+    public async Task<OcrDocumentResult> RunOfflineOcrAsync(string destinationPath, int dpi = 160, CancellationToken cancellationToken = default)
+    {
+        string? tempMaterialized = null;
+        try
+        {
+            if (IsDirty)
+            {
+                tempMaterialized = Path.Combine(Path.GetTempPath(), $"folio_ocr_mat_{Guid.NewGuid():N}.pdf");
+                await _writer.SaveAsync(Model, tempMaterialized, cancellationToken: cancellationToken);
+            }
+            return await PdfOfflineOcrEngine.MakeSearchablePdfAsync(Model, _renderScheduler, destinationPath, dpi, tempMaterialized, cancellationToken);
+        }
+        finally
+        {
+            if (tempMaterialized is not null && File.Exists(tempMaterialized))
+            {
+                try { File.Delete(tempMaterialized); } catch { /* ignore */ }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Materializes unsaved page reorders/deletes/inserts to a temporary PDF so external tool pipelines
+    /// (AcroForm placement, OCR) operate on the current logical page order instead of a stale disk file.
+    /// </summary>
+    public async Task<(string PdfPath, string? Password, bool DeleteTemp)> PrepareWorkingPdfAsync(CancellationToken cancellationToken = default)
+    {
+        if (!IsDirty && File.Exists(Model.FilePath))
+            return (Model.FilePath, Model.OpenPassword, false);
+
+        var tempPdf = Path.Combine(Path.GetTempPath(), $"folio_work_{Guid.NewGuid():N}.pdf");
+        await _writer.SaveAsync(Model, tempPdf, cancellationToken: cancellationToken);
+        var pwd = !string.IsNullOrEmpty(Model.UserPassword) ? Model.UserPassword : null;
+        return (tempPdf, pwd, true);
+    }
 
     public void RotatePage(int logicalPageIndex, int deltaDegrees)
     {
@@ -229,7 +278,7 @@ public sealed class PdfDocumentSession : IDocumentSession
         => _writer.SplitEveryNPagesAsync(Model, pagesPerChunk, outputFolder, cancellationToken);
 
     public Task ExportToDocxAsync(string destinationPath, CancellationToken cancellationToken = default)
-        => Task.Run(() => PdfToDocxConverter.ExportPdfToDocx(Model.FilePath, destinationPath, cancellationToken: cancellationToken), cancellationToken);
+        => Task.Run(() => PdfToDocxConverter.ExportPdfToDocx(Model.FilePath, destinationPath, openPassword: Model.OpenPassword, cancellationToken: cancellationToken), cancellationToken);
 
     public Task FlattenCopyAsync(string destinationPath, int dpi = 200, CancellationToken cancellationToken = default)
         => _writer.FlattenAsync(Model, destinationPath, dpi, cancellationToken);
@@ -244,7 +293,7 @@ public sealed class PdfDocumentSession : IDocumentSession
     }
 
     public Task<(long BeforeBytes, long AfterBytes)> OptimizeToAsync(string destinationPath, CancellationToken cancellationToken = default)
-        => _writer.OptimizeAsync(Model.FilePath, destinationPath, cancellationToken);
+        => _writer.OptimizeAsync(Model.FilePath, destinationPath, Model.OpenPassword, cancellationToken);
 
     public bool DeletePage(int logicalPageIndex)
     {
@@ -526,7 +575,10 @@ public sealed class PdfDocumentSession : IDocumentSession
                     var src = p.SourceFilePath ?? Model.FilePath;
                     if (!openDocs.TryGetValue(src, out var doc))
                     {
-                        doc = PdfDocument.Open(src);
+                        var pwd = string.Equals(src, Model.FilePath, StringComparison.OrdinalIgnoreCase) ? Model.OpenPassword : null;
+                        doc = string.IsNullOrEmpty(pwd)
+                            ? PdfDocument.Open(src)
+                            : PdfDocument.Open(src, new ParsingOptions { Password = pwd });
                         openDocs[src] = doc;
                     }
                     sb.AppendLine(System.Globalization.CultureInfo.InvariantCulture, $"--- Page {i + 1} ---");
@@ -586,6 +638,13 @@ public sealed class PdfDocumentSession : IDocumentSession
         var tempPdf = Path.Combine(Path.GetTempPath(), $"folio_print_{Guid.NewGuid():N}.pdf");
         await _writer.SaveAsync(Model, tempPdf, cancellationToken: cancellationToken);
         return new PrintableDocument(tempPdf, DeleteAfterPrint: true);
+    }
+
+    public async Task<bool> TryWriteRecoverySnapshotAsync(string snapshotPath, CancellationToken cancellationToken = default)
+    {
+        if (_disposed || Model.Pages.Count == 0) return false;
+        await _writer.SaveAsync(Model, snapshotPath, cancellationToken: cancellationToken);
+        return true;
     }
 
     public async Task SaveAsAsync(string destinationPath, CancellationToken cancellationToken = default)

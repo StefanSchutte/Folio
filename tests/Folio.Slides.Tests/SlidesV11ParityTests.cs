@@ -147,4 +147,65 @@ public sealed class SlidesV11ParityTests
             if (File.Exists(tmpPdf)) File.Delete(tmpPdf);
         }
     }
+
+    [Fact]
+    public void V12Fixes_ChartDataPointsPrecedeCatAndVal_AndReplaceUpdatesRichRuns()
+    {
+        var tmp = Path.Combine(Path.GetTempPath(), $"folio_slides_v12_dpt_{Guid.NewGuid():N}.pptx");
+        try
+        {
+            var deck = new SlideDeckModel { Title = "Schema Order Deck" };
+            var page = new SlidePage { BackgroundHex = "#0F172A" };
+            page.Elements.Add(new SlideElement
+            {
+                Kind = SlideElementKind.Chart,
+                ChartKind = SlideChartKind.Pie,
+                X = 0.1, Y = 0.1, Width = 0.4, Height = 0.4,
+                Text = "Pie",
+                ChartData = [new("A", 10, "#2DD4BF"), new("B", 20, "#4F8CFF")]
+            });
+            page.Elements.Add(new SlideElement
+            {
+                Kind = SlideElementKind.Chart,
+                ChartKind = SlideChartKind.Bar,
+                X = 0.5, Y = 0.1, Width = 0.4, Height = 0.4,
+                Text = "SingleBar",
+                ChartData = [new("A", 10, "#2DD4BF"), new("B", 20, "#4F8CFF")]
+            });
+            page.Elements.Add(new SlideElement
+            {
+                Kind = SlideElementKind.Text,
+                X = 0.1, Y = 0.6, Width = 0.8, Height = 0.2,
+                Text = "Hello OldWord",
+                RichRuns = [new("Hello ", Bold: true), new("OldWord", Italic: true)]
+            });
+            deck.Slides.Add(page);
+
+            // ReplaceAllText updates RichRuns too
+            var session = new Folio.Slides.Core.Services.SlideDocumentSession(deck);
+            Assert.Equal(1, session.ReplaceAllText("OldWord", "NewWord"));
+            Assert.Equal("Hello NewWord", session.Model.Slides[0].Elements[2].Text);
+            Assert.Contains(session.Model.Slides[0].Elements[2].RichRuns, r => r.Italic && r.Text == "NewWord");
+
+            PptxSerializer.Save(session.Model, tmp);
+            using var pkg = PresentationDocument.Open(tmp, false);
+            var chartParts = pkg.PresentationPart!.SlideParts.First().ChartParts.ToList();
+            Assert.Equal(2, chartParts.Count);
+            foreach (var cp in chartParts)
+            {
+                var ser = cp.ChartSpace!.Descendants<DocumentFormat.OpenXml.Drawing.Charts.PieChartSeries>().FirstOrDefault() as DocumentFormat.OpenXml.OpenXmlElement
+                    ?? cp.ChartSpace!.Descendants<DocumentFormat.OpenXml.Drawing.Charts.BarChartSeries>().First();
+                var children = ser.ChildElements.ToList();
+                var lastDptIdx = children.FindLastIndex(c => c is DocumentFormat.OpenXml.Drawing.Charts.DataPoint);
+                var catIdx = children.FindIndex(c => c is DocumentFormat.OpenXml.Drawing.Charts.CategoryAxisData);
+                var valIdx = children.FindIndex(c => c is DocumentFormat.OpenXml.Drawing.Charts.Values);
+                Assert.True(lastDptIdx >= 0 && lastDptIdx < catIdx && catIdx < valIdx,
+                    $"Expected dPt({lastDptIdx}) < cat({catIdx}) < val({valIdx}) per ISO/IEC 29500");
+            }
+        }
+        finally
+        {
+            if (File.Exists(tmp)) File.Delete(tmp);
+        }
+    }
 }

@@ -170,6 +170,7 @@ public sealed class MoveAnnotationCommand(PdfPageInfo page, string annotationId,
         WhiteoutAnnotation w => w with { Rect = OffsetRect(w.Rect, dx, dy) },
         RedactionAnnotation d => d with { Rect = OffsetRect(d.Rect, dx, dy) },
         TextAnnotation t => t with { X = Math.Clamp(t.X + dx, 0, 0.98), Y = Math.Clamp(t.Y + dy, 0, 0.98) },
+        StickyNoteAnnotation sn => sn with { X = Math.Clamp(sn.X + dx, 0, 0.96), Y = Math.Clamp(sn.Y + dy, 0, 0.96) },
         StampAnnotation s => s with { X = Math.Clamp(s.X + dx, 0, 0.95), Y = Math.Clamp(s.Y + dy, 0, 0.95) },
         ImageStampAnnotation img => img with { Rect = OffsetRect(img.Rect, dx, dy) },
         ArrowAnnotation a => a with

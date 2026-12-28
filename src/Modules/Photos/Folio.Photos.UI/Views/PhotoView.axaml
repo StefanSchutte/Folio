@@ -218,7 +218,8 @@
                                             ActiveMarkupTool="{Binding ActiveMarkupTool}"
                                             MarkupColorHex="{Binding MarkupColorHex}"
                                             Markups="{Binding Markups}"
-                                            SelectedMarkupId="{Binding SelectedMarkupId, Mode=TwoWay}" />
+                                            SelectedMarkupId="{Binding SelectedMarkupId, Mode=TwoWay}"
+                                            ActiveCropRect="{Binding ActiveNonDestructiveCrop}" />
 
           <!-- Floating Sibling Navigation (< / >) when viewing a folder image -->
           <Button IsVisible="{Binding CanNavigateSiblings}"
@@ -246,20 +247,20 @@
         </Panel>
 
         <!-- Bottom Folder Thumbnail Filmstrip & Star Ratings -->
-        <Border Grid.Row="1" IsVisible="{Binding CanNavigateSiblings}"
+        <Border Grid.Row="1" IsVisible="{Binding HasSavedFile}"
                 Background="{DynamicResource FolioSurfaceBg}"
                 BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="0,1,0,0" Padding="8,5">
           <StackPanel Spacing="5">
             <Grid ColumnDefinitions="Auto,*,Auto">
               <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
                 <TextBlock Text="RATE:" FontSize="9" FontWeight="Bold" Foreground="{DynamicResource FolioTextMuted}" VerticalAlignment="Center" Margin="0,0,4,0" />
-                <Button Classes="toolbar" Command="{Binding SetRatingCommand}" CommandParameter="1" Content="★1" FontSize="10" MinHeight="20" Padding="4,1" />
-                <Button Classes="toolbar" Command="{Binding SetRatingCommand}" CommandParameter="2" Content="★2" FontSize="10" MinHeight="20" Padding="4,1" />
-                <Button Classes="toolbar" Command="{Binding SetRatingCommand}" CommandParameter="3" Content="★3" FontSize="10" MinHeight="20" Padding="4,1" />
-                <Button Classes="toolbar" Command="{Binding SetRatingCommand}" CommandParameter="4" Content="★4" FontSize="10" MinHeight="20" Padding="4,1" />
-                <Button Classes="toolbar" Command="{Binding SetRatingCommand}" CommandParameter="5" Content="★5" FontSize="10" MinHeight="20" Padding="4,1" />
+                <Button Classes="toolbar" Classes.active="{Binding IsRating1}" Command="{Binding SetRatingCommand}" CommandParameter="1" Content="★1" FontSize="10" MinHeight="20" Padding="4,1" />
+                <Button Classes="toolbar" Classes.active="{Binding IsRating2}" Command="{Binding SetRatingCommand}" CommandParameter="2" Content="★2" FontSize="10" MinHeight="20" Padding="4,1" />
+                <Button Classes="toolbar" Classes.active="{Binding IsRating3}" Command="{Binding SetRatingCommand}" CommandParameter="3" Content="★3" FontSize="10" MinHeight="20" Padding="4,1" />
+                <Button Classes="toolbar" Classes.active="{Binding IsRating4}" Command="{Binding SetRatingCommand}" CommandParameter="4" Content="★4" FontSize="10" MinHeight="20" Padding="4,1" />
+                <Button Classes="toolbar" Classes.active="{Binding IsRating5}" Command="{Binding SetRatingCommand}" CommandParameter="5" Content="★5" FontSize="10" MinHeight="20" Padding="4,1" />
               </StackPanel>
-              <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+              <StackPanel Grid.Column="2" IsVisible="{Binding CanNavigateSiblings}" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
                 <TextBlock Text="FILTER:" FontSize="9" FontWeight="Bold" Foreground="{DynamicResource FolioTextMuted}" VerticalAlignment="Center" Margin="0,0,4,0" />
                 <Button Classes="toolbar" Command="{Binding SetMinRatingFilterCommand}" CommandParameter="0" Content="All" FontSize="9.5" MinHeight="20" Padding="5,1" />
                 <Button Classes="toolbar" Command="{Binding SetMinRatingFilterCommand}" CommandParameter="3" Content="3★+" FontSize="9.5" MinHeight="20" Padding="5,1" />
@@ -267,7 +268,7 @@
                 <Button Classes="toolbar" Command="{Binding SetMinRatingFilterCommand}" CommandParameter="5" Content="5★" FontSize="9.5" MinHeight="20" Padding="5,1" />
               </StackPanel>
             </Grid>
-            <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+            <ScrollViewer IsVisible="{Binding CanNavigateSiblings}" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
               <ItemsControl ItemsSource="{Binding FilmstripItems}">
                 <ItemsControl.ItemsPanel>
                   <ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="6" /></ItemsPanelTemplate>
@@ -322,13 +323,15 @@
               <!-- Quick Presets -->
               <StackPanel Spacing="6">
                 <TextBlock Text="PRESETS" FontSize="9.5" FontWeight="SemiBold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
-                <UniformGrid Columns="3">
-                  <Button Classes="toolbar" Command="{Binding ApplyPresetCommand}" CommandParameter="original" Content="Original" FontSize="10.5" MinHeight="25" Padding="4,2" Margin="0,0,4,4" Background="{DynamicResource FolioChromeBg}" BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-                  <Button Classes="toolbar" Command="{Binding ApplyPresetCommand}" CommandParameter="vivid" Content="Vivid" FontSize="10.5" MinHeight="25" Padding="4,2" Margin="2,0,2,4" Background="{DynamicResource FolioChromeBg}" BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-                  <Button Classes="toolbar" Command="{Binding ApplyPresetCommand}" CommandParameter="warm" Content="Warm" FontSize="10.5" MinHeight="25" Padding="4,2" Margin="4,0,0,4" Background="{DynamicResource FolioChromeBg}" BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-                  <Button Classes="toolbar" Command="{Binding ApplyPresetCommand}" CommandParameter="cool" Content="Cool" FontSize="10.5" MinHeight="25" Padding="4,2" Margin="0,0,4,0" Background="{DynamicResource FolioChromeBg}" BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-                  <Button Classes="toolbar" Command="{Binding ApplyPresetCommand}" CommandParameter="bw" Content="B&amp;W" FontSize="10.5" MinHeight="25" Padding="4,2" Margin="2,0,2,0" Background="{DynamicResource FolioChromeBg}" BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-                  <Button Classes="toolbar" Command="{Binding ApplyPresetCommand}" CommandParameter="dramatic" Content="Dramatic" FontSize="10.5" MinHeight="25" Padding="4,2" Margin="4,0,0,0" Background="{DynamicResource FolioChromeBg}" BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                <UniformGrid Columns="2">
+                  <Button Classes="toolbar" Command="{Binding ApplyPresetCommand}" CommandParameter="original" Content="Original" FontSize="10.5" MinHeight="25" Padding="4,2" Margin="0,0,3,4" Background="{DynamicResource FolioChromeBg}" BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  <Button Classes="toolbar" Command="{Binding ApplyPresetCommand}" CommandParameter="vivid" Content="Vivid" FontSize="10.5" MinHeight="25" Padding="4,2" Margin="3,0,0,4" Background="{DynamicResource FolioChromeBg}" BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  <Button Classes="toolbar" Command="{Binding ApplyPresetCommand}" CommandParameter="warm" Content="Warm" FontSize="10.5" MinHeight="25" Padding="4,2" Margin="0,0,3,4" Background="{DynamicResource FolioChromeBg}" BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  <Button Classes="toolbar" Command="{Binding ApplyPresetCommand}" CommandParameter="cool" Content="Cool" FontSize="10.5" MinHeight="25" Padding="4,2" Margin="3,0,0,4" Background="{DynamicResource FolioChromeBg}" BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  <Button Classes="toolbar" Command="{Binding ApplyPresetCommand}" CommandParameter="bw" Content="B&amp;W" FontSize="10.5" MinHeight="25" Padding="4,2" Margin="0,0,3,4" Background="{DynamicResource FolioChromeBg}" BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  <Button Classes="toolbar" Command="{Binding ApplyPresetCommand}" CommandParameter="sepia" Content="Sepia" FontSize="10.5" MinHeight="25" Padding="4,2" Margin="3,0,0,4" Background="{DynamicResource FolioChromeBg}" BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  <Button Classes="toolbar" Command="{Binding ApplyPresetCommand}" CommandParameter="dramatic" Content="Dramatic" FontSize="10.5" MinHeight="25" Padding="4,2" Margin="0,0,3,0" Background="{DynamicResource FolioChromeBg}" BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  <Button Classes="toolbar" Command="{Binding ApplyPresetCommand}" CommandParameter="cinematic" Content="Cinematic" FontSize="10.5" MinHeight="25" Padding="4,2" Margin="3,0,0,0" Background="{DynamicResource FolioChromeBg}" BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
                 </UniformGrid>
               </StackPanel>
 
@@ -504,12 +507,16 @@
               <StackPanel Spacing="6">
                 <TextBlock Text="LOCAL RETOUCH &amp; MASKS" FontSize="9.5" FontWeight="SemiBold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
                 <UniformGrid Columns="2">
-                  <Button Classes="toolbar" Command="{Binding SetMarkupToolCommand}" CommandParameter="SpotHeal" Content="🩹 Spot Heal" FontSize="10.5" Margin="0,0,2,0" ToolTip.Tip="Drag from blemish to clean patch to heal" />
-                  <Button Classes="toolbar" Command="{Binding SetMarkupToolCommand}" CommandParameter="RadialMask" Content="◎ Radial Mask" FontSize="10.5" Margin="2,0,0,0" ToolTip.Tip="Drag ellipse on photo for local exposure mask" />
+                  <Button Classes="toolbar" Classes.active="{Binding IsSpotHealActive}" Command="{Binding SetMarkupToolCommand}" CommandParameter="SpotHeal" Content="🩹 Spot Heal" FontSize="10.5" Margin="0,0,2,0" ToolTip.Tip="Drag from blemish to clean patch to heal" />
+                  <Button Classes="toolbar" Classes.active="{Binding IsRadialMaskActive}" Command="{Binding SetMarkupToolCommand}" CommandParameter="RadialMask" Content="◎ Radial Mask" FontSize="10.5" Margin="2,0,0,0" ToolTip.Tip="Drag ellipse on photo for local exposure mask" />
                 </UniformGrid>
-                <Grid ColumnDefinitions="64,*" ColumnSpacing="6">
-                  <TextBlock Grid.Column="0" Text="Mask EV" FontSize="10.5" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
-                  <Slider Grid.Column="1" Minimum="-2" Maximum="2" Value="{Binding RadialMaskExposure}" />
+                <Grid ColumnDefinitions="64,*" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="6">
+                  <TextBlock Grid.Row="0" Grid.Column="0" Text="Mask EV" FontSize="10.5" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
+                  <Slider Grid.Row="0" Grid.Column="1" Minimum="-2" Maximum="2" Value="{Binding RadialMaskExposure}" />
+                  <TextBlock Grid.Row="1" Grid.Column="0" Text="Mask Sat" FontSize="10.5" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
+                  <Slider Grid.Row="1" Grid.Column="1" Minimum="-100" Maximum="100" Value="{Binding RadialMaskSaturation}" />
+                  <TextBlock Grid.Row="2" Grid.Column="0" Text="Mask Warm" FontSize="10.5" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
+                  <Slider Grid.Row="2" Grid.Column="1" Minimum="-100" Maximum="100" Value="{Binding RadialMaskWarmth}" />
                 </Grid>
                 <CheckBox IsChecked="{Binding RadialMaskInvert}" Content="Invert radial mask (affect outside)" FontSize="10.5" />
                 <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">

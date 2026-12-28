@@ -27,6 +27,7 @@ public interface IPdfDocumentWriter
     Task<(long BeforeBytes, long AfterBytes)> OptimizeAsync(
         string sourcePath,
         string destinationPath,
+        string? openPassword = null,
         CancellationToken cancellationToken = default);
 
     Task FlattenAsync(
@@ -87,6 +88,7 @@ public sealed class PdfDocumentWriter(IPdfRenderScheduler renderScheduler) : IPd
     public Task<(long BeforeBytes, long AfterBytes)> OptimizeAsync(
         string sourcePath,
         string destinationPath,
+        string? openPassword = null,
         CancellationToken cancellationToken = default)
     {
         return Task.Run(() =>
@@ -100,7 +102,9 @@ public sealed class PdfDocumentWriter(IPdfRenderScheduler renderScheduler) : IPd
 
             try
             {
-                using (var srcDoc = PdfReader.Open(fullSrc, PdfDocumentOpenMode.Import))
+                using (var srcDoc = string.IsNullOrEmpty(openPassword)
+                    ? PdfReader.Open(fullSrc, PdfDocumentOpenMode.Import)
+                    : PdfReader.Open(fullSrc, openPassword, PdfDocumentOpenMode.Import))
                 using (var output = new PdfDocument())
                 {
                     output.Options.FlateEncodeMode = PdfFlateEncodeMode.BestCompression;
@@ -163,13 +167,13 @@ public sealed class PdfDocumentWriter(IPdfRenderScheduler renderScheduler) : IPd
                         cancellationToken.ThrowIfCancellationRequested();
                         var pageInfo = model.Pages[i];
                         var srcPath = pageInfo.SourceFilePath ?? model.FilePath;
-                        var outPage = BuildRedactedPage(output, srcPath, pageInfo, dpi, disposables);
+                        var outPage = BuildRedactedPage(output, srcPath, pageInfo, dpi, disposables, model.OpenPassword);
                         ApplyCropBox(outPage, pageInfo.CropBox);
                         var pageLabel = model.AddPageNumbers
                             ? string.Create(CultureInfo.InvariantCulture, $"Page {i + 1} of {model.Pages.Count}")
                             : null;
                         var batesLabel = FormatBatesLabel(model.Bates, i);
-                        DrawOverlays(outPage, pageInfo, model.Watermark, pageLabel, batesLabel, model.HeaderFooter, i + 1, model.Pages.Count, model.Metadata.Title, includeRedactions: false, pageRotation: 0);
+                        DrawOverlays(outPage, pageInfo, model.Watermark, pageLabel, batesLabel, model.HeaderFooter, i + 1, model.Pages.Count, model.Metadata.Title, includeRedactions: false, pageRotation: 0, burnStandardAnnots: true);
                     }
 
                     output.Save(tempPath);
@@ -206,6 +210,7 @@ public sealed class PdfDocumentWriter(IPdfRenderScheduler renderScheduler) : IPd
                 model.FilePath,
                 new PdfDocumentMetadata(null, null, null, null, null, model.Pages.Count, 0),
                 model.Pages);
+            sanitized.OpenPassword = model.OpenPassword;
             sanitized.Watermark = model.Watermark;
             sanitized.Bates = model.Bates;
             sanitized.HeaderFooter = model.HeaderFooter;
@@ -263,7 +268,7 @@ public sealed class PdfDocumentWriter(IPdfRenderScheduler renderScheduler) : IPd
         Directory.CreateDirectory(destDir);
         var tempPath = Path.Combine(destDir, $".{Path.GetFileName(fullDest)}.{Guid.NewGuid():N}.folio.tmp");
 
-        var pathComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        var pathComparer = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
         var importedDocs = new Dictionary<string, PdfDocument>(pathComparer);
         var disposables = new List<IDisposable>();
 
@@ -452,11 +457,11 @@ public sealed class PdfDocumentWriter(IPdfRenderScheduler renderScheduler) : IPd
 
     private static void WriteStandardAnnots(PdfDocument doc, PdfPage outPage, PdfPageInfo pageInfo)
     {
-        if (pageInfo.Annotations.Count == 0) return;
+        var annots = outPage.Elements.GetArray("/Annots");
+        if (annots is null && pageInfo.Annotations.Count == 0) return;
 
         var pw = Math.Max(1.0, outPage.Width.Point);
         var ph = Math.Max(1.0, outPage.Height.Point);
-        var annots = outPage.Elements.GetArray("/Annots");
         if (annots is null)
         {
             annots = new PdfArray(doc);
@@ -464,7 +469,7 @@ public sealed class PdfDocumentWriter(IPdfRenderScheduler renderScheduler) : IPd
         }
         else
         {
-            // Remove previous non-widget/non-link standard markup annots so round-trip edits don't duplicate
+            // Remove previous non-widget/non-link standard markup annots so round-trip edits & deletions don't leave ghosts
             for (var i = annots.Elements.Count - 1; i >= 0; i--)
             {
                 var d = annots.Elements[i] is PdfReference r ? r.Value as PdfDictionary : annots.Elements[i] as PdfDictionary;
@@ -473,6 +478,7 @@ public sealed class PdfDocumentWriter(IPdfRenderScheduler renderScheduler) : IPd
                     annots.Elements.RemoveAt(i);
             }
         }
+        if (pageInfo.Annotations.Count == 0) return;
 
         PdfArray MakeRect(NormalizedRect nr)
         {
@@ -734,7 +740,8 @@ public sealed class PdfDocumentWriter(IPdfRenderScheduler renderScheduler) : IPd
         int totalPages,
         string? docTitle,
         bool includeRedactions,
-        int pageRotation)
+        int pageRotation,
+        bool burnStandardAnnots = false)
     {
         using var gfx = XGraphics.FromPdfPage(outPage, XGraphicsPdfPageOptions.Append);
         var rawW = outPage.Width.Point;
@@ -775,6 +782,12 @@ public sealed class PdfDocumentWriter(IPdfRenderScheduler renderScheduler) : IPd
 
         foreach (var annotation in pageInfo.Annotations)
         {
+            // Editable standard PDF /Annots (Highlight, Square, Circle, FreeText, Ink, StickyNote) are written
+            // exclusively via WriteStandardAnnots on normal Save so they remain editable/deletable without
+            // leaving undeletable content-stream ghosts; only burn them into the stream on FlattenAsync.
+            if (!burnStandardAnnots && annotation is HighlightAnnotation or RectAnnotation or EllipseAnnotation or TextAnnotation or InkAnnotation or StickyNoteAnnotation)
+                continue;
+
             switch (annotation)
             {
                 case HighlightAnnotation h:

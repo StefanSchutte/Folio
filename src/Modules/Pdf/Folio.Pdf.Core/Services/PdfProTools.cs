@@ -57,7 +57,7 @@ public static class PdfProTools
         ["Dates (ISO)"] = @"\b\d{4}-\d{2}-\d{2}\b"
     };
 
-    public static PdfPreflightReport RunPreflight(string filePath)
+    public static PdfPreflightReport RunPreflight(string filePath, string? openPassword = null)
     {
         var fi = new FileInfo(filePath);
         var checks = new List<PdfPreflightCheck>();
@@ -69,7 +69,9 @@ public static class PdfProTools
         var version = "1.7";
         var pageCount = 0;
 
-        using (var pig = UglyToad.PdfPig.PdfDocument.Open(filePath))
+        using (var pig = string.IsNullOrEmpty(openPassword)
+            ? UglyToad.PdfPig.PdfDocument.Open(filePath)
+            : UglyToad.PdfPig.PdfDocument.Open(filePath, new UglyToad.PdfPig.ParsingOptions { Password = openPassword }))
         {
             pageCount = pig.NumberOfPages;
             version = pig.Version.ToString("0.0", CultureInfo.InvariantCulture);
@@ -90,7 +92,9 @@ public static class PdfProTools
             }
         }
 
-        using (var sharp = PdfReader.Open(filePath, PdfDocumentOpenMode.Import))
+        using (var sharp = string.IsNullOrEmpty(openPassword)
+            ? PdfReader.Open(filePath, PdfDocumentOpenMode.Import)
+            : PdfReader.Open(filePath, openPassword, PdfDocumentOpenMode.Import))
         {
             var acro = sharp.Internals.Catalog.Elements.GetDictionary("/AcroForm");
             if (acro?.Elements.GetArray("/Fields") is { } fields)
@@ -490,14 +494,16 @@ public static class PdfProTools
     /// <summary>
     /// Computes a SHA-256 cryptographic digest of the source PDF and appends a signed Integrity Audit Certificate page.
     /// </summary>
-    public static string ExportWithIntegritySeal(string sourcePath, string destinationPath, string signerName)
+    public static string ExportWithIntegritySeal(string sourcePath, string destinationPath, string signerName, string? openPassword = null)
     {
         IO.SystemFontResolver.EnsureRegistered();
         var bytes = File.ReadAllBytes(sourcePath);
         var sha256 = Convert.ToHexString(SHA256.HashData(bytes));
         var timestamp = DateTimeOffset.UtcNow.ToString("yyyy-MM-dd HH:mm:ss 'UTC'", CultureInfo.InvariantCulture);
 
-        using var src = PdfReader.Open(sourcePath, PdfDocumentOpenMode.Import);
+        using var src = string.IsNullOrEmpty(openPassword)
+            ? PdfReader.Open(sourcePath, PdfDocumentOpenMode.Import)
+            : PdfReader.Open(sourcePath, openPassword, PdfDocumentOpenMode.Import);
         using var outDoc = new PdfDocument();
         outDoc.Info.Title = src.Info.Title;
         outDoc.Info.Keywords = $"SHA256:{sha256}";

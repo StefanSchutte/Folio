@@ -204,6 +204,7 @@ public static class PdfOfflineOcrEngine
         IPdfRenderScheduler renderScheduler,
         string destinationPath,
         int dpi = 160,
+        string? sourcePdfOverride = null,
         CancellationToken cancellationToken = default)
     {
         var pageResults = new List<OcrPageResult>(model.Pages.Count);
@@ -251,9 +252,14 @@ public static class PdfOfflineOcrEngine
             Directory.CreateDirectory(Path.GetDirectoryName(fullDest) ?? ".");
             var tmp = fullDest + ".folio.tmp";
 
-            using (var doc = string.IsNullOrEmpty(model.OpenPassword)
-                ? PdfReader.Open(model.FilePath, PdfDocumentOpenMode.Modify)
-                : PdfReader.Open(model.FilePath, model.OpenPassword, PdfDocumentOpenMode.Modify))
+            var basePdfPath = !string.IsNullOrWhiteSpace(sourcePdfOverride) && File.Exists(sourcePdfOverride)
+                ? sourcePdfOverride
+                : model.FilePath;
+            var openPwd = string.Equals(basePdfPath, model.FilePath, StringComparison.OrdinalIgnoreCase) ? model.OpenPassword : null;
+
+            using (var doc = string.IsNullOrEmpty(openPwd)
+                ? PdfReader.Open(basePdfPath, PdfDocumentOpenMode.Modify)
+                : PdfReader.Open(basePdfPath, openPwd, PdfDocumentOpenMode.Modify))
             {
                 for (var i = 0; i < Math.Min(doc.PageCount, pageResults.Count); i++)
                 {

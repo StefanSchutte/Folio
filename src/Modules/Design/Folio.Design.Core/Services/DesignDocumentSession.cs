@@ -197,6 +197,12 @@ public sealed class DesignDocumentSession : IDocumentSession
         StateChanged?.Invoke(this, EventArgs.Empty);
     }
 
+    public async Task<bool> TryWriteRecoverySnapshotAsync(string snapshotPath, CancellationToken cancellationToken = default)
+    {
+        await DesignSerializer.SaveAsync(Model, snapshotPath, cancellationToken);
+        return true;
+    }
+
     public Task<PrintableDocument?> PrepareForPrintAsync(CancellationToken cancellationToken = default)
     {
         var tempPdf = Path.Combine(Path.GetTempPath(), $"folio_design_print_{Guid.NewGuid():N}.pdf");

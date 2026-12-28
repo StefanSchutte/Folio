@@ -159,7 +159,7 @@ public sealed class StoryWebControl : Control
         if (ents is null || ents.Count == 0)
         {
             var empty = new FormattedText("Add Story Bible entries & relationships to visualize your character and concept web.",
-                CultureInfo.CurrentCulture, FlowDirection.LeftToRight, new Typeface("Segoe UI"), 12,
+                CultureInfo.CurrentCulture, FlowDirection.LeftToRight, Typeface.Default, 12,
                 new SolidColorBrush(Color.FromRgb(148, 163, 184)))
             { MaxTextWidth = Math.Max(140, Bounds.Width - 32), TextAlignment = TextAlignment.Center };
             context.DrawText(empty, new Point(16, Bounds.Height / 2 - empty.Height / 2));
@@ -171,7 +171,7 @@ public sealed class StoryWebControl : Control
         var activeEdgePen = new Pen(new SolidColorBrush(Color.FromArgb(230, 45, 212, 191)), 2.2);
         var labelBg = new SolidColorBrush(Color.FromArgb(230, 15, 23, 42));
         var labelFg = new SolidColorBrush(Color.FromRgb(203, 213, 225));
-        var tf = new Typeface("Segoe UI", FontStyle.Normal, FontWeight.Medium);
+        var tf = new Typeface(FontFamily.Default, FontStyle.Normal, FontWeight.Medium);
 
         if (Relations is not null)
         {
@@ -243,7 +243,7 @@ public sealed class StoryWebControl : Control
         }
 
         var hint = new FormattedText("Click a node to inspect · Drag nodes to arrange map",
-            CultureInfo.CurrentCulture, FlowDirection.LeftToRight, new Typeface("Segoe UI"), 9.5,
+            CultureInfo.CurrentCulture, FlowDirection.LeftToRight, Typeface.Default, 9.5,
             new SolidColorBrush(Color.FromRgb(100, 116, 139)));
         context.DrawText(hint, new Point(12, Math.Max(8, Bounds.Height - 18)));
     }

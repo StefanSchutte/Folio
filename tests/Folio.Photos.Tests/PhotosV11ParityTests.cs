@@ -120,4 +120,48 @@ public sealed class PhotosV11ParityTests
             if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
         }
     }
+
+    [Fact]
+    public async Task V12Fixes_PostCropLocalEditsMapToCroppedViewport_AndAutoEnhanceAndPresetsPreserveSpatialEdits()
+    {
+        // Build a 200x200 image with a dark blemish at pixel (125, 125) -> full-space (0.625, 0.625)
+        // After cropping to bottom-right quadrant (0.5, 0.5, 0.5, 0.5), that blemish appears at viewport (0.25, 0.25)!
+        using var bmp = new SKBitmap(new SKImageInfo(200, 200, SKColorType.Bgra8888, SKAlphaType.Premul));
+        using (var c = new SKCanvas(bmp))
+        {
+            c.Clear(new SKColor(210, 210, 210));
+            using var dark = new SKPaint { Color = new SKColor(15, 15, 15) };
+            c.DrawCircle(125, 125, 6, dark);
+        }
+
+        await using var session = new PhotoDocumentSession(PhotoProcessor.CloneBitmap(bmp));
+        session.ApplyCrop(new PhotoCropRect(0.5, 0.5, 0.5, 0.5));
+        Assert.Equal(100, session.Width);
+        Assert.Equal(100, session.Height);
+
+        // User heals viewport (0.25, 0.25) from clean viewport (0.75, 0.75)
+        session.AddSpotHealFromViewport(0.25, 0.25, 0.75, 0.75, 0.08);
+        var (frame, _) = session.GetCurrentPreview();
+        // Pixel (25, 25) in 100x100 cropped frame should now be healed to light gray (~210)
+        var off = 25 * frame.Stride + 25 * 4;
+        var healedRed = frame.BgraPixels[off + 2];
+        Assert.True(healedRed > 170, $"Expected post-crop spot heal to hit (25,25), got R={healedRed}");
+
+        // Add radial mask + straighten, then run AutoEnhance & Preset — spatial edits MUST survive!
+        session.AddRadialMaskFromViewport(0.5, 0.5, 0.3, 0.3, 0.6f, 0.2f, 0.1f, false);
+        session.SetAdjustments(session.Adjustments with { StraightenDegrees = 2.5f }, recordUndo: true);
+
+        session.AutoEnhance();
+        Assert.NotNull(session.Adjustments.NonDestructiveCrop);
+        Assert.Single(session.Adjustments.SpotHeals!);
+        Assert.Single(session.Adjustments.RadialMasks!);
+        Assert.Equal(2.5f, session.Adjustments.StraightenDegrees);
+
+        var preset = PhotoAdjustments.Preset("cinematic").PreservingSpatialFrom(session.Adjustments);
+        session.SetAdjustments(preset, recordUndo: true);
+        Assert.NotNull(session.Adjustments.NonDestructiveCrop);
+        Assert.Single(session.Adjustments.SpotHeals!);
+        Assert.Single(session.Adjustments.RadialMasks!);
+        Assert.Equal(2.5f, session.Adjustments.StraightenDegrees);
+    }
 }

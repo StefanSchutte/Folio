@@ -143,12 +143,19 @@ public sealed record BinaryHexDiffRow(
     string RightHex,
     string RightAscii,
     bool HasDiff,
-    int DiffByteCount);
+    int DiffByteCount,
+    IReadOnlyList<InlineDiffSpan>? LeftHexSpans = null,
+    IReadOnlyList<InlineDiffSpan>? RightHexSpans = null,
+    IReadOnlyList<InlineDiffSpan>? LeftAsciiSpans = null,
+    IReadOnlyList<InlineDiffSpan>? RightAsciiSpans = null);
 
 public sealed record BinaryHexDiffGrid(
     IReadOnlyList<BinaryHexDiffRow> Rows,
     int ChangedBytes,
-    long TotalBytes);
+    long TotalBytes,
+    bool IsTruncated = false,
+    long ActualFileBytes = 0,
+    long WindowOffset = 0);
 
 public sealed record ImageDiffReport(
     int Width,

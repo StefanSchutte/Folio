@@ -344,6 +344,15 @@ public partial class MainWindow : Window
         }
     }
 
+    private async void OnUserTemplateClicked(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not null && sender is Button { Tag: string path })
+        {
+            try { await ViewModel.OpenFromTemplateAsync(path); }
+            catch (Exception ex) { ViewModel.StatusMessage = $"Open template failed: {ex.Message}"; }
+        }
+    }
+
     private void OnTogglePinRecentClicked(object? sender, RoutedEventArgs e)
     {
         if (ViewModel is not null && sender is Button { Tag: string path })

@@ -25,6 +25,7 @@ public sealed partial class SlidesViewModel : ObservableObject, ISessionCommandC
     private readonly HashSet<string> _multiSelectedIds = new(StringComparer.Ordinal);
     private List<SlideElement> _clipboardElements = [];
     private string? _inspectorTextBeforeEdit;
+    private List<SlideTextRun>? _inspectorRichRunsBeforeEdit;
     private (double Radius, double Opacity, double Rotation)? _slidersBeforeDrag;
     private bool _syncing;
 
@@ -268,6 +269,7 @@ public sealed partial class SlidesViewModel : ObservableObject, ISessionCommandC
         IsSelectedTextCapable = el is not null && el.Kind is not (SlideElementKind.Image or SlideElementKind.Table or SlideElementKind.Chart);
         SelectedElementText = el?.Text ?? string.Empty;
         _inspectorTextBeforeEdit = SelectedElementText;
+        _inspectorRichRunsBeforeEdit = el?.RichRuns is { Count: > 0 } ? el.RichRuns.Select(r => r with { }).ToList() : null;
         SelectedFontFamily = el?.FontFamily is { Length: > 0 } ff && FontFamilyOptions.Contains(ff) ? ff : "Segoe UI";
         SelectedFontSize = el?.FontSize ?? 22;
         IsSelectedBold = el?.Bold == true;
@@ -397,7 +399,11 @@ public sealed partial class SlidesViewModel : ObservableObject, ISessionCommandC
         _session.ExecuteEdit("Edit Text", () =>
         {
             var target = _session.Model.Slides[idx].Elements.FirstOrDefault(e => e.Id == id);
-            if (target is not null) target.Text = nextText;
+            if (target is not null)
+            {
+                target.Text = nextText;
+                target.RichRuns.Clear();
+            }
         });
     }
 
@@ -424,6 +430,7 @@ public sealed partial class SlidesViewModel : ObservableObject, ISessionCommandC
         if (el is null) return;
         // Live canvas preview without rebuilding thumbnails on every keystroke; undo is committed on LostFocus.
         el.Text = value ?? string.Empty;
+        el.RichRuns.Clear();
         RenderVersion++;
     }
 
@@ -435,8 +442,12 @@ public sealed partial class SlidesViewModel : ObservableObject, ISessionCommandC
         if (string.Equals(_inspectorTextBeforeEdit, next, StringComparison.Ordinal)) return;
         var prev = _inspectorTextBeforeEdit ?? string.Empty;
         el.Text = prev; // restore briefly so ExecuteEdit captures clean before->after undo snapshot
+        el.RichRuns.Clear();
+        if (_inspectorRichRunsBeforeEdit is { Count: > 0 })
+            el.RichRuns.AddRange(_inspectorRichRunsBeforeEdit.Select(r => r with { }));
         CommitElementText(el, next);
         _inspectorTextBeforeEdit = next;
+        _inspectorRichRunsBeforeEdit = null;
     }
 
     partial void OnSelectedChartKindChanged(string value)

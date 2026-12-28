@@ -774,12 +774,174 @@ public static class ExtendedArchiveFormats
         return result;
     }
 
+    /// <summary>
+    /// Iterates every entry in a .7z, .rar, .zst, or .tar.zst archive in a single O(N) pass
+    /// (avoiding O(N^2) full-archive re-decompression when extracting, searching, or verifying).
+    /// </summary>
+    public static void ForEachEntry(
+        string archivePath,
+        ArchiveKind kind,
+        Action<string, bool, Func<byte[]>> onEntry,
+        CancellationToken ct = default)
+    {
+        if (kind == ArchiveKind.Zstd)
+        {
+            ct.ThrowIfCancellationRequested();
+            var payload = DecompressZstdFile(archivePath);
+            var name = Path.GetFileName(archivePath);
+            var inner = name.EndsWith(".zst", StringComparison.OrdinalIgnoreCase) && name.Length > 4 ? name[..^4] : name + ".bin";
+            onEntry(inner, false, () => payload);
+            return;
+        }
+
+        if (kind == ArchiveKind.TarZstd)
+        {
+            var payload = DecompressZstdFile(archivePath);
+            using var ms = new MemoryStream(payload);
+            using var reader = new TarReader(ms);
+            while (reader.GetNextEntry() is { } entry)
+            {
+                ct.ThrowIfCancellationRequested();
+                var norm = entry.Name.Replace('\\', '/').TrimStart('/');
+                if (norm.StartsWith("./", StringComparison.Ordinal)) norm = norm[2..];
+                if (string.IsNullOrEmpty(norm) || norm == ".") continue;
+                var isDir = entry.EntryType == TarEntryType.Directory || norm.EndsWith('/');
+                if (isDir)
+                {
+                    if (!norm.EndsWith('/')) norm += "/";
+                    onEntry(norm, true, () => []);
+                }
+                else if (entry.EntryType is TarEntryType.RegularFile or TarEntryType.V7RegularFile)
+                {
+                    using var outMs = new MemoryStream();
+                    entry.DataStream?.CopyTo(outMs);
+                    var bytes = outMs.ToArray();
+                    onEntry(norm, false, () => bytes);
+                }
+            }
+            return;
+        }
+
+        if (kind == ArchiveKind.SevenZip)
+        {
+            if (TryParseUncompressed7z(archivePath, out var items))
+            {
+                using var fs = File.OpenRead(archivePath);
+                foreach (var it in items)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var norm = it.FullName.Replace('\\', '/').TrimStart('/');
+                    if (it.IsDirectory)
+                    {
+                        if (!norm.EndsWith('/')) norm += "/";
+                        onEntry(norm, true, () => []);
+                    }
+                    else
+                    {
+                        var captured = it;
+                        onEntry(norm, false, () =>
+                        {
+                            fs.Seek(captured.DataOffset, SeekOrigin.Begin);
+                            var buf = new byte[captured.Size];
+                            if (buf.Length > 0) fs.ReadExactly(buf);
+                            return buf;
+                        });
+                    }
+                }
+                return;
+            }
+            ForEachVia7zCli(archivePath, onEntry, ct);
+            return;
+        }
+
+        if (kind == ArchiveKind.Rar)
+        {
+            var items = ParseRarItems(archivePath);
+            if (items.Count > 0 && items.All(i => i.IsDirectory || i.IsStored))
+            {
+                using var fs = File.OpenRead(archivePath);
+                foreach (var it in items)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var norm = it.FullName.Replace('\\', '/').TrimStart('/');
+                    if (it.IsDirectory)
+                    {
+                        if (!norm.EndsWith('/')) norm += "/";
+                        onEntry(norm, true, () => []);
+                    }
+                    else
+                    {
+                        var captured = it;
+                        onEntry(norm, false, () =>
+                        {
+                            fs.Seek(captured.DataOffset, SeekOrigin.Begin);
+                            var buf = new byte[captured.PackedSize];
+                            if (buf.Length > 0) fs.ReadExactly(buf);
+                            return buf;
+                        });
+                    }
+                }
+                return;
+            }
+            ForEachVia7zCli(archivePath, onEntry, ct);
+        }
+    }
+
+    private static void ForEachVia7zCli(string archivePath, Action<string, bool, Func<byte[]>> onEntry, CancellationToken ct)
+    {
+        var tmpDir = Path.Combine(Path.GetTempPath(), $"folio_extall_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmpDir);
+        try
+        {
+            if (!TryRunExternalTool("7z", $"x -y -o\"{tmpDir}\" \"{archivePath}\""))
+                throw new NotSupportedException("Compressed archive requires '7z' CLI on PATH (Store/Copy entries extract natively).");
+
+            var root = Path.GetFullPath(tmpDir);
+            foreach (var dir in Directory.EnumerateDirectories(root, "*", SearchOption.AllDirectories))
+            {
+                ct.ThrowIfCancellationRequested();
+                var rel = Path.GetRelativePath(root, dir).Replace('\\', '/').TrimEnd('/') + "/";
+                onEntry(rel, true, () => []);
+            }
+            foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
+            {
+                ct.ThrowIfCancellationRequested();
+                var rel = Path.GetRelativePath(root, file).Replace('\\', '/');
+                var captured = file;
+                onEntry(rel, false, () => File.ReadAllBytes(captured));
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(tmpDir)) { try { Directory.Delete(tmpDir, recursive: true); } catch { /* ignore */ } }
+        }
+    }
+
+    private static string ResolveExternalToolPath(string tool)
+    {
+        if (OperatingSystem.IsMacOS())
+        {
+            string[] candidates = tool.ToLowerInvariant() switch
+            {
+                "7z" => ["/opt/homebrew/bin/7zz", "/opt/homebrew/bin/7z", "/usr/local/bin/7zz", "/usr/local/bin/7z", "7zz", "7z"],
+                "zstd" => ["/opt/homebrew/bin/zstd", "/usr/local/bin/zstd", "zstd"],
+                _ => [tool]
+            };
+            foreach (var c in candidates)
+            {
+                if (Path.IsPathRooted(c) && File.Exists(c))
+                    return c;
+            }
+        }
+        return tool;
+    }
+
     private static bool TryListVia7zCli(string archivePath, out List<ArchiveEntryInfo> entries)
     {
         entries = [];
         try
         {
-            var psi = new ProcessStartInfo("7z", $"l -slt \"{archivePath}\"")
+            var psi = new ProcessStartInfo(ResolveExternalToolPath("7z"), $"l -slt \"{archivePath}\"")
             {
                 RedirectStandardOutput = true,
                 UseShellExecute = false,
@@ -839,7 +1001,8 @@ public static class ExtendedArchiveFormats
     {
         try
         {
-            var psi = new ProcessStartInfo(exe, args)
+            var resolvedExe = ResolveExternalToolPath(exe);
+            var psi = new ProcessStartInfo(resolvedExe, args)
             {
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,

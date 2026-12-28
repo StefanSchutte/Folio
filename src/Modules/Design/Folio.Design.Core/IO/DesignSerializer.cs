@@ -226,31 +226,44 @@ public static class DesignSerializer
             case DesignNodeKind.Path when n.BezierAnchors.Count >= 2:
             {
                 var d = new StringBuilder();
-                var a0 = n.BezierAnchors[0];
-                d.AppendFormat(inv, "M {0:0.##} {1:0.##}", n.X + a0.X, n.Y + a0.Y);
-                for (var i = 1; i < n.BezierAnchors.Count; i++)
+                var contourStart = 0;
+                var hasMultiContour = false;
+                for (var i = 0; i <= n.BezierAnchors.Count; i++)
                 {
-                    var prev = n.BezierAnchors[i - 1];
-                    var cur = n.BezierAnchors[i];
-                    if (DesignVectorEngine.IsStraightSegment(prev, cur))
-                        d.AppendFormat(inv, " L {0:0.##} {1:0.##}", n.X + cur.X, n.Y + cur.Y);
-                    else
-                        d.AppendFormat(inv, " C {0:0.##} {1:0.##}, {2:0.##} {3:0.##}, {4:0.##} {5:0.##}",
-                            n.X + prev.X + prev.OutDx, n.Y + prev.Y + prev.OutDy,
-                            n.X + cur.X + cur.InDx, n.Y + cur.Y + cur.InDy,
-                            n.X + cur.X, n.Y + cur.Y);
+                    var isBreak = i == n.BezierAnchors.Count || (i > contourStart && n.BezierAnchors[i].IsSubPathStart);
+                    if (!isBreak) continue;
+                    if (i - contourStart >= 2)
+                    {
+                        if (d.Length > 0) { d.Append(' '); hasMultiContour = true; }
+                        var a0 = n.BezierAnchors[contourStart];
+                        d.AppendFormat(inv, "M {0:0.##} {1:0.##}", n.X + a0.X, n.Y + a0.Y);
+                        for (var j = contourStart + 1; j < i; j++)
+                        {
+                            var prev = n.BezierAnchors[j - 1];
+                            var cur = n.BezierAnchors[j];
+                            if (DesignVectorEngine.IsStraightSegment(prev, cur))
+                                d.AppendFormat(inv, " L {0:0.##} {1:0.##}", n.X + cur.X, n.Y + cur.Y);
+                            else
+                                d.AppendFormat(inv, " C {0:0.##} {1:0.##}, {2:0.##} {3:0.##}, {4:0.##} {5:0.##}",
+                                    n.X + prev.X + prev.OutDx, n.Y + prev.Y + prev.OutDy,
+                                    n.X + cur.X + cur.InDx, n.Y + cur.Y + cur.InDy,
+                                    n.X + cur.X, n.Y + cur.Y);
+                        }
+                        if (n.IsClosedPath)
+                        {
+                            var last = n.BezierAnchors[i - 1];
+                            if (!DesignVectorEngine.IsStraightSegment(last, a0))
+                                d.AppendFormat(inv, " C {0:0.##} {1:0.##}, {2:0.##} {3:0.##}, {4:0.##} {5:0.##}",
+                                    n.X + last.X + last.OutDx, n.Y + last.Y + last.OutDy,
+                                    n.X + a0.X + a0.InDx, n.Y + a0.Y + a0.InDy,
+                                    n.X + a0.X, n.Y + a0.Y);
+                            d.Append(" Z");
+                        }
+                    }
+                    contourStart = i;
                 }
-                if (n.IsClosedPath)
-                {
-                    var last = n.BezierAnchors[^1];
-                    if (!DesignVectorEngine.IsStraightSegment(last, a0))
-                        d.AppendFormat(inv, " C {0:0.##} {1:0.##}, {2:0.##} {3:0.##}, {4:0.##} {5:0.##}",
-                            n.X + last.X + last.OutDx, n.Y + last.Y + last.OutDy,
-                            n.X + a0.X + a0.InDx, n.Y + a0.Y + a0.InDy,
-                            n.X + a0.X, n.Y + a0.Y);
-                    d.Append(" Z");
-                }
-                sb.AppendLine(inv, $"    <path d=\"{d}\" fill=\"{(n.IsClosedPath ? fill : "none")}\" stroke=\"{stroke}\" stroke-width=\"{Math.Max(1.5, n.StrokeWidth):0.##}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"{dash} />");
+                var fillRule = hasMultiContour ? " fill-rule=\"evenodd\"" : string.Empty;
+                sb.AppendLine(inv, $"    <path d=\"{d}\" fill=\"{(n.IsClosedPath ? fill : "none")}\"{fillRule} stroke=\"{stroke}\" stroke-width=\"{Math.Max(1.5, n.StrokeWidth):0.##}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"{dash} />");
                 break;
             }
             case DesignNodeKind.Path when n.Points.Count >= 2:
@@ -717,6 +730,8 @@ public static class DesignSerializer
                 using var pb = new SKPathBuilder();
                 DesignVectorEngine.AppendBezierAnchorsToBuilder(pb, n.X, n.Y, n.BezierAnchors, n.IsClosedPath);
                 using var p = pb.Detach();
+                if (n.BezierAnchors.Any(a => a.IsSubPathStart))
+                    p.FillType = SKPathFillType.EvenOdd;
                 if (n.IsClosedPath && hasFill) canvas.DrawPath(p, fillPaint);
                 if (hasStroke) canvas.DrawPath(p, strokePaint2);
                 break;

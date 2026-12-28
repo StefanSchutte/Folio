@@ -148,6 +148,10 @@ public sealed class SheetDocumentSession : IDocumentSession
         copy.ConditionalFormats.AddRange(Model.ConditionalFormats);
         foreach (var (addr, note) in Model.GetAllNotes()) copy.SetNote(addr, note);
         foreach (var (name, refA1) in Model.NamedRanges) copy.SetNamedRange(name, refA1);
+        copy.TabColorHex = Model.TabColorHex;
+        foreach (var (addr, sp) in Model.Sparklines) copy.SetSparkline(addr, sp);
+        foreach (var ch in Model.EmbeddedCharts)
+            copy.EmbeddedCharts.Add(new EmbeddedSheetChart { Title = ch.Title, Kind = ch.Kind, SourceRangeA1 = ch.SourceRangeA1, X = ch.X, Y = ch.Y, Width = ch.Width, Height = ch.Height });
         _sheets.Insert(_activeSheetIndex + 1, copy);
         _activeSheetIndex++;
         _mutationVersion++;
@@ -318,6 +322,58 @@ public sealed class SheetDocumentSession : IDocumentSession
             () => { model.DataValidations.Clear(); model.DataValidations.AddRange(prev); });
     }
 
+    public void SetSheetTabColor(string? hex)
+    {
+        var model = Model;
+        var prev = model.TabColorHex;
+        var next = string.IsNullOrWhiteSpace(hex) || hex == "clear" ? null : hex;
+        if (string.Equals(prev, next, StringComparison.Ordinal)) return;
+        ExecuteSheetCommand("Set Sheet Tab Color",
+            () => model.TabColorHex = next,
+            () => model.TabColorHex = prev);
+    }
+
+    public void SetSparkline(CellAddress address, CellSparkline? sparkline)
+    {
+        var model = Model;
+        var prev = model.GetSparkline(address);
+        ExecuteSheetCommand(sparkline is null ? "Remove Sparkline" : "Insert Sparkline",
+            () => model.SetSparkline(address, sparkline),
+            () => model.SetSparkline(address, prev));
+    }
+
+    public void AddEmbeddedChart(EmbeddedSheetChart chart)
+    {
+        var model = Model;
+        ExecuteSheetCommand("Pin Embedded Chart",
+            () => model.EmbeddedCharts.Add(chart),
+            () => model.EmbeddedCharts.RemoveAll(c => string.Equals(c.Id, chart.Id, StringComparison.Ordinal)));
+    }
+
+    public void RemoveEmbeddedChart(string chartId)
+    {
+        var model = Model;
+        var idx = model.EmbeddedCharts.FindIndex(c => string.Equals(c.Id, chartId, StringComparison.Ordinal));
+        if (idx < 0) return;
+        var removed = model.EmbeddedCharts[idx];
+        ExecuteSheetCommand("Remove Embedded Chart",
+            () => model.EmbeddedCharts.RemoveAll(c => string.Equals(c.Id, chartId, StringComparison.Ordinal)),
+            () => model.EmbeddedCharts.Insert(Math.Min(idx, model.EmbeddedCharts.Count), removed));
+    }
+
+    public void UpdateEmbeddedChartGeometry(string chartId, double x, double y, double width, double height)
+    {
+        var model = Model;
+        var chart = model.EmbeddedCharts.FirstOrDefault(c => string.Equals(c.Id, chartId, StringComparison.Ordinal));
+        if (chart is null) return;
+        double oldX = chart.X, oldY = chart.Y, oldW = chart.Width, oldH = chart.Height;
+        if (Math.Abs(oldX - x) < 0.5 && Math.Abs(oldY - y) < 0.5 && Math.Abs(oldW - width) < 0.5 && Math.Abs(oldH - height) < 0.5)
+            return;
+        ExecuteSheetCommand("Move / Resize Chart",
+            () => { chart.X = x; chart.Y = y; chart.Width = width; chart.Height = height; },
+            () => { chart.X = oldX; chart.Y = oldY; chart.Width = oldW; chart.Height = oldH; });
+    }
+
     public int AddSheetModel(SheetModel sheet)
     {
         sheet.ExternalSheetLookup = ResolveExternalCell;
@@ -395,21 +451,40 @@ public sealed class SheetDocumentSession : IDocumentSession
         return SaveAsAsync(_filePath, cancellationToken);
     }
 
+    private List<SheetModel> CloneWorkbookSnapshot() => _sheets.Select(s =>
+    {
+        var snap = s.CreateSnapshot();
+        var copy = new SheetModel { Name = s.Name, TabColorHex = s.TabColorHex };
+        copy.LoadBulk(snap.Cells, snap.Styles);
+        copy.MergedRanges.AddRange(s.MergedRanges);
+        copy.DataValidations.AddRange(s.DataValidations);
+        copy.ConditionalFormats.AddRange(s.ConditionalFormats);
+        foreach (var (addr, note) in s.GetAllNotes()) copy.SetNote(addr, note);
+        foreach (var (name, refA1) in s.NamedRanges) copy.SetNamedRange(name, refA1);
+        foreach (var (addr, sp) in s.Sparklines) copy.SetSparkline(addr, sp);
+        foreach (var ch in s.EmbeddedCharts)
+            copy.EmbeddedCharts.Add(new EmbeddedSheetChart
+            {
+                Id = ch.Id, Title = ch.Title, Kind = ch.Kind, SourceRangeA1 = ch.SourceRangeA1,
+                X = ch.X, Y = ch.Y, Width = ch.Width, Height = ch.Height
+            });
+        return copy;
+    }).ToList();
+
+    public Task<bool> TryWriteRecoverySnapshotAsync(string snapshotPath, CancellationToken cancellationToken = default)
+    {
+        var snapshots = CloneWorkbookSnapshot();
+        return Task.Run(() =>
+        {
+            SheetSerializer.SaveWorkbook(snapshots, Path.GetFullPath(snapshotPath));
+            return true;
+        }, cancellationToken);
+    }
+
     public Task SaveAsAsync(string destinationPath, CancellationToken cancellationToken = default)
     {
         var savedVersion = _mutationVersion;
-        var snapshots = _sheets.Select(s =>
-        {
-            var snap = s.CreateSnapshot();
-            var copy = new SheetModel { Name = s.Name };
-            copy.LoadBulk(snap.Cells, snap.Styles);
-            copy.MergedRanges.AddRange(s.MergedRanges);
-            copy.DataValidations.AddRange(s.DataValidations);
-            copy.ConditionalFormats.AddRange(s.ConditionalFormats);
-            foreach (var (addr, note) in s.GetAllNotes()) copy.SetNote(addr, note);
-            foreach (var (name, refA1) in s.NamedRanges) copy.SetNamedRange(name, refA1);
-            return copy;
-        }).ToList();
+        var snapshots = CloneWorkbookSnapshot();
 
         return Task.Run(() =>
         {

@@ -79,7 +79,7 @@ public sealed partial class MarkdownEditorHighlightControl : TextBlock
 
             if (trimmed.StartsWith('#') && trimmed.IndexOf(' ') is > 0 and <= 6)
             {
-                Inlines.Add(new Run(line) { Foreground = headingBrush, FontWeight = FontWeight.SemiBold });
+                Inlines.Add(new Run(line) { Foreground = headingBrush });
                 continue;
             }
 
@@ -121,7 +121,7 @@ public sealed partial class MarkdownEditorHighlightControl : TextBlock
             else if (tok.StartsWith("==", StringComparison.Ordinal))
                 Inlines!.Add(new Run(tok) { Foreground = boldBrush });
             else
-                Inlines!.Add(new Run(tok) { Foreground = baseBrush, FontStyle = FontStyle.Italic });
+                Inlines!.Add(new Run(tok) { Foreground = boldBrush });
 
             cursor = m.Index + m.Length;
         }

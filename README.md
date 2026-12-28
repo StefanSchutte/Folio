@@ -1,6 +1,6 @@
 # Folio
 
-A modular, cross-platform document, book-authoring & design suite built in **C# (.NET 10)** and **Avalonia UI** — uniting **PDF**, **Sheets**, **Writer (`.docx`) + ★ Author Studio (`.fbook` / `.epub` / KDP Print PDF)**, **Slides (`.pptx`)**, **Design (`.fdesign`/`.svg` — Figma + draw.io hybrid)**, **Markdown**, **Photos**, **Archive (`.zip`/`.tar.gz`/`.7z`/`.rar`/`.zst`/`.fvault`)**, and **Diff (`.diff`/`.patch`/`.docx`/`.pdf`/`.xlsx`/images/hex/3-way)** inside one clean **single-file desktop application (`Folio.exe` + Windows Installer)** with **Side-by-Side Split View (`Ctrl+\`)**, **Universal Convert & Batch Hub**, **universal printing (`Ctrl+P`)**, **0 build warnings**, and **strictly permissive MIT / Apache 2.0 / BSD dependencies**.
+A modular, cross-platform document, book-authoring & design suite built in **C# (.NET 10)** and **Avalonia UI** — uniting **PDF**, **Sheets**, **Writer (`.docx`) + ★ Author Studio (`.fbook` / `.epub` / KDP Print PDF)**, **Slides (`.pptx`)**, **Design (`.fdesign`/`.svg` — Figma + draw.io hybrid)**, **Markdown**, **Photos**, **Archive (`.zip`/`.tar.gz`/`.7z`/`.rar`/`.zst`/`.tzst`/`.fvault`)**, and **Diff (`.diff`/`.patch`/`.docx`/`.pdf`/`.xlsx`/images/hex/3-way)** inside one clean native desktop application for **Windows, macOS (Apple Silicon + Intel), and Linux** with **Side-by-Side Split View (`Ctrl+\` / `⌘\`)**, **Universal Convert & Batch Hub**, **universal printing (`Ctrl+P` / `⌘P`)**, **0 build warnings**, and **strictly permissive MIT / Apache 2.0 / BSD dependencies**.
 
 ![Folio Home](docs/images/welcome.png)
 
@@ -30,12 +30,11 @@ A modular, cross-platform document, book-authoring & design suite built in **C# 
 | :---: | :---: |
 | ![Archive](docs/images/archive-dark.png) | ![Diff](docs/images/diff-dark.png) |
 
-## What's Hard Under the Hood (v11.0 — 100% Paid-Software Parity Across All 9 Modules)
+## What's Hard Under the Hood (v12.0 — Native macOS Support + Full-Suite Reliability Hardening)
 
-* **Zero-Clutter Distribution & Suite Shell (`Folio.Core` / `Folio.UI` / `Folio.Desktop`):**
-  * **Single-File Binary + Real Windows Installer:** Ships as a **Windows Inno Setup Installer (`Folio-Setup-x64.exe`)** with Start Menu shortcuts and file associations, a **1-file portable `Folio.exe`** (`Folio-Portable-win-x64.zip` — zero loose `.dll` files, self-extracting native `SkiaSharp` + `PDFium`), and a single-file Linux bundle (`folio-linux-x64.tar.gz` + `install.sh`).
-  * **Side-by-Side Split View (`Ctrl+\`), Tab Power Controls & Persistent Settings (`Ctrl+,`):** Split any two open documents with a draggable `GridSplitter` and pane swap; right-click tabs to **Pin**, **Split Right**, **Close Others / Right**, **Copy Path**, or **Reveal in Explorer**; `Ctrl+Tab` / `Ctrl+1..9` / `Ctrl+Shift+T`.
-  * **Universal Convert & Batch Hub + Live Jobs Bar + Fuzzy `Ctrl+K`:** Dedicated **Convert & Batch** section (`IConversionRegistry`) for offline cross-suite pipelines (single file or folder batch), subsequence Fuzzy + MRU `Ctrl+K`, Crash Recovery, External-Change Watch, User Templates, and universal `Ctrl+P` printing.
+* **True 3-OS Native Distribution & Suite Shell (`Folio.Core` / `Folio.UI` / `Folio.Desktop`):**
+  * **Windows, macOS (Apple Silicon & Intel), and Linux Releases:** Ships as a **Windows Inno Setup Installer (`Folio-Setup-x64.exe`)** + **1-file portable `Folio.exe`** (`Folio-Portable-win-x64.zip`, zero loose `.dll` files), **native macOS `.app` inside drag-to-Applications `.dmg` (`Folio-osx-arm64.dmg` & `Folio-osx-x64.dmg`)** with Retina `Folio.icns`, Finder/Dock UTI file associations, native macOS `<NativeMenu>` top bar, `open -R` Reveal in Finder, native `screencapture` + Preview printing, and signed Mach-O binaries, plus a single-file **Linux (`x64`)** bundle (`folio-linux-x64.tar.gz` + `install.sh`).
+  * **Crash-Safe Unsaved Recovery & Editable Templates:** Unsaved dirty tabs write real recovery snapshots alongside open file manifests; opening User Templates creates a fresh editable copy instead of overwriting the template; **Side-by-Side Split View (`Ctrl+\` / `⌘\`)**, Tab Power Controls, OS-aware shortcuts (`⌘` on macOS, `Ctrl` on Windows/Linux), Persistent Settings, Universal **Convert & Batch Hub**, Live Jobs Bar, and Fuzzy + MRU `Ctrl+K` / `⌘K`.
 * **Design (`Folio.Design.Core` / `UI` — Figma + draw.io Hybrid Studio):**
   * **Infinite Pan/Zoom Vector & Diagram Canvas:** **Rulers & Draggable Ruler Guides** + **Alt-hover distance redlines**, unified 16px dot/line grid with Snap toggle, multi-page CRUD, 14 native primitives with true Bézier `Cloud`, wavy `Document`, `Parallelogram`, `StickyNote` fold, and `Diamond` arrows, **True Vector Pen Tool (`P`)** with Bézier anchor/handle editing & **Skia Boolean Operations (`Union`/`Subtract`/`Intersect`/`Exclude`)**, **Radial Gradients**, **real blurred Drop Shadows on all shapes**, **Frame `ClipContent` clipping**, **Visual Color Tokens / Swatches Manager + Eyedropper (`I`)**, 8-handle resize (including path point scaling), Frame-with-children move, Copy/Cut/Paste/Arrow Nudge/Z-Order/Flip/Align/Distribute, and live multi-select Inspector.
   * **Figma + draw.io Superpowers:** **Reusable Components & Instances (`❖`/`◇`)**, **Pinned Canvas Comment Threads**, **Flex Auto-Layout**, **Draggable Connector Endpoints** + bidirectional `StartArrow`, **Bi-directional Mermaid Import & Export**, searchable **UML/ERD/Device Frame/Cloud Stencils**, **Dev Mode CSS + Tailwind + SVG Snippet Tabs**, and **1×/2×/3×/Transparent/Selection PNG & Transparent SVG Export**.
@@ -65,8 +64,8 @@ Every module is split into a UI-agnostic `*.Core` engine and a thin `*.UI` Avalo
 
 ```text
 Folio/
-├── .github/workflows/          # ci.yml (Windows + Ubuntu single-file xvfb-run) & release.yml
-├── installer/                  # FolioSetup.iss (Inno Setup 6) + linux-install.sh
+├── .github/workflows/          # ci.yml (Windows + Ubuntu + macOS-14) & release.yml (4 targets)
+├── installer/                  # FolioSetup.iss, linux-install.sh & macos/ (.app/.dmg + Info.plist)
 ├── docs/                       # architecture.md + screenshots
 ├── src/
 │   ├── Folio.Core/             # UI-agnostic contracts, undo/redo, settings, recents, registries
@@ -82,7 +81,7 @@ Folio/
 │       ├── Photos/             # Folio.Photos.Core + Folio.Photos.UI
 │       ├── Archive/            # Folio.Archive.Core + Folio.Archive.UI
 │       └── Diff/               # Folio.Diff.Core + Folio.Diff.UI
-└── tests/                      # 230 automated xUnit tests across 11 test assemblies (31 projects total)
+└── tests/                      # 240 automated xUnit tests across 11 test assemblies (31 projects total)
 ```
 
 ## Download
@@ -90,6 +89,8 @@ Folio/
 Pre-built, self-contained releases (no .NET runtime install required) are published automatically on [GitHub Releases](https://github.com/StefanSchutte/Folio/releases):
 * **Windows Installer (Recommended):** `Folio-Setup-x64.exe` — installs Folio with Start Menu shortcut & file associations.
 * **Windows Portable (Single File):** `Folio-Portable-win-x64.zip` — contains **only `Folio.exe`** (zero loose DLLs!).
+* **macOS Apple Silicon (M1–M4):** `Folio-osx-arm64.dmg` — native `Folio.app` drag-to-Applications disk image.
+* **macOS Intel (`x64`):** `Folio-osx-x64.dmg` — native `Folio.app` drag-to-Applications disk image.
 * **Linux (`x64`):** `folio-linux-x64.tar.gz` — single-file `Folio` binary + `install.sh` desktop launcher.
 
 ## Getting Started

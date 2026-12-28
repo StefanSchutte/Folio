@@ -45,11 +45,11 @@ public sealed class SuiteIntegrationTests : IDisposable
         services.AddFolioDiffCore();
         await using var sp = services.BuildServiceProvider();
 
-        // 1. Module registry has all 8 decoupled modules and all 25 extensions (including v11 .7z, .rar, .zst)
+        // 1. Module registry has all 8 decoupled modules and all 26 extensions (including v12 .tzst)
         var modules = sp.GetRequiredService<IModuleRegistry>();
         Assert.Equal(8, modules.Modules.Count);
         Assert.Equal(
-            [".7z", ".bmp", ".csv", ".diff", ".docx", ".fbook", ".fsheet", ".fvault", ".gif", ".gz", ".jpeg", ".jpg", ".md", ".patch", ".pdf", ".png", ".pptx", ".rar", ".tar", ".tgz", ".txt", ".webp", ".xlsx", ".zip", ".zst"],
+            [".7z", ".bmp", ".csv", ".diff", ".docx", ".fbook", ".fsheet", ".fvault", ".gif", ".gz", ".jpeg", ".jpg", ".md", ".patch", ".pdf", ".png", ".pptx", ".rar", ".tar", ".tgz", ".txt", ".tzst", ".webp", ".xlsx", ".zip", ".zst"],
             modules.GetAllSupportedExtensions());
         Assert.Equal("PDF", modules.FindById("folio.pdf")!.DisplayName);
         Assert.Equal("Sheets", modules.FindById("folio.sheets")!.DisplayName);

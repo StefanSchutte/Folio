@@ -53,7 +53,7 @@ public sealed class RichRunTextBlock : TextBlock
 
     private void OnPointerPressed(object? sender, PointerPressedEventArgs e)
     {
-        if (!e.KeyModifiers.HasFlag(KeyModifiers.Control)) return;
+        if (!e.KeyModifiers.HasFlag(KeyModifiers.Control) && !e.KeyModifiers.HasFlag(KeyModifiers.Meta)) return;
         var url = Runs?.FirstOrDefault(r => !string.IsNullOrWhiteSpace(r.HyperlinkUrl))?.HyperlinkUrl;
         if (!string.IsNullOrWhiteSpace(url) && Uri.TryCreate(url, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
         {
@@ -184,7 +184,14 @@ public sealed class RichRunTextBlock : TextBlock
             if (ch == '\t')
             {
                 var curCol = colPt;
-                var nextStop = stops?.FirstOrDefault(st => st > curCol + 4) ?? (Math.Floor(curCol / 36.0) + 1) * 36.0;
+                var nextStop = (Math.Floor(curCol / 36.0) + 1) * 36.0;
+                if (stops is { Count: > 0 })
+                {
+                    foreach (var st in stops)
+                    {
+                        if (st > curCol + 4) { nextStop = st; break; }
+                    }
+                }
                 if (nextStop <= curCol) nextStop = curCol + 36.0;
                 var spaces = Math.Clamp((int)Math.Round((nextStop - curCol) / 4.2), 2, 24);
                 sb.Append(' ', spaces);

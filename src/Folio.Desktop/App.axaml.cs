@@ -1,6 +1,8 @@
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
+using Avalonia.Platform.Storage;
+using Avalonia.Threading;
 using Folio.Archive.Core;
 using Folio.Archive.Core.Services;
 using Folio.Archive.UI;
@@ -41,10 +43,22 @@ namespace Folio.Desktop;
 public partial class App : Application
 {
     private ServiceProvider? _serviceProvider;
+    private MainWindowViewModel? _mainViewModel;
+    private readonly List<string> _pendingActivatedFiles = [];
+    private bool _mainWindowOpened;
 
     public override void Initialize()
     {
         AvaloniaXamlLoader.Load(this);
+    }
+
+    private void OnAboutNativeMenuClicked(object? sender, EventArgs e)
+    {
+        if (_mainViewModel is not null)
+        {
+            _mainViewModel.StatusMessage = "Folio Document Suite v12.0 · .NET 10 · Avalonia";
+            _mainViewModel.ToggleSettings();
+        }
     }
 
     public override void OnFrameworkInitializationCompleted()
@@ -60,6 +74,7 @@ public partial class App : Application
             dialogService.AttachWindow(mainWindow);
 
             var viewModel = _serviceProvider.GetRequiredService<MainWindowViewModel>();
+            _mainViewModel = viewModel;
             viewModel.NewSpreadsheetFactory = sample => SheetDocumentModule.CreateNew(sample);
             viewModel.NewDocumentFactory = sample => DocDocumentModule.CreateNew(sample);
             viewModel.NewWriterFactory = sample => WriterDocumentModule.CreateNew(sample);
@@ -71,6 +86,59 @@ public partial class App : Application
             viewModel.NewDesignFactory = sample => DesignDocumentModule.CreateNew(sample);
             mainWindow.DataContext = viewModel;
             desktop.MainWindow = mainWindow;
+
+            // macOS Finder / Dock file activation (AppleEvent application:openURLs:)
+            if (TryGetFeature(typeof(IActivatableLifetime)) is IActivatableLifetime activatable)
+            {
+                activatable.Activated += (_, ev) =>
+                {
+                    if (ev is not FileActivatedEventArgs fileArgs || fileArgs.Files.Count == 0)
+                        return;
+
+                    var localPaths = new List<string>();
+                    foreach (var item in fileArgs.Files)
+                    {
+                        try
+                        {
+                            if (item.TryGetLocalPath() is { } local && File.Exists(local))
+                                localPaths.Add(local);
+                        }
+                        finally
+                        {
+                            item.Dispose();
+                        }
+                    }
+
+                    if (localPaths.Count == 0) return;
+
+                    Dispatcher.UIThread.Post(async () =>
+                    {
+                        if (!_mainWindowOpened)
+                        {
+                            _pendingActivatedFiles.AddRange(localPaths);
+                            return;
+                        }
+                        foreach (var p in localPaths)
+                        {
+                            try { await viewModel.OpenFileAsync(p); } catch { /* handled in VM */ }
+                        }
+                    });
+                };
+            }
+
+            mainWindow.Opened += async (_, _) =>
+            {
+                _mainWindowOpened = true;
+                if (_pendingActivatedFiles.Count > 0)
+                {
+                    var queued = _pendingActivatedFiles.ToList();
+                    _pendingActivatedFiles.Clear();
+                    foreach (var p in queued)
+                    {
+                        try { await viewModel.OpenFileAsync(p); } catch { /* handled in VM */ }
+                    }
+                }
+            };
 
             desktop.ShutdownRequested += (_, _) =>
             {

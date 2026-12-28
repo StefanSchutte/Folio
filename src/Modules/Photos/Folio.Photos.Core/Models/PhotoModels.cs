@@ -154,6 +154,14 @@ public sealed record PhotoAdjustments(
         !Sepia &&
         !Invert;
 
+    public PhotoAdjustments PreservingSpatialFrom(PhotoAdjustments source) => this with
+    {
+        StraightenDegrees = source.StraightenDegrees,
+        NonDestructiveCrop = source.NonDestructiveCrop,
+        SpotHeals = source.SpotHeals,
+        RadialMasks = source.RadialMasks
+    };
+
     public static PhotoAdjustments Preset(string name) => name.ToLowerInvariant() switch
     {
         "vivid" => new PhotoAdjustments(Contrast: 0.18f, Saturation: 0.38f, Brightness: 0.03f, Sharpen: 0.15f, Clarity: 0.22f),
@@ -207,6 +215,12 @@ public sealed record PhotoBatchOptions(
 public readonly record struct PhotoCropRect(double X, double Y, double Width, double Height)
 {
     public bool IsValid => Width >= 0.02 && Height >= 0.02;
+
+    public (double X, double Y) ToFullSpace(double viewportX, double viewportY) =>
+        (Math.Clamp(X + viewportX * Width, 0, 1), Math.Clamp(Y + viewportY * Height, 0, 1));
+
+    public (double X, double Y) ToViewportSpace(double fullX, double fullY) =>
+        (Width > 1e-6 ? (fullX - X) / Width : fullX, Height > 1e-6 ? (fullY - Y) / Height : fullY);
 
     public static PhotoCropRect FromPoints(double x1, double y1, double x2, double y2)
     {

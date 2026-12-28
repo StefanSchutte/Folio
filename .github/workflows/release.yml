@@ -18,6 +18,10 @@ jobs:
             rid: win-x64
           - os: ubuntu-latest
             rid: linux-x64
+          - os: macos-14
+            rid: osx-arm64
+          - os: macos-14
+            rid: osx-x64
 
     runs-on: ${{ matrix.os }}
 
@@ -34,6 +38,7 @@ jobs:
         run: dotnet test -c Release
 
       - name: Publish Single-File Self-Contained (${{ matrix.rid }})
+        if: matrix.os != 'macos-14'
         run: >
           dotnet publish src/Folio.Desktop/Folio.Desktop.csproj
           -c Release
@@ -85,6 +90,14 @@ jobs:
           chmod +x stage-linux/install.sh
           tar -czf dist/folio-linux-x64.tar.gz -C stage-linux .
           ls -lh dist/folio-linux-x64.tar.gz
+
+      - name: Package macOS .app Bundle & DMG (${{ matrix.rid }})
+        if: matrix.os == 'macos-14'
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          chmod +x installer/macos/package-macos.sh
+          bash installer/macos/package-macos.sh "${{ matrix.rid }}" "${TAG}" dmg
+          ls -lh dist/
 
       - name: Upload to GitHub Release
         uses: softprops/action-gh-release@v2

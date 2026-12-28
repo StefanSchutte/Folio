@@ -130,8 +130,19 @@ public sealed partial class WriterBlockViewModel : ObservableObject, IDisposable
     public IReadOnlyList<WriterInlineRun> RichRuns => Model.Runs;
     public double FirstLineIndentPixels => Math.Round(Model.FirstLineIndentPt * (96.0 / 72.0), 1);
     public IReadOnlyList<double> TabStopsPt => Model.TabStopsPt;
-    // True WYSIWYG: RichRunTextBlock stays visible even while actively typing; active TextBox renders caret/selection transparently over it!
-    public bool ShowRichPreview => IsTextBlock && (HasRichRuns || Model.Underline || Model.Strikethrough || Model.FirstLineIndentPt > 0.5 || Model.TabStopsPt.Count > 0);
+    // True WYSIWYG overlay for uniform-metric inline styles (color/highlight/underline/strike/revision),
+    // automatically switching to crisp direct TextBox rendering when actively editing a block whose
+    // FirstLineIndent, tabs, or mixed bold/italic/script metrics would otherwise offset the caret.
+    private bool HasMetricShiftingFormatting =>
+        Model.FirstLineIndentPt > 0.5
+        || (!string.IsNullOrEmpty(Text) && Text.Contains('\t', StringComparison.Ordinal))
+        || Model.Runs.Any(r => r.Bold || r.Italic || r.ScriptMode != WriterScriptMode.Normal);
+
+    public bool ShowRichPreview =>
+        IsTextBlock
+        && (HasRichRuns || Model.Underline || Model.Strikethrough || Model.FirstLineIndentPt > 0.5 || Model.TabStopsPt.Count > 0)
+        && !(IsActive && HasMetricShiftingFormatting);
+
     public bool ShowPlainEditor => IsTextBlock;
     public IBrush EditorForeground => ShowRichPreview ? Brushes.Transparent : AvaloniaForeground;
     public bool IsListItem => Model.Kind is WriterBlockKind.BulletItem or WriterBlockKind.NumberedItem;

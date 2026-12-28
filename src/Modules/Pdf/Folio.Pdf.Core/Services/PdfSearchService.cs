@@ -64,6 +64,10 @@ public sealed class PdfSearchService : IPdfSearchService
             .Select(p => (p.Id, SourcePath: p.SourceFilePath ?? model.FilePath, p.SourcePageIndex, p.RotationDegrees, p.IsBlankPage))
             .ToList();
 
+        var openPwd = model.OpenPassword;
+        var modelPath = model.FilePath;
+        var pathComp = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
         return Task.Run<IReadOnlyList<PdfSearchMatch>>(() =>
         {
             var results = new List<PdfSearchMatch>();
@@ -75,7 +79,8 @@ public sealed class PdfSearchService : IPdfSearchService
                 var pageInfo = pagesSnapshot[i];
                 if (pageInfo.IsBlankPage || pageInfo.SourcePageIndex < 0) continue;
 
-                var indexed = GetOrBuildPageIndex(pageInfo.SourcePath, pageInfo.SourcePageIndex, cancellationToken);
+                var pwd = string.Equals(pageInfo.SourcePath, modelPath, pathComp) ? openPwd : null;
+                var indexed = GetOrBuildPageIndex(pageInfo.SourcePath, pageInfo.SourcePageIndex, pwd, cancellationToken);
 
                 if (regex is not null)
                 {
@@ -115,10 +120,12 @@ public sealed class PdfSearchService : IPdfSearchService
         var sourcePath = pageInfo.SourceFilePath ?? model.FilePath;
         var sourceIdx = pageInfo.SourcePageIndex;
         var rot = pageInfo.RotationDegrees;
+        var pathComp = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var pwd = string.Equals(sourcePath, model.FilePath, pathComp) ? model.OpenPassword : null;
 
         return Task.Run<PdfTextSelectionResult?>(() =>
         {
-            var indexed = GetOrBuildPageIndex(sourcePath, sourceIdx, cancellationToken);
+            var indexed = GetOrBuildPageIndex(sourcePath, sourceIdx, pwd, cancellationToken);
             var matchedWords = new List<(string Text, NormalizedRect Rect)>();
             foreach (var word in indexed.Words)
             {
@@ -169,7 +176,7 @@ public sealed class PdfSearchService : IPdfSearchService
         }
     }
 
-    private IndexedPage GetOrBuildPageIndex(string filePath, int sourcePageIndex, CancellationToken cancellationToken)
+    private IndexedPage GetOrBuildPageIndex(string filePath, int sourcePageIndex, string? password, CancellationToken cancellationToken)
     {
         var key = (filePath, sourcePageIndex);
         lock (_cacheGate)
@@ -180,7 +187,9 @@ public sealed class PdfSearchService : IPdfSearchService
 
         cancellationToken.ThrowIfCancellationRequested();
         var batch = new Dictionary<int, IndexedPage>();
-        using (var doc = PdfDocument.Open(filePath))
+        using (var doc = string.IsNullOrEmpty(password)
+            ? PdfDocument.Open(filePath)
+            : PdfDocument.Open(filePath, new ParsingOptions { Password = password }))
         {
             for (var p = 1; p <= doc.NumberOfPages; p++)
             {

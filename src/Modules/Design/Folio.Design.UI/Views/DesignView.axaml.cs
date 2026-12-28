@@ -154,6 +154,17 @@ public partial class DesignView : UserControl
             ViewModel.ApplyFillSwatch(hex);
     }
 
+    private void OnRemoveColorTokenClicked(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not null && sender is MenuItem { Tag: string hex })
+            ViewModel.RemoveColorToken(hex);
+    }
+
+    private void OnOpacitySliderCommit(object? sender, RoutedEventArgs e)
+    {
+        ViewModel?.CommitPendingOpacity();
+    }
+
     private async void OnCopyCssClicked(object? sender, RoutedEventArgs e)
     {
         if (ViewModel is null) return;
@@ -194,9 +205,16 @@ public partial class DesignView : UserControl
         if (focused is TextBox or NumericUpDown)
             return;
 
-        if (DesignCanvas.HasActivePenPath && e.Key is Key.Enter or Key.Escape)
+        if (DesignCanvas.HasActivePenPath && e.Key == Key.Enter)
         {
             DesignCanvas.CommitPenPath(closed: false);
+            e.Handled = true;
+            return;
+        }
+        if (DesignCanvas.HasActivePenPath && e.Key == Key.Escape)
+        {
+            DesignCanvas.CancelPenPath();
+            ViewModel.StatusText = "Cancelled pen path";
             e.Handled = true;
             return;
         }

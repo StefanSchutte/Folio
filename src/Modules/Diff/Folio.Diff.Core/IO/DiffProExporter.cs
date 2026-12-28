@@ -35,13 +35,22 @@ public static class DiffProExporter
     }
 
     /// <summary>
-    /// Builds a fixed-offset 16-byte/row synchronized binary hex grid up to <paramref name="maxBytes"/> (default 1 MB)
-    /// so byte offsets remain strictly aligned without line-diff drift.
+    /// Builds a fixed-offset 16-byte/row synchronized binary hex grid with per-byte diff highlight spans
+    /// for a window of up to <paramref name="maxBytes"/> bytes (default 1 MB) starting at <paramref name="startOffset"/>.
     /// </summary>
-    public static BinaryHexDiffGrid CompareBinaryHexGrid(string leftPath, string rightPath, int maxBytes = 1024 * 1024)
+    public static BinaryHexDiffGrid CompareBinaryHexGrid(
+        string leftPath,
+        string rightPath,
+        int maxBytes = 1024 * 1024,
+        long startOffset = 0)
     {
-        var leftBytes = ReadHead(leftPath, maxBytes);
-        var rightBytes = ReadHead(rightPath, maxBytes);
+        var safeOffset = Math.Max(0, startOffset - (startOffset % 16));
+        var leftTotal = new FileInfo(leftPath).Length;
+        var rightTotal = new FileInfo(rightPath).Length;
+        var actualMax = Math.Max(leftTotal, rightTotal);
+
+        var leftBytes = ReadSlice(leftPath, safeOffset, maxBytes);
+        var rightBytes = ReadSlice(rightPath, safeOffset, maxBytes);
         var maxLen = Math.Max(leftBytes.Length, rightBytes.Length);
         var rows = new List<BinaryHexDiffRow>((maxLen + 15) / 16);
         var totalChanged = 0;
@@ -51,45 +60,84 @@ public static class DiffProExporter
         var lAsc = new StringBuilder(16);
         var rAsc = new StringBuilder(16);
 
-        for (var offset = 0; offset < maxLen; offset += 16)
+        static void AppendSpan(List<InlineDiffSpan> spans, string text, bool isChanged)
+        {
+            if (text.Length == 0) return;
+            if (spans.Count > 0 && spans[^1].IsChanged == isChanged)
+                spans[^1] = new InlineDiffSpan(spans[^1].Text + text, isChanged);
+            else
+                spans.Add(new InlineDiffSpan(text, isChanged));
+        }
+
+        for (var rel = 0; rel < maxLen; rel += 16)
         {
             lHex.Clear();
             rHex.Clear();
             lAsc.Clear();
             rAsc.Clear();
+            var lHexSpans = new List<InlineDiffSpan>(18);
+            var rHexSpans = new List<InlineDiffSpan>(18);
+            var lAscSpans = new List<InlineDiffSpan>(16);
+            var rAscSpans = new List<InlineDiffSpan>(16);
             var rowDiffs = 0;
 
             for (var i = 0; i < 16; i++)
             {
-                if (i == 8) { lHex.Append(' '); rHex.Append(' '); }
-                var hasL = offset + i < leftBytes.Length;
-                var hasR = offset + i < rightBytes.Length;
-                var lb = hasL ? leftBytes[offset + i] : -1;
-                var rb = hasR ? rightBytes[offset + i] : -1;
-                if (lb != rb) rowDiffs++;
+                if (i == 8)
+                {
+                    lHex.Append(' ');
+                    rHex.Append(' ');
+                    AppendSpan(lHexSpans, " ", false);
+                    AppendSpan(rHexSpans, " ", false);
+                }
+                var hasL = rel + i < leftBytes.Length;
+                var hasR = rel + i < rightBytes.Length;
+                var lb = hasL ? leftBytes[rel + i] : -1;
+                var rb = hasR ? rightBytes[rel + i] : -1;
+                var byteChanged = lb != rb;
+                if (byteChanged) rowDiffs++;
 
-                lHex.Append(hasL ? leftBytes[offset + i].ToString("X2", CultureInfo.InvariantCulture) : "  ").Append(' ');
-                rHex.Append(hasR ? rightBytes[offset + i].ToString("X2", CultureInfo.InvariantCulture) : "  ").Append(' ');
+                var lHexTok = hasL ? leftBytes[rel + i].ToString("X2", CultureInfo.InvariantCulture) : "  ";
+                var rHexTok = hasR ? rightBytes[rel + i].ToString("X2", CultureInfo.InvariantCulture) : "  ";
+                lHex.Append(lHexTok);
+                rHex.Append(rHexTok);
+                AppendSpan(lHexSpans, lHexTok, byteChanged);
+                AppendSpan(rHexSpans, rHexTok, byteChanged);
+                if (i < 15)
+                {
+                    lHex.Append(' ');
+                    rHex.Append(' ');
+                    AppendSpan(lHexSpans, " ", false);
+                    AppendSpan(rHexSpans, " ", false);
+                }
 
-                if (hasL) lAsc.Append(lb is >= 32 and <= 126 ? (char)lb : '.');
-                else lAsc.Append(' ');
-                if (hasR) rAsc.Append(rb is >= 32 and <= 126 ? (char)rb : '.');
-                else rAsc.Append(' ');
+                var lChar = hasL ? (lb is >= 32 and <= 126 ? (char)lb : '.') : ' ';
+                var rChar = hasR ? (rb is >= 32 and <= 126 ? (char)rb : '.') : ' ';
+                lAsc.Append(lChar);
+                rAsc.Append(rChar);
+                AppendSpan(lAscSpans, lChar.ToString(), byteChanged);
+                AppendSpan(rAscSpans, rChar.ToString(), byteChanged);
             }
 
             totalChanged += rowDiffs;
+            var absOffset = safeOffset + rel;
             rows.Add(new BinaryHexDiffRow(
-                offset,
-                offset.ToString("X8", CultureInfo.InvariantCulture),
+                absOffset,
+                absOffset.ToString("X8", CultureInfo.InvariantCulture),
                 lHex.ToString().TrimEnd(),
                 lAsc.ToString(),
                 rHex.ToString().TrimEnd(),
                 rAsc.ToString(),
                 rowDiffs > 0,
-                rowDiffs));
+                rowDiffs,
+                rowDiffs > 0 ? lHexSpans : null,
+                rowDiffs > 0 ? rHexSpans : null,
+                rowDiffs > 0 ? lAscSpans : null,
+                rowDiffs > 0 ? rAscSpans : null));
         }
 
-        return new BinaryHexDiffGrid(rows, totalChanged, maxLen);
+        var isTruncated = safeOffset > 0 || safeOffset + maxLen < actualMax;
+        return new BinaryHexDiffGrid(rows, totalChanged, maxLen, isTruncated, actualMax, safeOffset);
     }
 
     public static string FormatHexDump(byte[] data)
@@ -117,10 +165,14 @@ public static class DiffProExporter
         return sb.ToString();
     }
 
-    private static byte[] ReadHead(string path, int maxBytes)
+    private static byte[] ReadHead(string path, int maxBytes) => ReadSlice(path, 0, maxBytes);
+
+    private static byte[] ReadSlice(string path, long offset, int maxBytes)
     {
         using var fs = File.OpenRead(path);
-        var len = (int)Math.Min(maxBytes, fs.Length);
+        if (offset >= fs.Length) return [];
+        fs.Seek(offset, SeekOrigin.Begin);
+        var len = (int)Math.Min(maxBytes, fs.Length - offset);
         var buf = new byte[len];
         var read = 0;
         while (read < len)

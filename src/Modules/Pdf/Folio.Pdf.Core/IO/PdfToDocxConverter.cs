@@ -25,7 +25,7 @@ public sealed class PdfToDocxConverter : IDocumentConverter
     {
         return Task.Run(() =>
         {
-            ExportPdfToDocx(request.SourcePath, request.DestinationPath, progress, cancellationToken);
+            ExportPdfToDocx(request.SourcePath, request.DestinationPath, progress, openPassword: null, cancellationToken);
         }, cancellationToken);
     }
 
@@ -33,6 +33,7 @@ public sealed class PdfToDocxConverter : IDocumentConverter
         string pdfPath,
         string destinationDocxPath,
         IProgress<double>? progress = null,
+        string? openPassword = null,
         CancellationToken cancellationToken = default)
     {
         var fullSrc = Path.GetFullPath(pdfPath);
@@ -43,7 +44,9 @@ public sealed class PdfToDocxConverter : IDocumentConverter
 
         try
         {
-            using var pdf = PdfDocument.Open(fullSrc);
+            using var pdf = string.IsNullOrEmpty(openPassword)
+                ? PdfDocument.Open(fullSrc)
+                : PdfDocument.Open(fullSrc, new ParsingOptions { Password = openPassword });
             using (var wordDoc = WordprocessingDocument.Create(tempPath, WordprocessingDocumentType.Document))
             {
                 wordDoc.PackageProperties.Title = pdf.Information.Title ?? Path.GetFileNameWithoutExtension(fullSrc);

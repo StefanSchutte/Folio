@@ -16,7 +16,7 @@ public sealed class JsonRecentFilesService : IRecentFilesService
     private List<RecentFileEntry> _entries;
 
     private static readonly StringComparison PathComparison =
-        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
     public JsonRecentFilesService(string? storagePath = null, int maxEntries = 10)
     {

@@ -206,6 +206,48 @@ public sealed class DocToDocxConverter : IDocumentConverter
                             body.AppendChild(p);
                             break;
                         }
+                        case MathBlock mb:
+                        {
+                            var p = new Paragraph(new ParagraphProperties(
+                                new Justification { Val = JustificationValues.Center },
+                                new Shading { Val = ShadingPatternValues.Clear, Fill = "F8FAFC" },
+                                new SpacingBetweenLines { Before = "100", After = "100" }));
+                            p.AppendChild(new Run(
+                                new RunProperties(new RunFonts { Ascii = "Cambria Math", HighAnsi = "Cambria Math" }, new Italic(), new FontSize { Val = "24" }),
+                                new Text(mb.Expression) { Space = SpaceProcessingModeValues.Preserve }));
+                            body.AppendChild(p);
+                            break;
+                        }
+                        case TransclusionBlock tr:
+                        {
+                            var label = tr.Heading is not null ? $"{tr.Target}#{tr.Heading}" : tr.Target;
+                            var p = new Paragraph(new ParagraphProperties(
+                                new Shading { Val = ShadingPatternValues.Clear, Fill = "F5F3FF" },
+                                new ParagraphBorders(new LeftBorder { Val = BorderValues.Single, Size = 18, Color = "7C3AED" })));
+                            p.AppendChild(new Run(
+                                new RunProperties(new Bold(), new Color { Val = "6D28D9" }, new FontSize { Val = "20" }),
+                                new Text($"Embedded Note: {label}") { Space = SpaceProcessingModeValues.Preserve }));
+                            body.AppendChild(p);
+                            break;
+                        }
+                        case ImageBlock img:
+                        {
+                            var caption = string.IsNullOrWhiteSpace(img.AltText) ? img.Source : $"{img.AltText} ({img.Source})";
+                            var p = new Paragraph(new ParagraphProperties(new SpacingBetweenLines { Before = "80", After = "80" }));
+                            p.AppendChild(new Run(
+                                new RunProperties(new Italic(), new Color { Val = "475569" }, new FontSize { Val = "20" }),
+                                new Text($"[Image: {caption}]") { Space = SpaceProcessingModeValues.Preserve }));
+                            body.AppendChild(p);
+                            break;
+                        }
+                        case HorizontalRuleBlock:
+                        {
+                            var p = new Paragraph(new ParagraphProperties(
+                                new ParagraphBorders(new BottomBorder { Val = BorderValues.Single, Size = 6, Color = "CBD5E1" }),
+                                new SpacingBetweenLines { Before = "120", After = "120" }));
+                            body.AppendChild(p);
+                            break;
+                        }
                     }
                 }
 
@@ -225,38 +267,52 @@ public sealed class DocToDocxConverter : IDocumentConverter
         }
     }
 
-    private static void AppendInlines(Paragraph p, IReadOnlyList<MarkdownInline> inlines, string fontSizeHalfPt, bool forceBold = false, bool forceItalic = false)
+    private static void AppendInlines(
+        Paragraph p,
+        IReadOnlyList<MarkdownInline> inlines,
+        string fontSizeHalfPt,
+        bool forceBold = false,
+        bool forceItalic = false,
+        bool forceStrike = false,
+        bool forceHighlight = false)
     {
         foreach (var inline in inlines)
         {
             var rPr = new RunProperties(new FontSize { Val = fontSizeHalfPt });
             if (forceBold) rPr.AppendChild(new Bold());
             if (forceItalic) rPr.AppendChild(new Italic());
+            if (forceStrike) rPr.AppendChild(new Strike());
+            if (forceHighlight) rPr.AppendChild(new Highlight { Val = HighlightColorValues.Yellow });
 
             string text;
             switch (inline)
             {
                 case TextInline t: text = t.Text; break;
                 case BoldInline b:
-                    if (b.Children is { Count: > 0 }) { AppendInlines(p, b.Children, fontSizeHalfPt, true, forceItalic); continue; }
+                    if (b.Children is { Count: > 0 }) { AppendInlines(p, b.Children, fontSizeHalfPt, true, forceItalic, forceStrike, forceHighlight); continue; }
                     if (!forceBold) rPr.AppendChild(new Bold());
                     text = b.Text;
                     break;
                 case ItalicInline it:
-                    if (it.Children is { Count: > 0 }) { AppendInlines(p, it.Children, fontSizeHalfPt, forceBold, true); continue; }
+                    if (it.Children is { Count: > 0 }) { AppendInlines(p, it.Children, fontSizeHalfPt, forceBold, true, forceStrike, forceHighlight); continue; }
                     if (!forceItalic) rPr.AppendChild(new Italic());
                     text = it.Text;
                     break;
                 case BoldItalicInline bi:
-                    if (bi.Children is { Count: > 0 }) { AppendInlines(p, bi.Children, fontSizeHalfPt, true, true); continue; }
+                    if (bi.Children is { Count: > 0 }) { AppendInlines(p, bi.Children, fontSizeHalfPt, true, true, forceStrike, forceHighlight); continue; }
                     if (!forceBold) rPr.AppendChild(new Bold());
                     if (!forceItalic) rPr.AppendChild(new Italic());
                     text = bi.Text;
                     break;
                 case StrikethroughInline st:
-                    if (st.Children is { Count: > 0 }) { AppendInlines(p, st.Children, fontSizeHalfPt, forceBold, forceItalic); continue; }
-                    rPr.AppendChild(new Strike());
+                    if (st.Children is { Count: > 0 }) { AppendInlines(p, st.Children, fontSizeHalfPt, forceBold, forceItalic, true, forceHighlight); continue; }
+                    if (!forceStrike) rPr.AppendChild(new Strike());
                     text = st.Text;
+                    break;
+                case HighlightInline hl:
+                    if (hl.Children is { Count: > 0 }) { AppendInlines(p, hl.Children, fontSizeHalfPt, forceBold, forceItalic, forceStrike, true); continue; }
+                    if (!forceHighlight) rPr.AppendChild(new Highlight { Val = HighlightColorValues.Yellow });
+                    text = hl.Text;
                     break;
                 case CodeInline c:
                     rPr.AppendChild(new RunFonts { Ascii = "Consolas", HighAnsi = "Consolas" });
@@ -276,6 +332,27 @@ public sealed class DocToDocxConverter : IDocumentConverter
                 case FootnoteRefInline fn:
                     rPr.AppendChild(new VerticalTextAlignment { Val = VerticalPositionValues.Superscript });
                     text = $"[{fn.Id}]";
+                    break;
+                case SuperscriptInline sup:
+                    rPr.AppendChild(new VerticalTextAlignment { Val = VerticalPositionValues.Superscript });
+                    text = sup.Text;
+                    break;
+                case SubscriptInline sub:
+                    rPr.AppendChild(new VerticalTextAlignment { Val = VerticalPositionValues.Subscript });
+                    text = sub.Text;
+                    break;
+                case MathInline mi:
+                    rPr.AppendChild(new RunFonts { Ascii = "Cambria Math", HighAnsi = "Cambria Math" });
+                    if (!forceItalic) rPr.AppendChild(new Italic());
+                    text = mi.Expression;
+                    break;
+                case ImageInline img:
+                    rPr.AppendChild(new Color { Val = "475569" });
+                    text = $"[{img.AltText}]";
+                    break;
+                case TransclusionInline tr:
+                    rPr.AppendChild(new Color { Val = "7C3AED" });
+                    text = $"![[{(tr.Heading is not null ? $"{tr.Target}#{tr.Heading}" : tr.Target)}]]";
                     break;
                 default:
                     continue;

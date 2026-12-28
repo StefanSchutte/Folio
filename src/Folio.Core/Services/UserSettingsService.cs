@@ -194,6 +194,41 @@ public sealed class JsonUserSettingsService : IUserSettingsService
         }
     }
 
+    public void WriteRecoverySnapshots(IReadOnlyList<RecoverySnapshotEntry> snapshots)
+    {
+        try
+        {
+            Directory.CreateDirectory(RecoveryDirectory);
+            var snapManifestPath = Path.Combine(RecoveryDirectory, "snapshots.json");
+            var valid = snapshots
+                .Where(s => !string.IsNullOrWhiteSpace(s.SnapshotPath) && File.Exists(s.SnapshotPath))
+                .ToList();
+            File.WriteAllText(snapManifestPath, JsonSerializer.Serialize(valid, SerializerOptions));
+        }
+        catch
+        {
+            // ignore
+        }
+    }
+
+    public IReadOnlyList<RecoverySnapshotEntry> ReadRecoverySnapshots()
+    {
+        try
+        {
+            var snapManifestPath = Path.Combine(RecoveryDirectory, "snapshots.json");
+            if (!File.Exists(snapManifestPath))
+                return [];
+
+            var json = File.ReadAllText(snapManifestPath);
+            var list = JsonSerializer.Deserialize<List<RecoverySnapshotEntry>>(json, SerializerOptions);
+            return list?.Where(s => !string.IsNullOrWhiteSpace(s.SnapshotPath) && File.Exists(s.SnapshotPath)).ToList() ?? [];
+        }
+        catch
+        {
+            return [];
+        }
+    }
+
     public void ClearRecoveryManifest()
     {
         try
@@ -201,6 +236,14 @@ public sealed class JsonUserSettingsService : IUserSettingsService
             var manifestPath = Path.Combine(RecoveryDirectory, "session.json");
             if (File.Exists(manifestPath))
                 File.Delete(manifestPath);
+
+            var snapManifestPath = Path.Combine(RecoveryDirectory, "snapshots.json");
+            if (File.Exists(snapManifestPath))
+                File.Delete(snapManifestPath);
+
+            var snapshotsDir = Path.Combine(RecoveryDirectory, "snapshots");
+            if (Directory.Exists(snapshotsDir))
+                Directory.Delete(snapshotsDir, recursive: true);
         }
         catch
         {

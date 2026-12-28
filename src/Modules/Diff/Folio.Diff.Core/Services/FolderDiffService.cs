@@ -19,7 +19,7 @@ public static class FolderDiffService
         if (!Directory.Exists(leftRoot)) throw new DirectoryNotFoundException(leftRoot);
         if (!Directory.Exists(rightRoot)) throw new DirectoryNotFoundException(rightRoot);
 
-        var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        var comparer = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
         var excludes = (excludePatterns ?? []).Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => p.Trim()).ToList();
         var leftFiles = EnumerateRelative(leftRoot, comparer, excludes);
         var rightFiles = EnumerateRelative(rightRoot, comparer, excludes);
@@ -67,7 +67,7 @@ public static class FolderDiffService
         var destRoot = Path.GetFullPath(leftToRight ? rightRoot : leftRoot);
         var destRootWithSep = destRoot.EndsWith(Path.DirectorySeparatorChar) ? destRoot : destRoot + Path.DirectorySeparatorChar;
         var destPath = Path.GetFullPath(Path.Combine(destRootWithSep, relOs));
-        var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var cmp = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         if (!destPath.StartsWith(destRootWithSep, cmp))
             throw new InvalidDataException("Blocked path traversal during folder sync.");
 
@@ -80,7 +80,7 @@ public static class FolderDiffService
         var count = 0;
         var rightFull = Path.GetFullPath(rightRoot);
         var rightWithSep = rightFull.EndsWith(Path.DirectorySeparatorChar) ? rightFull : rightFull + Path.DirectorySeparatorChar;
-        var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var cmp = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
         foreach (var e in entries)
         {

@@ -185,4 +185,82 @@ public sealed class PdfV11ParityTests
             try { Directory.Delete(dir, true); } catch { /* ignore */ }
         }
     }
+
+    [Fact]
+    public async Task V12Fixes_UnlockedPdfAllTools_StickyMove_AndNoGhostOnAnnotDelete()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "folio_pdf_v12_fix_" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var pwdPath = CreateSamplePdf(dir, "locked_tools.pdf", password: "secret");
+            var loader = new PdfDocumentLoader();
+            using var scheduler = new PdfRenderScheduler(new PdfiumPageRenderer());
+            var writer = new PdfDocumentWriter(scheduler);
+            var search = new PdfSearchService();
+
+            var model = await loader.LoadAsync(pwdPath);
+            await using var session = new PdfDocumentSession(model, scheduler, loader, writer, search);
+            Assert.True(await session.UnlockAsync("secret"));
+
+            // 1. All 6 tools succeed on password-unlocked PDF
+            var matches = await session.SearchAsync("FOLIO");
+            Assert.NotEmpty(matches);
+
+            var txtOut = Path.Combine(dir, "out.txt");
+            await session.ExtractAllTextAsync(txtOut);
+            Assert.Contains("FOLIO", File.ReadAllText(txtOut), StringComparison.Ordinal);
+
+            var docxOut = Path.Combine(dir, "out.docx");
+            await session.ExportToDocxAsync(docxOut);
+            Assert.True(File.Exists(docxOut));
+
+            var preflight = PdfProTools.RunPreflight(session.Model.FilePath, session.Model.OpenPassword);
+            Assert.Equal(1, preflight.PageCount);
+
+            var sealOut = Path.Combine(dir, "sealed.pdf");
+            var sha = PdfProTools.ExportWithIntegritySeal(session.Model.FilePath, sealOut, "QA", session.Model.OpenPassword);
+            Assert.Equal(64, sha.Length);
+
+            var optOut = Path.Combine(dir, "opt.pdf");
+            var (_, afterBytes) = await session.OptimizeToAsync(optOut);
+            Assert.True(afterBytes > 0);
+
+            // 2. Sticky note move & text edit work
+            var plainPath = CreateSamplePdf(dir, "plain.pdf");
+            var plainModel = await loader.LoadAsync(plainPath);
+            await using var s2 = new PdfDocumentSession(plainModel, scheduler, loader, writer, search);
+            var pid = s2.Model.Pages[0].Id;
+            var sn = new StickyNoteAnnotation("sn-move", 0.2, 0.2, "Initial", "Bob", "#FBBF24", false, []);
+            s2.AddAnnotation(pid, sn);
+            s2.MoveAnnotation(pid, "sn-move", 0.1, 0.15);
+            s2.UpdateStickyNoteText(pid, "sn-move", "Edited note");
+            var moved = Assert.Single(s2.Model.Pages[0].Annotations.OfType<StickyNoteAnnotation>());
+            Assert.Equal(0.3, moved.X, precision: 3);
+            Assert.Equal(0.35, moved.Y, precision: 3);
+            Assert.Equal("Edited note", moved.Text);
+
+            // 3. Delete last annotation leaves zero /Annots and zero burned ghost text
+            var savedOnce = Path.Combine(dir, "once.pdf");
+            var savedDeleted = Path.Combine(dir, "deleted.pdf");
+            s2.AddAnnotation(pid, new TextAnnotation("t-ghost", 0.2, 0.5, "GHOST-MARKER"));
+            await s2.SaveAsAsync(savedOnce);
+
+            // Reopen & delete every annotation
+            var m3 = await loader.LoadAsync(savedOnce);
+            await using var s3 = new PdfDocumentSession(m3, scheduler, loader, writer, search);
+            foreach (var ann in s3.Model.Pages[0].Annotations.ToList())
+                s3.RemoveAnnotation(s3.Model.Pages[0].Id, ann);
+            await s3.SaveAsAsync(savedDeleted);
+
+            var m4 = await loader.LoadAsync(savedDeleted);
+            Assert.Empty(m4.Pages[0].Annotations);
+            using var pigCheck = UglyToad.PdfPig.PdfDocument.Open(savedDeleted);
+            Assert.DoesNotContain("GHOST-MARKER", pigCheck.GetPage(1).Text, StringComparison.Ordinal);
+        }
+        finally
+        {
+            try { Directory.Delete(dir, true); } catch { /* ignore */ }
+        }
+    }
 }

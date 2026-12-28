@@ -55,6 +55,8 @@ public static class SampleWriterFactory
 
 public sealed class WriterDocumentSession : IDocumentSession
 {
+    private readonly CommandHistory _docCommandHistory = new();
+    private readonly CommandHistory _bookCommandHistory = new();
     private string? _filePath;
     private int _mutationVersion;
     private int _cleanMutationVersion;
@@ -72,7 +74,6 @@ public sealed class WriterDocumentSession : IDocumentSession
         _filePath = filePath;
         DefaultTitle = defaultTitle;
         SessionId = Guid.NewGuid().ToString("N");
-        CommandHistory = new CommandHistory();
     }
 
     public WriterDocumentModel Model { get; }
@@ -88,7 +89,7 @@ public sealed class WriterDocumentSession : IDocumentSession
     public bool IsDirty => _mutationVersion != _cleanMutationVersion;
     public bool CanSave => true;
     public bool CanPrint => true;
-    public ICommandHistory CommandHistory { get; }
+    public ICommandHistory CommandHistory => IsInAuthorStudioMode ? _bookCommandHistory : _docCommandHistory;
 
     public event EventHandler? StateChanged;
     public event EventHandler? BlocksReplaced;
@@ -112,6 +113,11 @@ public sealed class WriterDocumentSession : IDocumentSession
         var beforeJson = System.Text.Json.JsonSerializer.Serialize(Book);
         mutate();
         var afterJson = System.Text.Json.JsonSerializer.Serialize(Book);
+        RecordBookSnapshotCommand(description, beforeJson, afterJson);
+    }
+
+    public void RecordBookSnapshotCommand(string description, string beforeJson, string afterJson)
+    {
         if (string.Equals(beforeJson, afterJson, StringComparison.Ordinal))
             return;
 
@@ -122,7 +128,7 @@ public sealed class WriterDocumentSession : IDocumentSession
                 Book = restored;
         }
 
-        CommandHistory.Execute(new DelegateWriterCommand(
+        _bookCommandHistory.Execute(new DelegateWriterCommand(
             description,
             () =>
             {
@@ -175,7 +181,7 @@ public sealed class WriterDocumentSession : IDocumentSession
             Model.ThemeName = snap.ThemeName;
         }
 
-        CommandHistory.Execute(new DelegateWriterCommand(
+        _docCommandHistory.Execute(new DelegateWriterCommand(
             description,
             () =>
             {
@@ -194,22 +200,32 @@ public sealed class WriterDocumentSession : IDocumentSession
 
     public bool Undo()
     {
-        if (!CommandHistory.Undo()) return false;
         if (IsInAuthorStudioMode)
+        {
+            if (!_bookCommandHistory.Undo()) return false;
             BookReplaced?.Invoke(this, EventArgs.Empty);
+        }
         else
+        {
+            if (!_docCommandHistory.Undo()) return false;
             BlocksReplaced?.Invoke(this, EventArgs.Empty);
+        }
         StateChanged?.Invoke(this, EventArgs.Empty);
         return true;
     }
 
     public bool Redo()
     {
-        if (!CommandHistory.Redo()) return false;
         if (IsInAuthorStudioMode)
+        {
+            if (!_bookCommandHistory.Redo()) return false;
             BookReplaced?.Invoke(this, EventArgs.Empty);
+        }
         else
+        {
+            if (!_docCommandHistory.Redo()) return false;
             BlocksReplaced?.Invoke(this, EventArgs.Empty);
+        }
         StateChanged?.Invoke(this, EventArgs.Empty);
         return true;
     }
@@ -227,6 +243,30 @@ public sealed class WriterDocumentSession : IDocumentSession
         if (string.IsNullOrWhiteSpace(_filePath))
             throw new InvalidOperationException("No file path set. Use Save As first.");
         return SaveAsAsync(_filePath, cancellationToken);
+    }
+
+    public Task<bool> TryWriteRecoverySnapshotAsync(string snapshotPath, CancellationToken cancellationToken = default)
+    {
+        BeforePersistSync?.Invoke();
+        var fullDest = Path.GetFullPath(snapshotPath);
+        if (string.Equals(Path.GetExtension(fullDest), ".fbook", StringComparison.OrdinalIgnoreCase))
+        {
+            var bookSnap = Book ?? BookProject.CreateFromWriterDocument(Model);
+            return Task.Run(() =>
+            {
+                BookCompileEngine.SaveFbook(bookSnap, fullDest);
+                return true;
+            }, cancellationToken);
+        }
+
+        if (IsInAuthorStudioMode && Book is not null)
+            Book.SyncToWriterDocument(Model);
+        var snapshot = CreateSnapshot();
+        return Task.Run(() =>
+        {
+            DocxSerializer.Save(snapshot, fullDest);
+            return true;
+        }, cancellationToken);
     }
 
     public Task SaveAsAsync(string destinationPath, CancellationToken cancellationToken = default)

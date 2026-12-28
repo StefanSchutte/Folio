@@ -224,6 +224,18 @@ public sealed class PhotoDocumentSession : IDocumentSession
         SetAdjustments(_adjustments with { SpotHeals = list }, recordUndo: true);
     }
 
+    public void AddSpotHealFromViewport(double targetU, double targetV, double sourceU, double sourceV, double radiusNormalized = 0.035)
+    {
+        double tx = targetU, ty = targetV, sx = sourceU, sy = sourceV, rad = radiusNormalized;
+        if (_adjustments.NonDestructiveCrop is { IsValid: true } crop)
+        {
+            (tx, ty) = crop.ToFullSpace(targetU, targetV);
+            (sx, sy) = crop.ToFullSpace(sourceU, sourceV);
+            rad = Math.Clamp(radiusNormalized * Math.Min(crop.Width, crop.Height), 0.004, 0.25);
+        }
+        AddSpotHeal(new PhotoSpotHeal(Guid.NewGuid().ToString("N")[..8], tx, ty, sx, sy, rad));
+    }
+
     public void ClearSpotHeals()
     {
         if (_adjustments.SpotHeals is not { Count: > 0 }) return;
@@ -234,6 +246,47 @@ public sealed class PhotoDocumentSession : IDocumentSession
     {
         var list = _adjustments.RadialMasks is { Count: > 0 } existing ? existing.Concat([mask]).ToList() : [mask];
         SetAdjustments(_adjustments with { RadialMasks = list }, recordUndo: true);
+    }
+
+    public void AddRadialMaskFromViewport(
+        double centerU,
+        double centerV,
+        double radiusU,
+        double radiusV,
+        float exposureDelta,
+        float saturationDelta,
+        float warmthDelta,
+        bool invert)
+    {
+        double cx = centerU, cy = centerV, rx = radiusU, ry = radiusV;
+        if (_adjustments.NonDestructiveCrop is { IsValid: true } crop)
+        {
+            (cx, cy) = crop.ToFullSpace(centerU, centerV);
+            rx = Math.Clamp(radiusU * crop.Width, 0.01, 1.0);
+            ry = Math.Clamp(radiusV * crop.Height, 0.01, 1.0);
+        }
+        AddRadialMask(new PhotoRadialMask(
+            Guid.NewGuid().ToString("N")[..8],
+            cx, cy, rx, ry,
+            exposureDelta,
+            saturationDelta,
+            warmthDelta,
+            invert));
+    }
+
+    public void UpdateLastRadialMask(float exposureDelta, float saturationDelta, float warmthDelta, bool invert, bool recordUndo = false)
+    {
+        if (_adjustments.RadialMasks is not { Count: > 0 } existing) return;
+        var updated = existing.ToList();
+        var last = updated[^1];
+        updated[^1] = last with
+        {
+            ExposureDelta = exposureDelta,
+            SaturationDelta = saturationDelta,
+            WarmthDelta = warmthDelta,
+            Invert = invert
+        };
+        SetAdjustments(_adjustments with { RadialMasks = updated }, recordUndo);
     }
 
     public void ClearRadialMasks()
@@ -330,7 +383,7 @@ public sealed class PhotoDocumentSession : IDocumentSession
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            next = PhotoProcessor.AutoEnhance(_source);
+            next = PhotoProcessor.AutoEnhance(_source).PreservingSpatialFrom(_adjustments);
         }
         SetAdjustments(next, recordUndo: true);
     }
@@ -391,6 +444,29 @@ public sealed class PhotoDocumentSession : IDocumentSession
             $"Add {item.Kind} Markup",
             () => { _markups = after.ToList(); RebuildRendered(); },
             () => { _markups = before.ToList(); RebuildRendered(); }));
+    }
+
+    public PhotoMarkupItem AddMarkupFromViewport(
+        PhotoMarkupKind kind,
+        double u1,
+        double v1,
+        double u2,
+        double v2,
+        string text,
+        string colorHex,
+        float strokeWidth,
+        int stepNumber)
+    {
+        double x1 = u1, y1 = v1, x2 = u2, y2 = v2;
+        if (_adjustments.NonDestructiveCrop is { IsValid: true } crop)
+        {
+            (x1, y1) = crop.ToFullSpace(u1, v1);
+            (x2, y2) = crop.ToFullSpace(u2, v2);
+        }
+        var item = new PhotoMarkupItem(
+            Guid.NewGuid().ToString("N"), kind, x1, y1, x2, y2, text, colorHex, strokeWidth, stepNumber);
+        AddMarkup(item);
+        return item;
     }
 
     public void RemoveLastMarkup()
@@ -597,6 +673,12 @@ public sealed class PhotoDocumentSession : IDocumentSession
                 snapshot.Dispose();
             }
         }, cancellationToken);
+    }
+
+    public async Task<bool> TryWriteRecoverySnapshotAsync(string snapshotPath, CancellationToken cancellationToken = default)
+    {
+        await ExportCopyAsync(snapshotPath, quality: 95, stripExif: false, cancellationToken);
+        return true;
     }
 
     public Task ExportPdfAsync(string destinationPath, CancellationToken cancellationToken = default)

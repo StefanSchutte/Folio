@@ -153,40 +153,66 @@ public sealed class DiffDocumentSession : IDocumentSession
         var beforeLeft = LeftText;
         var beforeRight = RightText;
 
-        var rebuilt = new List<string>(rows.Count);
-        for (var i = 0; i < rows.Count; i++)
+        var targetOriginal = leftToRight ? beforeRight : beforeLeft;
+        var eol = targetOriginal.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+        var targetHasTrailingNewline = targetOriginal.EndsWith('\n');
+        var targetLines = new List<string>(MyersDiff.SplitLines(targetOriginal));
+
+        var replacementLines = new List<string>();
+        int? minTargetLine = null;
+        int? maxTargetLine = null;
+
+        for (var i = startRow; i < endRow; i++)
         {
             var r = rows[i];
-            var inTargetHunk = i >= startRow && i < endRow;
             if (leftToRight)
             {
-                if (inTargetHunk)
+                if (r.LeftKind != DiffLineKind.Empty)
+                    replacementLines.Add(r.LeftText);
+                if (r.RightLine.HasValue)
                 {
-                    if (r.LeftKind != DiffLineKind.Empty)
-                        rebuilt.Add(r.LeftText);
-                }
-                else if (r.RightKind != DiffLineKind.Empty)
-                {
-                    rebuilt.Add(r.RightText);
+                    minTargetLine = minTargetLine.HasValue ? Math.Min(minTargetLine.Value, r.RightLine.Value) : r.RightLine.Value;
+                    maxTargetLine = maxTargetLine.HasValue ? Math.Max(maxTargetLine.Value, r.RightLine.Value) : r.RightLine.Value;
                 }
             }
             else
             {
-                if (inTargetHunk)
+                if (r.RightKind != DiffLineKind.Empty)
+                    replacementLines.Add(r.RightText);
+                if (r.LeftLine.HasValue)
                 {
-                    if (r.RightKind != DiffLineKind.Empty)
-                        rebuilt.Add(r.RightText);
-                }
-                else if (r.LeftKind != DiffLineKind.Empty)
-                {
-                    rebuilt.Add(r.LeftText);
+                    minTargetLine = minTargetLine.HasValue ? Math.Min(minTargetLine.Value, r.LeftLine.Value) : r.LeftLine.Value;
+                    maxTargetLine = maxTargetLine.HasValue ? Math.Max(maxTargetLine.Value, r.LeftLine.Value) : r.LeftLine.Value;
                 }
             }
         }
 
-        var targetOriginal = leftToRight ? beforeRight : beforeLeft;
-        var eol = targetOriginal.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
-        var merged = string.Join(eol, rebuilt);
+        if (minTargetLine.HasValue && maxTargetLine.HasValue)
+        {
+            var removeStart = Math.Clamp(minTargetLine.Value - 1, 0, targetLines.Count);
+            var removeEnd = Math.Clamp(maxTargetLine.Value, removeStart, targetLines.Count);
+            targetLines.RemoveRange(removeStart, removeEnd - removeStart);
+            targetLines.InsertRange(removeStart, replacementLines);
+        }
+        else
+        {
+            // Pure insertion into target: insert right after the nearest preceding target line
+            var insertAt = 0;
+            for (var p = startRow - 1; p >= 0; p--)
+            {
+                var lineNo = leftToRight ? rows[p].RightLine : rows[p].LeftLine;
+                if (lineNo.HasValue)
+                {
+                    insertAt = Math.Clamp(lineNo.Value, 0, targetLines.Count);
+                    break;
+                }
+            }
+            targetLines.InsertRange(insertAt, replacementLines);
+        }
+
+        var merged = string.Join(eol, targetLines);
+        if (targetHasTrailingNewline && targetLines.Count > 0)
+            merged += eol;
         var afterLeft = leftToRight ? beforeLeft : merged;
         var afterRight = leftToRight ? merged : beforeRight;
 
@@ -257,6 +283,14 @@ public sealed class DiffDocumentSession : IDocumentSession
         if (string.IsNullOrWhiteSpace(_filePath))
             throw new InvalidOperationException("Use SaveAsAsync when the diff has no target file path.");
         await SaveAsAsync(_filePath, cancellationToken);
+    }
+
+    public async Task<bool> TryWriteRecoverySnapshotAsync(string snapshotPath, CancellationToken cancellationToken = default)
+    {
+        var dir = Path.GetDirectoryName(snapshotPath);
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+        await File.WriteAllTextAsync(snapshotPath, ToUnifiedPatch(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), cancellationToken);
+        return true;
     }
 
     public async Task SaveAsAsync(string destinationPath, CancellationToken cancellationToken = default)

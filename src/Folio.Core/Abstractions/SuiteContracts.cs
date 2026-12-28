@@ -53,7 +53,7 @@ public sealed record RecentFileEntry(
     public bool IsWriter => Extension is ".docx" or ".fbook";
     public bool IsPhoto => Extension is ".png" or ".jpg" or ".jpeg" or ".webp" or ".bmp" or ".gif";
     public bool IsSlides => Extension == ".pptx";
-    public bool IsArchive => Extension is ".zip" or ".tar" or ".tgz" or ".gz" or ".fvault";
+    public bool IsArchive => Extension is ".zip" or ".tar" or ".tgz" or ".gz" or ".fvault" or ".7z" or ".rar" or ".zst" or ".tzst";
     public bool IsDiff => Extension is ".diff" or ".patch";
     public bool IsDesign => Extension is ".fdesign" or ".svg";
 
@@ -111,6 +111,12 @@ public sealed record UserTemplateEntry(
     public string TypeBadge => Extension.TrimStart('.').ToUpperInvariant() is { Length: > 0 } ext ? ext : "FILE";
 }
 
+public sealed record RecoverySnapshotEntry(
+    string SnapshotPath,
+    string? OriginalFilePath,
+    string DisplayTitle,
+    string ModuleId);
+
 public interface IUserSettingsService
 {
     string SettingsPath { get; }
@@ -125,5 +131,7 @@ public interface IUserSettingsService
     void DeleteTemplate(string templatePath);
     void WriteRecoveryManifest(IReadOnlyList<string> openFiles);
     IReadOnlyList<string> ReadRecoveryManifest();
+    void WriteRecoverySnapshots(IReadOnlyList<RecoverySnapshotEntry> snapshots) { }
+    IReadOnlyList<RecoverySnapshotEntry> ReadRecoverySnapshots() => [];
     void ClearRecoveryManifest();
 }

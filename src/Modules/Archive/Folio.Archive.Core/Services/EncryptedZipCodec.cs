@@ -97,6 +97,14 @@ public static class EncryptedZipCodec
     }
 
     public static int ExtractAll(string zipPath, string destinationFolder, string password, ExtractConflictPolicy policy = ExtractConflictPolicy.Overwrite)
+        => ExtractSelected(zipPath, null, destinationFolder, password, policy);
+
+    public static int ExtractSelected(
+        string zipPath,
+        IReadOnlySet<string>? selectedEntries,
+        string destinationFolder,
+        string password,
+        ExtractConflictPolicy policy = ExtractConflictPolicy.Overwrite)
     {
         var effectiveDest = policy == ExtractConflictPolicy.AutoSubfolder
             ? Path.Combine(Path.GetFullPath(destinationFolder), Path.GetFileNameWithoutExtension(zipPath))
@@ -108,6 +116,7 @@ public static class EncryptedZipCodec
         var overwrite = policy != ExtractConflictPolicy.Skip;
         var entries = ParseCentralDirectory(zipPath);
         var count = 0;
+        var cmp = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
         using var fs = File.OpenRead(zipPath);
         foreach (var e in entries)
@@ -115,9 +124,10 @@ public static class EncryptedZipCodec
             var norm = e.FullName.Replace('\\', '/').TrimStart('/');
             if (string.IsNullOrEmpty(norm)) continue;
             var isDir = norm.EndsWith('/');
+            if (selectedEntries is not null && (isDir || !selectedEntries.Contains(norm)))
+                continue;
             var safeRel = norm.Replace('/', Path.DirectorySeparatorChar).TrimEnd(Path.DirectorySeparatorChar);
             var target = Path.GetFullPath(Path.Combine(fullRoot, safeRel));
-            var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
             if (!target.StartsWith(fullRoot, cmp))
                 throw new InvalidDataException($"Blocked Zip-Slip path: {norm}");
 
@@ -135,6 +145,18 @@ public static class EncryptedZipCodec
             }
         }
         return count;
+    }
+
+    public static void ForEachFileEntry(string zipPath, string password, Action<string, Func<byte[]>> onEntry)
+    {
+        var entries = ParseCentralDirectory(zipPath);
+        using var fs = File.OpenRead(zipPath);
+        foreach (var e in entries)
+        {
+            var norm = e.FullName.Replace('\\', '/').TrimStart('/');
+            if (string.IsNullOrEmpty(norm) || norm.EndsWith('/')) continue;
+            onEntry(norm, () => ReadAndDecryptEntry(fs, e, password));
+        }
     }
 
     /// <summary>
@@ -653,7 +675,7 @@ public static class EncryptedZipCodec
         {
             var year = ((dosDate >> 9) & 0x7F) + 1980;
             var month = Math.Clamp((dosDate >> 5) & 0x0F, 1, 12);
-            var day = Math.Clamp(dosDate & 0x1F, 1, 28);
+            var day = Math.Clamp(dosDate & 0x1F, 1, DateTime.DaysInMonth(year, month));
             var hour = Math.Clamp((dosTime >> 11) & 0x1F, 0, 23);
             var min = Math.Clamp((dosTime >> 5) & 0x3F, 0, 59);
             var sec = Math.Clamp((dosTime & 0x1F) * 2, 0, 59);

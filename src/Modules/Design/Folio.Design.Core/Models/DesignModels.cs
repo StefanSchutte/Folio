@@ -64,7 +64,8 @@ public sealed record BezierAnchor(
     double InDx = 0,
     double InDy = 0,
     double OutDx = 0,
-    double OutDy = 0);
+    double OutDy = 0,
+    bool IsSubPathStart = false);
 
 public enum AnchorSide
 {
@@ -340,9 +341,6 @@ public static class DesignCssGenerator
 
         if (node.Opacity < 0.999)
             sb.AppendLine(inv, $"  opacity: {node.Opacity:0.##};");
-
-        if (node.HasShadow)
-            sb.AppendLine(inv, $"  box-shadow: 0px {Math.Round(node.ShadowOffsetY)}px {Math.Round(node.ShadowBlur)}px {node.ShadowColorHex};");
 
         if (Math.Abs(node.Rotation) > 0.01)
             sb.AppendLine(inv, $"  transform: rotate({node.Rotation:0.#}deg);");

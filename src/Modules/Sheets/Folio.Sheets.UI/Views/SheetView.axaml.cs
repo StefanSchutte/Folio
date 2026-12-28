@@ -237,7 +237,10 @@ public partial class SheetView : UserControl
     private void OnEmbeddedChartDragEnd(object? sender, PointerReleasedEventArgs e)
     {
         if (_draggingChart is null) return;
-        _draggingChart.CommitGeometry();
+        if (ViewModel is not null)
+            ViewModel.CommitEmbeddedChartGeometry(_draggingChart);
+        else
+            _draggingChart.CommitGeometry();
         _draggingChart = null;
         e.Pointer.Capture(null);
         e.Handled = true;
@@ -267,7 +270,10 @@ public partial class SheetView : UserControl
     private void OnEmbeddedChartResizeEnd(object? sender, PointerReleasedEventArgs e)
     {
         if (_resizingChart is null) return;
-        _resizingChart.CommitGeometry();
+        if (ViewModel is not null)
+            ViewModel.CommitEmbeddedChartGeometry(_resizingChart);
+        else
+            _resizingChart.CommitGeometry();
         _resizingChart = null;
         e.Pointer.Capture(null);
         e.Handled = true;

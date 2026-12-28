@@ -184,7 +184,14 @@ public sealed class WriterToPdfConverter : IDocumentConverter
                 {
                     if (ch == '\t')
                     {
-                        var nextStop = stops?.FirstOrDefault(st => st > colPt + 4) ?? (Math.Floor(colPt / 36.0) + 1) * 36.0;
+                        var nextStop = (Math.Floor(colPt / 36.0) + 1) * 36.0;
+                        if (stops is { Count: > 0 })
+                        {
+                            foreach (var st in stops)
+                            {
+                                if (st > colPt + 4) { nextStop = st; break; }
+                            }
+                        }
                         if (nextStop <= colPt) nextStop = colPt + 36.0;
                         var spaces = Math.Clamp((int)Math.Round((nextStop - colPt) / 4.2), 2, 24);
                         sb.Append(' ', spaces);

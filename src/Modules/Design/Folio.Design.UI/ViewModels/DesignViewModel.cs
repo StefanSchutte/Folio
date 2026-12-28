@@ -60,6 +60,8 @@ public sealed partial class DesignViewModel : ObservableObject, ISessionCommandC
     private readonly List<DesignNode> _clipboard = [];
     private int _pasteCount;
     private bool _syncingInspector;
+    private Dictionary<string, double>? _pendingOpacityOriginals;
+    private Avalonia.Threading.DispatcherTimer? _opacityCommitTimer;
 
     public static IReadOnlyList<string> RoutingOptions { get; } = ["Orthogonal", "Curved", "Straight"];
     public static IReadOnlyList<string> DashOptions { get; } = ["Solid", "Dashed", "Dotted"];
@@ -283,7 +285,72 @@ public sealed partial class DesignViewModel : ObservableObject, ISessionCommandC
     partial void OnSelRoutingChanged(string value) => LiveApplyStyle();
     partial void OnSelStartArrowChanged(string value) => LiveApplyStyle();
     partial void OnSelEndArrowChanged(string value) => LiveApplyStyle();
-    partial void OnSelOpacityChanged(double value) => LiveApplyStyle();
+    partial void OnSelOpacityChanged(double value) => PreviewOpacityLive(value);
+
+    private void PreviewOpacityLive(double opacityPercent)
+    {
+        if (_syncingInspector || CanvasControl is null || CanvasControl.SelectedIds.Count == 0)
+            return;
+
+        var selectedIds = CanvasControl.SelectedIds;
+        if (_pendingOpacityOriginals is null)
+        {
+            _pendingOpacityOriginals = new Dictionary<string, double>(StringComparer.Ordinal);
+            foreach (var n in CurrentPage.Nodes.Where(x => selectedIds.Contains(x.Id)))
+                _pendingOpacityOriginals[n.Id] = n.Opacity;
+        }
+
+        var nextOpacity = Math.Clamp(opacityPercent / 100.0, 0.05, 1.0);
+        foreach (var n in CurrentPage.Nodes.Where(x => selectedIds.Contains(x.Id)))
+            n.Opacity = nextOpacity;
+
+        CanvasControl.InvalidateVisual();
+        UpdateDevCode();
+
+        _opacityCommitTimer ??= new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(450) };
+        _opacityCommitTimer.Tick -= OnOpacityCommitTimerTick;
+        _opacityCommitTimer.Tick += OnOpacityCommitTimerTick;
+        _opacityCommitTimer.Stop();
+        _opacityCommitTimer.Start();
+    }
+
+    private void OnOpacityCommitTimerTick(object? sender, EventArgs e)
+    {
+        _opacityCommitTimer?.Stop();
+        CommitPendingOpacity();
+    }
+
+    public void CommitPendingOpacity()
+    {
+        _opacityCommitTimer?.Stop();
+        if (_pendingOpacityOriginals is null || _pendingOpacityOriginals.Count == 0)
+            return;
+
+        var originals = _pendingOpacityOriginals;
+        _pendingOpacityOriginals = null;
+        var nextOpacity = Math.Clamp(SelOpacity / 100.0, 0.05, 1.0);
+        var changed = false;
+        foreach (var (id, orig) in originals)
+        {
+            if (Math.Abs(orig - nextOpacity) > 0.004)
+                changed = true;
+            var liveNode = CurrentPage.Nodes.FirstOrDefault(n => string.Equals(n.Id, id, StringComparison.Ordinal));
+            if (liveNode is not null)
+                liveNode.Opacity = orig; // Restore before ExecuteMutation so Undo captures original value
+        }
+
+        if (!changed) return;
+
+        var pageId = CurrentPage.Id;
+        var targetIds = originals.Keys.ToHashSet(StringComparer.Ordinal);
+        _session.ExecuteMutation("Change Opacity", doc =>
+        {
+            var page = doc.Pages.FirstOrDefault(p => p.Id == pageId);
+            if (page is null) return;
+            foreach (var n in page.Nodes.Where(x => targetIds.Contains(x.Id)))
+                n.Opacity = nextOpacity;
+        });
+    }
 
     private void LiveApplyStyle()
     {
@@ -636,15 +703,18 @@ public sealed partial class DesignViewModel : ObservableObject, ISessionCommandC
     [RelayCommand] public void InsertComponentInstance(string? masterId)
     {
         if (string.IsNullOrWhiteSpace(masterId)) return;
-        var master = CurrentPage.Nodes.FirstOrDefault(n => string.Equals(n.Id, masterId, StringComparison.Ordinal));
+        var master = _session.Model.Pages
+            .SelectMany(p => p.Nodes)
+            .FirstOrDefault(n => string.Equals(n.Id, masterId, StringComparison.Ordinal));
         if (master is null) return;
+        var onCurrentPage = CurrentPage.Nodes.Any(n => string.Equals(n.Id, masterId, StringComparison.Ordinal));
         var pageId = CurrentPage.Id;
         var inst = master.Clone();
         inst.Id = Guid.NewGuid().ToString("N")[..10];
         inst.IsComponentMaster = false;
         inst.MasterComponentId = master.Id;
-        inst.X = master.X + master.Width + 32;
-        inst.Y = master.Y;
+        inst.X = onCurrentPage ? master.X + master.Width + 32 : 120;
+        inst.Y = onCurrentPage ? master.Y : 120;
         _session.ExecuteMutation("Insert Component Instance", doc =>
         {
             doc.Pages.FirstOrDefault(p => p.Id == pageId)?.Nodes.Add(inst.Clone());
@@ -663,35 +733,44 @@ public sealed partial class DesignViewModel : ObservableObject, ISessionCommandC
     {
         var sel = GetPrimarySelected();
         if (sel is null || !sel.IsComponentMaster) return;
-        var pageId = CurrentPage.Id;
         var masterId = sel.Id;
         var updated = 0;
         _session.ExecuteMutation("Sync Component Instances", doc =>
         {
-            var page = doc.Pages.FirstOrDefault(p => p.Id == pageId);
-            var master = page?.Nodes.FirstOrDefault(n => n.Id == masterId);
-            if (page is null || master is null) return;
-            foreach (var inst in page.Nodes.Where(n => string.Equals(n.MasterComponentId, masterId, StringComparison.Ordinal)))
+            var master = doc.Pages.SelectMany(p => p.Nodes).FirstOrDefault(n => string.Equals(n.Id, masterId, StringComparison.Ordinal));
+            if (master is null) return;
+            foreach (var inst in doc.Pages.SelectMany(p => p.Nodes).Where(n => string.Equals(n.MasterComponentId, masterId, StringComparison.Ordinal)))
             {
                 inst.Width = master.Width;
                 inst.Height = master.Height;
                 inst.CornerRadius = master.CornerRadius;
+                inst.Opacity = master.Opacity;
                 inst.FillHex = master.FillHex;
                 inst.GradientEndHex = master.GradientEndHex;
                 inst.GradientAngle = master.GradientAngle;
+                inst.GradientKind = master.GradientKind;
                 inst.StrokeHex = master.StrokeHex;
                 inst.StrokeWidth = master.StrokeWidth;
                 inst.StrokeDash = master.StrokeDash;
                 inst.HasShadow = master.HasShadow;
+                inst.ShadowColorHex = master.ShadowColorHex;
+                inst.ShadowBlur = master.ShadowBlur;
+                inst.ShadowOffsetX = master.ShadowOffsetX;
+                inst.ShadowOffsetY = master.ShadowOffsetY;
+                inst.ClipContent = master.ClipContent;
                 inst.FontFamily = master.FontFamily;
                 inst.FontSize = master.FontSize;
                 inst.Bold = master.Bold;
                 inst.Italic = master.Italic;
                 inst.TextColorHex = master.TextColorHex;
+                inst.TextAlign = master.TextAlign;
+                inst.IsClosedPath = master.IsClosedPath;
+                inst.Points = master.Points.ToList();
+                inst.BezierAnchors = master.BezierAnchors.ToList();
                 updated++;
             }
         });
-        StatusText = $"Synced {updated} component instance{(updated == 1 ? "" : "s")} from {sel.Name}";
+        StatusText = $"Synced {updated} component instance{(updated == 1 ? "" : "s")} across all pages from {sel.Name}";
     }
 
     // Design Comments / Pins
@@ -940,15 +1019,13 @@ public sealed partial class DesignViewModel : ObservableObject, ISessionCommandC
                 if (horizontal)
                 {
                     n.X = Math.Round(maxX - (n.X - minX) - n.Width);
-                    if (n.Kind == DesignNodeKind.Path && n.Points.Count > 0)
-                        n.Points = n.Points.Select(pt => new DesignPoint(n.Width - pt.X, pt.Y)).ToList();
+                    DesignVectorEngine.FlipNodeGeometry(n, horizontal: true);
                     n.Rotation = -n.Rotation;
                 }
                 else
                 {
                     n.Y = Math.Round(maxY - (n.Y - minY) - n.Height);
-                    if (n.Kind == DesignNodeKind.Path && n.Points.Count > 0)
-                        n.Points = n.Points.Select(pt => new DesignPoint(pt.X, n.Height - pt.Y)).ToList();
+                    DesignVectorEngine.FlipNodeGeometry(n, horizontal: false);
                     n.Rotation = -n.Rotation;
                 }
             }
@@ -1253,7 +1330,7 @@ public sealed partial class DesignViewModel : ObservableObject, ISessionCommandC
             Layers.Add(new LayerRowViewModel(node, selIds.Contains(node.Id)));
 
         MasterComponents.Clear();
-        foreach (var master in CurrentPage.Nodes.Where(n => n.IsComponentMaster))
+        foreach (var master in _session.Model.Pages.SelectMany(p => p.Nodes).Where(n => n.IsComponentMaster))
             MasterComponents.Add(new ComponentEntry(master.Id, master.Name));
         HasMasterComponents = MasterComponents.Count > 0;
 
@@ -1362,5 +1439,9 @@ public sealed partial class DesignViewModel : ObservableObject, ISessionCommandC
         new("design.exportPdf", "Export Design Artboards to PDF...", "Design", null, _ => ExportPdfAsync())
     ];
 
-    public void Dispose() => _session.StateChanged -= OnSessionStateChanged;
+    public void Dispose()
+    {
+        _opacityCommitTimer?.Stop();
+        _session.StateChanged -= OnSessionStateChanged;
+    }
 }

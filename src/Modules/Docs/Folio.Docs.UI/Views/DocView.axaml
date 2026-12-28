@@ -136,8 +136,17 @@
               <Button Grid.Column="1" Classes="toolbar" Command="{Binding CreateVaultNoteCommand}" Content="+" Padding="7,2" MinHeight="22" FontWeight="Bold" ToolTip.Tip="Create New Markdown Note" />
             </Grid>
             <Border Grid.Row="2" Background="{DynamicResource FolioBorderSubtleBrush}" />
-            <Grid Grid.Row="3" RowDefinitions="*,Auto,Auto">
-              <Grid Grid.Row="0">
+            <Grid Grid.Row="3" RowDefinitions="Auto,*,Auto,Auto">
+              <Border Grid.Row="0" IsVisible="{Binding HasPendingDeleteFile}" Background="#33EF4444" BorderBrush="#66EF4444" BorderThickness="0,0,0,1" Padding="8,6">
+                <StackPanel Spacing="5">
+                  <TextBlock Text="{Binding PendingDeleteLabel}" FontSize="10.5" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{DynamicResource FolioTextPrimary}" />
+                  <StackPanel Orientation="Horizontal" Spacing="6">
+                    <Button Classes="toolbar danger" Command="{Binding ConfirmDeleteVaultFileCommand}" Content="Delete Permanently" FontSize="10" Padding="7,2" MinHeight="22" />
+                    <Button Classes="toolbar" Command="{Binding CancelDeleteVaultFileCommand}" Content="Cancel" FontSize="10" Padding="7,2" MinHeight="22" />
+                  </StackPanel>
+                </StackPanel>
+              </Border>
+              <Grid Grid.Row="1">
                 <TextBlock IsVisible="{Binding NoVaultFiles}" Text="Open a folder of Markdown notes to browse files, #tags, and [[wikilinks]]."
                            FontSize="11" TextWrapping="Wrap" Margin="12,16" Foreground="{DynamicResource FolioTextMuted}" />
                 <ScrollViewer IsVisible="{Binding HasVaultFiles}" VerticalScrollBarVisibility="Auto">
@@ -163,7 +172,7 @@
               </Grid>
 
               <!-- Vault #Tags Explorer -->
-              <Border Grid.Row="1" IsVisible="{Binding HasVaultTags}" MaxHeight="110"
+              <Border Grid.Row="2" IsVisible="{Binding HasVaultTags}" MaxHeight="110"
                       BorderBrush="{DynamicResource FolioBorderSubtleBrush}" BorderThickness="0,1,0,0" Padding="8,6">
                 <StackPanel Spacing="4">
                   <Grid ColumnDefinitions="*,Auto">
@@ -188,7 +197,7 @@
               </Border>
 
               <!-- Incoming Backlinks -->
-              <Border Grid.Row="2" IsVisible="{Binding HasBacklinks}" MaxHeight="140"
+              <Border Grid.Row="3" IsVisible="{Binding HasBacklinks}" MaxHeight="140"
                       BorderBrush="{DynamicResource FolioBorderSubtleBrush}" BorderThickness="0,1,0,0" Padding="8,6">
                 <StackPanel Spacing="4">
                   <TextBlock Text="BACKLINKS" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
@@ -245,7 +254,7 @@
           <ScrollViewer x:Name="EditorScroller" Grid.Row="3" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                         ScrollChanged="OnEditorScrollChanged" DragDrop.AllowDrop="True">
             <Grid ColumnDefinitions="Auto,*">
-              <Border Grid.Column="0" IsVisible="{Binding ShowLineNumbers}" Background="{DynamicResource FolioSurfaceBg}"
+              <Border x:Name="LineNumbersGutter" Grid.Column="0" IsVisible="{Binding ShowLineNumbers}" Background="{DynamicResource FolioSurfaceBg}"
                       BorderBrush="{DynamicResource FolioBorderSubtleBrush}" BorderThickness="0,0,1,0" Padding="10,22,8,22">
                 <TextBlock Text="{Binding LineNumbersText}"
                            FontFamily="Cascadia Code, Consolas, Menlo, DejaVu Sans Mono, monospace"

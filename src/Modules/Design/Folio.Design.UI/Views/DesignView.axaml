@@ -437,10 +437,11 @@
 
                   <!-- Fill, Gradient & Visual Color Tokens -->
                   <StackPanel Spacing="6">
-                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
+                    <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="4">
                       <TextBlock Grid.Column="0" Text="COLOR TOKENS &amp; FILL" FontSize="10" FontWeight="SemiBold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" VerticalAlignment="Center" />
                       <Button Grid.Column="1" Classes="toolbar" Command="{Binding AddColorTokenCommand}" Padding="5,1" FontSize="10" Content="+ Token" ToolTip.Tip="Save current Fill hex to Document Color Tokens" />
-                      <Button Grid.Column="2" Classes="toolbar" Command="{Binding SetToolCommand}" CommandParameter="Eyedropper" Padding="5,1" FontSize="10" Content="Pick" ToolTip.Tip="Eyedropper (I)" />
+                      <Button Grid.Column="2" Classes="toolbar" Command="{Binding RemoveColorTokenCommand}" CommandParameter="{Binding SelFillHex}" Padding="5,1" FontSize="10" Content="−" ToolTip.Tip="Remove current Fill hex from Document Color Tokens (or right-click any swatch)" />
+                      <Button Grid.Column="3" Classes="toolbar" Command="{Binding SetToolCommand}" CommandParameter="Eyedropper" Padding="5,1" FontSize="10" Content="Pick" ToolTip.Tip="Eyedropper (I)" />
                     </Grid>
                     <ItemsControl ItemsSource="{Binding ColorTokens}">
                       <ItemsControl.ItemsPanel>
@@ -452,7 +453,13 @@
                         <DataTemplate x:DataType="x:String">
                           <Button Margin="2" Width="22" Height="22" Padding="0" CornerRadius="4"
                                   Background="{Binding}" BorderBrush="#44FFFFFF" BorderThickness="1"
-                                  Click="OnColorTokenClicked" Tag="{Binding}" ToolTip.Tip="{Binding}" />
+                                  Click="OnColorTokenClicked" Tag="{Binding}" ToolTip.Tip="{Binding}">
+                            <Button.ContextMenu>
+                              <ContextMenu>
+                                <MenuItem Header="Remove Color Token" Click="OnRemoveColorTokenClicked" Tag="{Binding}" />
+                              </ContextMenu>
+                            </Button.ContextMenu>
+                          </Button>
                         </DataTemplate>
                       </ItemsControl.ItemTemplate>
                     </ItemsControl>
@@ -485,7 +492,7 @@
                     </StackPanel>
                     <StackPanel Spacing="2">
                       <TextBlock Text="Opacity %" FontSize="10" Foreground="{DynamicResource FolioTextMuted}" />
-                      <Slider Minimum="10" Maximum="100" Value="{Binding SelOpacity}" />
+                      <Slider Minimum="10" Maximum="100" Value="{Binding SelOpacity}" PointerCaptureLost="OnOpacitySliderCommit" LostFocus="OnOpacitySliderCommit" />
                     </StackPanel>
                   </StackPanel>
 

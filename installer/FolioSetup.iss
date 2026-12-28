@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "11.0.0"
+  #define AppVersion "12.0.0"
 #endif
 
 #define AppName "Folio"

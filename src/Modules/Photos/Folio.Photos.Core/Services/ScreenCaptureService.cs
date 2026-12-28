@@ -24,8 +24,18 @@ public static class PhotoRecipeSerializer
         catch { return null; }
     }
 
-    public static string PresetsDirectory =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Folio", "presets");
+    public static string PresetsDirectory
+    {
+        get
+        {
+            var appData = OperatingSystem.IsWindows()
+                ? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)
+                : Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            if (string.IsNullOrWhiteSpace(appData))
+                appData = Path.GetTempPath();
+            return Path.Combine(appData, "Folio", "presets");
+        }
+    }
 
     public static string SaveCustomPreset(string name, PhotoAdjustments adjustments)
     {
@@ -40,7 +50,7 @@ public static class PhotoRecipeSerializer
 
 /// <summary>
 /// Zero-dependency cross-platform 1-Click Screen Capture into SKBitmap (Win32 GDI BitBlt on Windows;
-/// gnome-screenshot / grim / ImageMagick import fallback on Linux).
+/// /usr/sbin/screencapture on macOS; gnome-screenshot / grim / ImageMagick import fallback on Linux).
 /// </summary>
 public static class ScreenCaptureService
 {
@@ -49,7 +59,38 @@ public static class ScreenCaptureService
         if (OperatingSystem.IsWindows())
             return CaptureWindows();
 
+        if (OperatingSystem.IsMacOS())
+            return CaptureMacOS();
+
         return CaptureLinuxFallback();
+    }
+
+    private static SKBitmap? CaptureMacOS()
+    {
+        var tmp = Path.Combine(Path.GetTempPath(), $"folio_cap_{Guid.NewGuid():N}.png");
+        try
+        {
+            var psi = new ProcessStartInfo("/usr/sbin/screencapture")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            psi.ArgumentList.Add("-x"); // silent (no shutter sound)
+            psi.ArgumentList.Add(tmp);
+            using var p = Process.Start(psi);
+            p?.WaitForExit(5000);
+            if (File.Exists(tmp) && new FileInfo(tmp).Length > 0)
+                return PhotoProcessor.LoadBitmap(tmp);
+            return null;
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            if (File.Exists(tmp)) { try { File.Delete(tmp); } catch { } }
+        }
     }
 
     private static SKBitmap? CaptureWindows()

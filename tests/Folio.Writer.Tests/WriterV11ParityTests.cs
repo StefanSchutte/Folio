@@ -82,4 +82,45 @@ public sealed class WriterV11ParityTests
         Assert.Equal(initialCount + 1, session.Book.Nodes.Count);
         Assert.Equal(2, bookReplacedCount);
     }
+
+    [Fact]
+    public void V12Fixes_DocumentAndAuthorStudioUndoStacksAreIsolated_AndProseSnapshotsUndoCleanly()
+    {
+        var session = WriterDocumentModule.CreateNewBook();
+        session.IsInAuthorStudioMode = false;
+        var origBlocks = session.Model.Blocks.Count;
+        session.ExecuteSnapshotCommand("Add Doc Paragraph", () =>
+            session.Model.Blocks.Add(WriterBlock.Create(WriterBlockKind.Paragraph, "Doc mode edit")));
+        Assert.Equal(origBlocks + 1, session.Model.Blocks.Count);
+
+        // Switch to Author Studio — Document Undo stack must NOT bleed into Author Studio!
+        session.IsInAuthorStudioMode = true;
+        Assert.False(session.CommandHistory.CanUndo);
+        Assert.False(session.Undo());
+        Assert.Equal(origBlocks + 1, session.Model.Blocks.Count);
+
+        // Record a coalesced prose edit snapshot + structural edit, verify Undo reverses only one step at a time
+        var beforeProse = System.Text.Json.JsonSerializer.Serialize(session.Book);
+        var scene = session.Book!.Nodes.First(n => n.Kind == BookNodeKind.Scene);
+        scene.Content = "Typed brand-new prose sentence.";
+        var afterProse = System.Text.Json.JsonSerializer.Serialize(session.Book);
+        session.RecordBookSnapshotCommand("Edit Scene Prose", beforeProse, afterProse);
+
+        session.ExecuteBookSnapshotCommand("Add Chapter", () =>
+            session.Book.Nodes.Add(new BookSceneNode { Kind = BookNodeKind.Chapter, Title = "Ch X" }));
+
+        // Undoing "Add Chapter" MUST preserve the newly typed prose!
+        Assert.True(session.Undo());
+        Assert.Equal("Typed brand-new prose sentence.", session.Book.Nodes.First(n => n.Kind == BookNodeKind.Scene).Content);
+
+        // Second Undo reverts the prose edit
+        Assert.True(session.Undo());
+        Assert.NotEqual("Typed brand-new prose sentence.", session.Book.Nodes.First(n => n.Kind == BookNodeKind.Scene).Content);
+
+        // Switching back to Document mode restores Document Undo stack cleanly
+        session.IsInAuthorStudioMode = false;
+        Assert.True(session.CommandHistory.CanUndo);
+        Assert.True(session.Undo());
+        Assert.Equal(origBlocks, session.Model.Blocks.Count);
+    }
 }

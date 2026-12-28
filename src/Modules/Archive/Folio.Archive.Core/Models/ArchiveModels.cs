@@ -33,8 +33,10 @@ public sealed record ArchiveEntryInfo(
     bool IsDirectory,
     long SizeBytes,
     long CompressedBytes,
-    DateTimeOffset LastModifiedUtc)
+    DateTimeOffset LastModifiedUtc,
+    string? DisplayName = null)
 {
+    public string DisplayLabel => DisplayName ?? Name;
     public string Extension => IsDirectory ? string.Empty : Path.GetExtension(Name).ToLowerInvariant();
     public string TypeLabel => IsDirectory ? "Folder" : (string.IsNullOrEmpty(Extension) ? "File" : Extension.TrimStart('.').ToUpperInvariant());
     public string SizeLabel => IsDirectory ? "—" : FormatBytes(SizeBytes);

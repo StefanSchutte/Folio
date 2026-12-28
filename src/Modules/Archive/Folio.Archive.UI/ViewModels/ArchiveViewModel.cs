@@ -255,7 +255,23 @@ public sealed partial class ArchiveViewModel : ObservableObject, ISessionCommand
         try
         {
             StatusNote = $"Encrypting to WinZip AES-256 ZIP: {Path.GetFileName(dest)}...";
-            await Task.Run(() => EncryptedZipCodec.CreateEncryptedZipFromExistingZip(_session.FilePath, dest, VaultPassword, useAes256: true));
+            await Task.Run(() =>
+            {
+                var tempStage = Path.Combine(Path.GetTempPath(), $"folio_aes_stage_{Guid.NewGuid():N}");
+                try
+                {
+                    Directory.CreateDirectory(tempStage);
+                    ArchiveService.ExtractAll(_session.FilePath, tempStage, ExtractConflictPolicy.Overwrite, _session.ZipPassword);
+                    EncryptedZipCodec.CreateEncryptedZip(tempStage, dest, VaultPassword, useAes256: true);
+                }
+                finally
+                {
+                    if (Directory.Exists(tempStage))
+                    {
+                        try { Directory.Delete(tempStage, recursive: true); } catch { /* ignore */ }
+                    }
+                }
+            });
             StatusNote = $"Created WinZip AES-256 encrypted ZIP: {Path.GetFileName(dest)}";
             if (_openFileInShell is not null)
                 await _openFileInShell(dest);
@@ -525,7 +541,7 @@ public sealed partial class ArchiveViewModel : ObservableObject, ISessionCommand
         StatusNote = "Scanning archive entries for exact SHA-256 duplicates...";
         try
         {
-            var groups = await Task.Run(() => ArchiveVaultCrypto.FindDuplicateEntries(_session.FilePath));
+            var groups = await Task.Run(() => ArchiveVaultCrypto.FindDuplicateEntries(_session.FilePath, _session.ZipPassword));
             if (groups.Count == 0)
             {
                 StatusNote = "No duplicate files found — every entry has a unique SHA-256 digest.";
@@ -672,7 +688,7 @@ public sealed partial class ArchiveViewModel : ObservableObject, ISessionCommand
         {
             items = _session.Entries
                 .Where(e => !e.IsDirectory)
-                .Select(e => e with { Name = e.FullName });
+                .Select(e => e with { DisplayName = e.FullName });
         }
         else
         {

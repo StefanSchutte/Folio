@@ -118,10 +118,11 @@
                   <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding ApplyConditionalRuleCommand}" CommandParameter="iconset" Content="In-Cell Icon Sets (▲ ▶ ▼)" FontSize="11.5" />
                   <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
                   <TextBlock Text="IN-CELL SPARKLINES" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
-                  <UniformGrid Columns="3">
-                    <Button Classes="toolbar" Content="Line" FontSize="10.5" Command="{Binding InsertSparklineCommand}" CommandParameter="Line" />
-                    <Button Classes="toolbar" Content="Column" FontSize="10.5" Command="{Binding InsertSparklineCommand}" CommandParameter="Column" />
-                    <Button Classes="toolbar" Content="Win/Loss" FontSize="10.5" Command="{Binding InsertSparklineCommand}" CommandParameter="WinLoss" />
+                  <UniformGrid Columns="4">
+                    <Button Classes="toolbar" Content="Line" FontSize="10" Command="{Binding InsertSparklineCommand}" CommandParameter="Line" />
+                    <Button Classes="toolbar" Content="Col" FontSize="10" Command="{Binding InsertSparklineCommand}" CommandParameter="Column" />
+                    <Button Classes="toolbar" Content="W/L" FontSize="10" Command="{Binding InsertSparklineCommand}" CommandParameter="WinLoss" />
+                    <Button Classes="toolbar" Content="Clear" FontSize="10" Command="{Binding RemoveSparklineCommand}" />
                   </UniformGrid>
                   <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
                   <TextBlock Text="CUSTOM THRESHOLD" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
@@ -156,6 +157,15 @@
                     <Button Classes="toolbar" Content="Right" FontSize="10.5" Command="{Binding SetBorderCommand}" CommandParameter="right" />
                     <Button Classes="toolbar" Content="None" FontSize="10.5" Command="{Binding SetBorderCommand}" CommandParameter="clear" />
                   </UniformGrid>
+                  <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                    <TextBlock Text="Border Color:" FontSize="10" Foreground="{DynamicResource FolioTextMuted}" VerticalAlignment="Center" />
+                    <Button Classes="toolbar" Width="18" Height="18" MinHeight="18" Padding="0" Background="#94A3B8" Command="{Binding SetBorderColorCommand}" CommandParameter="#94A3B8" ToolTip.Tip="Slate Border" />
+                    <Button Classes="toolbar" Width="18" Height="18" MinHeight="18" Padding="0" Background="#4F8CFF" Command="{Binding SetBorderColorCommand}" CommandParameter="#4F8CFF" ToolTip.Tip="Blue Border" />
+                    <Button Classes="toolbar" Width="18" Height="18" MinHeight="18" Padding="0" Background="#10B981" Command="{Binding SetBorderColorCommand}" CommandParameter="#10B981" ToolTip.Tip="Green Border" />
+                    <Button Classes="toolbar" Width="18" Height="18" MinHeight="18" Padding="0" Background="#F59E0B" Command="{Binding SetBorderColorCommand}" CommandParameter="#F59E0B" ToolTip.Tip="Amber Border" />
+                    <Button Classes="toolbar" Width="18" Height="18" MinHeight="18" Padding="0" Background="#EF4444" Command="{Binding SetBorderColorCommand}" CommandParameter="#EF4444" ToolTip.Tip="Red Border" />
+                    <Button Classes="toolbar" Content="×" FontSize="9.5" Width="18" Height="18" MinHeight="18" Padding="0" Command="{Binding SetBorderColorCommand}" CommandParameter="clear" ToolTip.Tip="Default Border Color" />
+                  </StackPanel>
                   <UniformGrid Columns="2">
                     <Button Classes="toolbar" Content="Merge Cells" FontSize="11" Command="{Binding ToggleMergeCellsCommand}" />
                     <Button Classes="toolbar" Content="Freeze Cols" FontSize="11" Command="{Binding ToggleFreezePanesCommand}" />
@@ -348,14 +358,20 @@
         <ScrollBar x:Name="GridVScroll" Grid.Row="0" Grid.Column="1" Orientation="Vertical" Minimum="0" Maximum="1000" ViewportSize="400" AllowAutoHide="False" ValueChanged="OnGridScrollBarValueChanged" />
         <ScrollBar x:Name="GridHScroll" Grid.Row="1" Grid.Column="0" Orientation="Horizontal" Minimum="0" Maximum="1000" ViewportSize="400" AllowAutoHide="False" ValueChanged="OnGridScrollBarValueChanged" />
 
-        <!-- Floating Embedded Resizable Charts Canvas -->
+        <!-- Floating Embedded Resizable Charts Canvas (Canvas.Left/Top bound on ContentPresenter containers!) -->
         <ItemsControl Grid.Row="0" Grid.Column="0" ItemsSource="{Binding EmbeddedCharts}">
           <ItemsControl.ItemsPanel>
             <ItemsPanelTemplate><Canvas /></ItemsPanelTemplate>
           </ItemsControl.ItemsPanel>
+          <ItemsControl.Styles>
+            <Style Selector="ItemsControl > ContentPresenter" x:DataType="vm:EmbeddedChartOverlayViewModel">
+              <Setter Property="Canvas.Left" Value="{Binding X}" />
+              <Setter Property="Canvas.Top" Value="{Binding Y}" />
+            </Style>
+          </ItemsControl.Styles>
           <ItemsControl.ItemTemplate>
             <DataTemplate x:DataType="vm:EmbeddedChartOverlayViewModel">
-              <Border Canvas.Left="{Binding X}" Canvas.Top="{Binding Y}" Width="{Binding Width}" Height="{Binding Height}"
+              <Border Width="{Binding Width}" Height="{Binding Height}"
                       Background="{DynamicResource FolioChromeBg}" BorderBrush="{DynamicResource FolioAccentBrush}"
                       BorderThickness="1" CornerRadius="8" BoxShadow="0 10 28 0 #55000000">
                 <Grid RowDefinitions="26,*">

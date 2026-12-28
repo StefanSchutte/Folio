@@ -549,6 +549,17 @@ public sealed class PdfAnnotationOverlay : Control, ICustomHitTest
                 case PdfEditTool.Measure:
                     DrawMeasurement(context, _dragStart, _dragCurrent, w, h);
                     break;
+                case PdfEditTool.FormField:
+                {
+                    var fr = new Rect(rect.X * w, rect.Y * h, Math.Max(4, rect.Width * w), Math.Max(4, rect.Height * h));
+                    var fill = new SolidColorBrush(Color.FromArgb(42, 45, 212, 191));
+                    var pen = new Pen(new SolidColorBrush(Color.FromRgb(45, 212, 191)), 1.6, DashStyle.Dash);
+                    context.DrawRectangle(fill, pen, fr, 2, 2);
+                    var lbl = new FormattedText("FORM FIELD", CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
+                        new Typeface(FontFamily.Default, FontStyle.Normal, FontWeight.Bold), 9.5, new SolidColorBrush(Color.FromRgb(15, 118, 110)));
+                    context.DrawText(lbl, new Point(fr.X + 4, Math.Max(2, fr.Y - 14)));
+                    break;
+                }
             }
         }
         else if (_lastMeasurement is { } meas)

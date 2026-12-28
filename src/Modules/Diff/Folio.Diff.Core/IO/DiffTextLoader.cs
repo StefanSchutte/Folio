@@ -196,13 +196,13 @@ public static partial class DiffTextLoader
         var ext = Path.GetExtension(path).ToLowerInvariant();
         if (ext == ".csv")
         {
-            var lines = File.ReadAllLines(path, Encoding.UTF8);
-            for (var r = 0; r < lines.Length; r++)
+            var rows = ParseCsvRows(File.ReadAllText(path, Encoding.UTF8));
+            for (var r = 0; r < rows.Count; r++)
             {
-                var cols = lines[r].Split(',');
-                for (var c = 0; c < cols.Length; c++)
+                var cols = rows[r];
+                for (var c = 0; c < cols.Count; c++)
                 {
-                    var val = cols[c].Trim().Trim('"');
+                    var val = cols[c].Trim();
                     if (string.IsNullOrEmpty(val)) continue;
                     var addr = $"{ColumnIndexToLetters(c)}{r + 1}";
                     map[("CSV", addr)] = (val, string.Empty);
@@ -224,6 +224,72 @@ public static partial class DiffTextLoader
             }
         }
         return map;
+    }
+
+    public static List<List<string>> ParseCsvRows(string text)
+    {
+        var rows = new List<List<string>>();
+        if (string.IsNullOrEmpty(text)) return rows;
+
+        var currentRow = new List<string>();
+        var field = new StringBuilder();
+        var inQuotes = false;
+
+        for (var i = 0; i < text.Length; i++)
+        {
+            var ch = text[i];
+            if (inQuotes)
+            {
+                if (ch == '"')
+                {
+                    if (i + 1 < text.Length && text[i + 1] == '"')
+                    {
+                        field.Append('"');
+                        i++;
+                    }
+                    else
+                    {
+                        inQuotes = false;
+                    }
+                }
+                else
+                {
+                    field.Append(ch);
+                }
+            }
+            else
+            {
+                if (ch == '"' && field.Length == 0)
+                {
+                    inQuotes = true;
+                }
+                else if (ch == ',')
+                {
+                    currentRow.Add(field.ToString());
+                    field.Clear();
+                }
+                else if (ch == '\r' || ch == '\n')
+                {
+                    if (ch == '\r' && i + 1 < text.Length && text[i + 1] == '\n') i++;
+                    currentRow.Add(field.ToString());
+                    field.Clear();
+                    rows.Add(currentRow);
+                    currentRow = [];
+                }
+                else
+                {
+                    field.Append(ch);
+                }
+            }
+        }
+
+        if (field.Length > 0 || currentRow.Count > 0)
+        {
+            currentRow.Add(field.ToString());
+            rows.Add(currentRow);
+        }
+
+        return rows;
     }
 
     private static string ColumnIndexToLetters(int index)

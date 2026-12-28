@@ -314,8 +314,32 @@ public static class SheetSerializer
             {
                 var relId = xmlSheets[i].Id?.Value;
                 if (string.IsNullOrEmpty(relId) || wbPart.GetPartById(relId) is not WorksheetPart wsPart) continue;
+
+                // Read Excel x14:sparklineGroups if present
+                TryReadOpenXmlSparklines(wsPart, sheets[i]);
+
                 var drawPart = wsPart.DrawingsPart;
                 if (drawPart is null) continue;
+
+                // Map chart relationship ID -> TwoCellAnchor coordinates so reloaded charts preserve position & size
+                var anchorBoundsByRelId = new Dictionary<string, (double X, double Y, double W, double H)>(StringComparer.Ordinal);
+                if (drawPart.WorksheetDrawing is { } wsDrawing)
+                {
+                    foreach (var anchor in wsDrawing.Elements<Xdr.TwoCellAnchor>())
+                    {
+                        var cRef = anchor.Descendants<C.ChartReference>().FirstOrDefault()?.Id?.Value;
+                        if (string.IsNullOrEmpty(cRef)) continue;
+                        var fc = int.TryParse(anchor.FromMarker?.ColumnId?.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var fcv) ? fcv : 3;
+                        var fr = int.TryParse(anchor.FromMarker?.RowId?.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var frv) ? frv : 2;
+                        var tc = int.TryParse(anchor.ToMarker?.ColumnId?.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var tcv) ? tcv : fc + 4;
+                        var tr = int.TryParse(anchor.ToMarker?.RowId?.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var trv) ? trv : fr + 10;
+                        anchorBoundsByRelId[cRef] = (
+                            Math.Max(8, fc * 120.0),
+                            Math.Max(8, fr * 28.0),
+                            Math.Max(220, Math.Max(3, tc - fc) * 100.0),
+                            Math.Max(150, Math.Max(6, tr - fr) * 24.0));
+                    }
+                }
 
                 foreach (var chartPart in drawPart.ChartParts)
                 {
@@ -361,11 +385,17 @@ public static class SheetSerializer
                         sourceRange = $"{new CellAddress(topRow, Math.Max(0, minC)).ToA1()}:{new CellAddress(maxR, maxC).ToA1()}";
                     }
 
+                    var cId = drawPart.GetIdOfPart(chartPart);
+                    var hasBounds = anchorBoundsByRelId.TryGetValue(cId, out var b);
                     sheets[i].EmbeddedCharts.Add(new EmbeddedSheetChart
                     {
                         Title = title.Trim(),
                         Kind = kind,
-                        SourceRangeA1 = sourceRange
+                        SourceRangeA1 = sourceRange,
+                        X = hasBounds ? b.X : 360,
+                        Y = hasBounds ? b.Y : 48,
+                        Width = hasBounds ? b.W : 360,
+                        Height = hasBounds ? b.H : 240
                     });
                 }
             }
@@ -540,7 +570,7 @@ public static class SheetSerializer
             wb.SaveAs(fs);
         }
 
-        if (sheets.Any(s => s.EmbeddedCharts.Count > 0))
+        if (sheets.Any(s => s.EmbeddedCharts.Count > 0 || s.Sparklines.Count > 0))
             EmbedOpenXmlCharts(path, sheets);
     }
 
@@ -554,9 +584,18 @@ public static class SheetSerializer
         for (var sIdx = 0; sIdx < Math.Min(xmlSheets.Count, sheets.Count); sIdx++)
         {
             var sheet = sheets[sIdx];
-            if (sheet.EmbeddedCharts.Count == 0) continue;
             var relId = xmlSheets[sIdx].Id?.Value;
             if (string.IsNullOrEmpty(relId) || wbPart.GetPartById(relId) is not WorksheetPart wsPart) continue;
+            var safeSheetName = xmlSheets[sIdx].Name?.Value ?? $"Sheet{sIdx + 1}";
+
+            if (sheet.Sparklines.Count > 0)
+                EmbedOpenXmlSparklines(wsPart, sheet, safeSheetName);
+
+            if (sheet.EmbeddedCharts.Count == 0)
+            {
+                wsPart.Worksheet?.Save();
+                continue;
+            }
 
             var drawingsPart = wsPart.DrawingsPart ?? wsPart.AddNewPart<DrawingsPart>();
             if (drawingsPart.WorksheetDrawing is null)
@@ -567,7 +606,6 @@ public static class SheetSerializer
             if (worksheet is not null && !worksheet.Elements<DocumentFormat.OpenXml.Spreadsheet.Drawing>().Any())
                 worksheet.Append(new DocumentFormat.OpenXml.Spreadsheet.Drawing { Id = drawingRelId });
 
-            var safeSheetName = xmlSheets[sIdx].Name?.Value ?? $"Sheet{sIdx + 1}";
             uint chartObjId = 100;
             foreach (var ch in sheet.EmbeddedCharts)
             {
@@ -670,7 +708,23 @@ public static class SheetSerializer
                     plotArea.Append(barChart);
                 }
 
-                if (ch.Kind != SheetChartType.Pie)
+                if (ch.Kind == SheetChartType.Scatter)
+                {
+                    // ISO/IEC 29500 requires TWO ValueAxis elements for <c:scatterChart> (X and Y)
+                    plotArea.Append(new C.ValueAxis(
+                        new C.AxisId { Val = axId1 },
+                        new C.Scaling(new C.Orientation { Val = C.OrientationValues.MinMax }),
+                        new C.Delete { Val = false },
+                        new C.AxisPosition { Val = C.AxisPositionValues.Bottom },
+                        new C.CrossingAxis { Val = axId2 }));
+                    plotArea.Append(new C.ValueAxis(
+                        new C.AxisId { Val = axId2 },
+                        new C.Scaling(new C.Orientation { Val = C.OrientationValues.MinMax }),
+                        new C.Delete { Val = false },
+                        new C.AxisPosition { Val = C.AxisPositionValues.Left },
+                        new C.CrossingAxis { Val = axId1 }));
+                }
+                else if (ch.Kind != SheetChartType.Pie)
                 {
                     plotArea.Append(new C.CategoryAxis(
                         new C.AxisId { Val = axId1 },
@@ -726,6 +780,83 @@ public static class SheetSerializer
             drawingsPart.WorksheetDrawing.Save();
             wsPart.Worksheet?.Save();
         }
+    }
+
+    private const string SparklineExtUri = "{05C60535-1F16-4fd2-B633-F4F36F0B64E0}";
+
+    private static void EmbedOpenXmlSparklines(WorksheetPart wsPart, SheetModel sheet, string safeSheetName)
+    {
+        var worksheet = wsPart.Worksheet;
+        if (worksheet is null) return;
+        var sparklines = sheet.Sparklines;
+        if (sparklines.Count == 0) return;
+
+        var extList = worksheet.GetFirstChild<DocumentFormat.OpenXml.Spreadsheet.WorksheetExtensionList>();
+        if (extList is null)
+        {
+            extList = new DocumentFormat.OpenXml.Spreadsheet.WorksheetExtensionList();
+            worksheet.Append(extList);
+        }
+
+        var groups = new DocumentFormat.OpenXml.Office2010.Excel.SparklineGroups();
+        foreach (var (addr, sp) in sparklines)
+        {
+            var typeVal = sp.Kind switch
+            {
+                SparklineKind.Column => DocumentFormat.OpenXml.Office2010.Excel.SparklineTypeValues.Column,
+                SparklineKind.WinLoss => DocumentFormat.OpenXml.Office2010.Excel.SparklineTypeValues.Stacked,
+                _ => DocumentFormat.OpenXml.Office2010.Excel.SparklineTypeValues.Line
+            };
+            var rgbHex = "FF" + (sp.ColorHex ?? "#4F8CFF").TrimStart('#').PadLeft(6, '0')[..6].ToUpperInvariant();
+            var formulaRef = sp.SourceRangeA1.Contains('!', StringComparison.Ordinal)
+                ? sp.SourceRangeA1
+                : $"'{safeSheetName}'!{sp.SourceRangeA1}";
+
+            var grp = new DocumentFormat.OpenXml.Office2010.Excel.SparklineGroup
+            {
+                Type = typeVal,
+                SeriesColor = new DocumentFormat.OpenXml.Office2010.Excel.SeriesColor { Rgb = rgbHex }
+            };
+            var list = new DocumentFormat.OpenXml.Office2010.Excel.Sparklines(
+                new DocumentFormat.OpenXml.Office2010.Excel.Sparkline(
+                    new DocumentFormat.OpenXml.Office.Excel.Formula(formulaRef),
+                    new DocumentFormat.OpenXml.Office.Excel.ReferenceSequence(addr.ToA1())));
+            grp.Append(list);
+            groups.Append(grp);
+        }
+
+        extList.Append(new DocumentFormat.OpenXml.Spreadsheet.WorksheetExtension(groups) { Uri = SparklineExtUri });
+    }
+
+    private static void TryReadOpenXmlSparklines(WorksheetPart wsPart, SheetModel sheet)
+    {
+        try
+        {
+            var extList = wsPart.Worksheet?.GetFirstChild<DocumentFormat.OpenXml.Spreadsheet.WorksheetExtensionList>();
+            if (extList is null) return;
+            foreach (var grp in extList.Descendants<DocumentFormat.OpenXml.Office2010.Excel.SparklineGroup>())
+            {
+                var tv = grp.Type?.Value;
+                var kind = tv == DocumentFormat.OpenXml.Office2010.Excel.SparklineTypeValues.Column
+                    ? SparklineKind.Column
+                    : tv == DocumentFormat.OpenXml.Office2010.Excel.SparklineTypeValues.Stacked
+                        ? SparklineKind.WinLoss
+                        : SparklineKind.Line;
+                var rgb = grp.SeriesColor?.Rgb?.Value;
+                var hex = rgb is { Length: >= 6 } ? "#" + rgb[^6..] : "#4F8CFF";
+                foreach (var sp in grp.Descendants<DocumentFormat.OpenXml.Office2010.Excel.Sparkline>())
+                {
+                    var sq = sp.ReferenceSequence?.Text;
+                    var formula = sp.Formula?.Text;
+                    if (string.IsNullOrWhiteSpace(sq) || string.IsNullOrWhiteSpace(formula)) continue;
+                    var bang = formula.IndexOf('!');
+                    var cleanRange = (bang >= 0 ? formula[(bang + 1)..] : formula).Replace("$", "", StringComparison.Ordinal);
+                    if (CellAddress.TryParse(sq.Trim(), out var target))
+                        sheet.SetSparkline(target, new CellSparkline(cleanRange, kind, hex));
+                }
+            }
+        }
+        catch { /* ignore malformed external sparkline extensions */ }
     }
 
     private static string SanitizeExcelSheetName(string? name, int fallbackIndex)

@@ -184,4 +184,68 @@ public sealed class DiffV11ParityTests
         using var fs = File.Create(path);
         data.SaveTo(fs);
     }
+
+    [Fact]
+    public void V12Fixes_IgnoreBlankLinesPreservesLineNumbersAndBlankLinesOnMerge_HexPerByteSpansAndWindow_AndRfc4180Csv()
+    {
+        // 1. IgnoreBlankLines preserves true 1-based line numbers AND never deletes blank lines on MergeHunk
+        var left = "alpha\n\nold_value\n\nomega";
+        var right = "alpha\n\nnew_value\n\nomega";
+        var session = new DiffDocumentSession("L.txt", "R.txt", left, right);
+        session.SetOptions(new DiffOptions(IgnoreBlankLines: true));
+
+        var changedRow = session.Result.SideBySide.Single(r => r.IsChange);
+        Assert.Equal(3, changedRow.LeftLine);
+        Assert.Equal(3, changedRow.RightLine);
+
+        Assert.True(session.MergeHunk(0, leftToRight: true));
+        Assert.Equal("alpha\n\nold_value\n\nomega", session.RightText);
+
+        // Undo and verify EditSideLine on line 3 also targets line 3 accurately
+        Assert.True(session.Undo());
+        Assert.True(session.EditSideLine(isLeft: false, lineNumber1Based: 3, "old_value"));
+        Assert.Equal("alpha\n\nold_value\n\nomega", session.RightText);
+
+        // 2. Binary hex grid emits per-byte spans and flags truncation + window paging
+        var tempDir = Path.Combine(Path.GetTempPath(), $"folio_diff_v12_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var binL = Path.Combine(tempDir, "a.bin");
+            var binR = Path.Combine(tempDir, "b.bin");
+            var dataL = Enumerable.Range(0, 64).Select(i => (byte)i).ToArray();
+            var dataR = (byte[])dataL.Clone();
+            dataR[2] = 0xEE;
+            dataR[40] = 0xFF;
+            File.WriteAllBytes(binL, dataL);
+            File.WriteAllBytes(binR, dataR);
+
+            var page0 = DiffProExporter.CompareBinaryHexGrid(binL, binR, maxBytes: 32, startOffset: 0);
+            Assert.True(page0.IsTruncated);
+            Assert.Equal(64, page0.ActualFileBytes);
+            Assert.NotNull(page0.Rows[0].LeftHexSpans);
+            Assert.Contains(page0.Rows[0].LeftHexSpans!, s => s.IsChanged && s.Text == "02");
+            Assert.Contains(page0.Rows[0].RightHexSpans!, s => s.IsChanged && s.Text == "EE");
+
+            var page1 = DiffProExporter.CompareBinaryHexGrid(binL, binR, maxBytes: 32, startOffset: 32);
+            Assert.Equal(32, page1.WindowOffset);
+            Assert.Equal("00000020", page1.Rows[0].OffsetHex);
+            Assert.Equal(1, page1.ChangedBytes);
+
+            // 3. RFC 4180 CSV parser respects quoted commas and escaped double quotes
+            var csvL = Path.Combine(tempDir, "l.csv");
+            var csvR = Path.Combine(tempDir, "r.csv");
+            File.WriteAllText(csvL, "Name,Role\n\"Doe, Jane\",\"Lead \"\"QA\"\"\"\n");
+            File.WriteAllText(csvR, "Name,Role\n\"Doe, Jane\",\"Principal \"\"QA\"\"\"\n");
+            var cellDiffs = DiffTextLoader.CompareSpreadsheets(csvL, csvR);
+            var diff = Assert.Single(cellDiffs);
+            Assert.Equal("B2", diff.Address);
+            Assert.Equal("Lead \"QA\"", diff.LeftDisplay);
+            Assert.Equal("Principal \"QA\"", diff.RightDisplay);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
+        }
+    }
 }

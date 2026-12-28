@@ -14,6 +14,51 @@
         Background="{DynamicResource FolioWindowBg}"
         DragDrop.AllowDrop="True"
         KeyDown="OnWindowKeyDown">
+  <NativeMenu.Menu>
+    <NativeMenu>
+      <NativeMenuItem Header="File">
+        <NativeMenu>
+          <NativeMenuItem Header="New Home Tab" Command="{Binding OpenHomeTabCommand}" Gesture="Meta+T" />
+          <NativeMenuItem Header="Open…" Command="{Binding OpenFileDialogCommand}" Gesture="Meta+O" />
+          <NativeMenuItemSeparator />
+          <NativeMenuItem Header="New Writer Document (.docx)" Command="{Binding NewWriterDocumentCommand}" />
+          <NativeMenuItem Header="New Author Studio Book (.fbook)" Command="{Binding NewBookCommand}" />
+          <NativeMenuItem Header="New Spreadsheet (.xlsx)" Command="{Binding NewSpreadsheetCommand}" />
+          <NativeMenuItem Header="New Slides Deck (.pptx)" Command="{Binding NewSlidesCommand}" />
+          <NativeMenuItem Header="New Design Studio (.fdesign)" Command="{Binding NewDesignCommand}" />
+          <NativeMenuItem Header="New Markdown Note (.md)" Command="{Binding NewDocumentCommand}" />
+          <NativeMenuItem Header="New Diff Comparison" Command="{Binding NewDiffCommand}" />
+          <NativeMenuItemSeparator />
+          <NativeMenuItem Header="Save" Command="{Binding SaveActiveCommand}" Gesture="Meta+S" />
+          <NativeMenuItem Header="Save As…" Command="{Binding SaveActiveAsCommand}" Gesture="Meta+Shift+S" />
+          <NativeMenuItem Header="Print…" Command="{Binding PrintActiveCommand}" Gesture="Meta+P" />
+          <NativeMenuItemSeparator />
+          <NativeMenuItem Header="Reopen Closed Tab" Command="{Binding ReopenLastClosedTabCommand}" Gesture="Meta+Shift+T" />
+        </NativeMenu>
+      </NativeMenuItem>
+      <NativeMenuItem Header="Edit">
+        <NativeMenu>
+          <NativeMenuItem Header="Undo" Command="{Binding UndoCommand}" Gesture="Meta+Z" />
+          <NativeMenuItem Header="Redo" Command="{Binding RedoCommand}" Gesture="Meta+Shift+Z" />
+        </NativeMenu>
+      </NativeMenuItem>
+      <NativeMenuItem Header="View">
+        <NativeMenu>
+          <NativeMenuItem Header="Command Palette…" Command="{Binding OpenCommandPaletteCommand}" Gesture="Meta+K" />
+          <NativeMenuItem Header="Toggle Split View" Command="{Binding ToggleSplitViewCommand}" Gesture="Meta+OemBackslash" />
+          <NativeMenuItem Header="Toggle Light / Dark Theme" Command="{Binding ToggleThemeCommand}" />
+          <NativeMenuItemSeparator />
+          <NativeMenuItem Header="Settings…" Command="{Binding ToggleSettingsCommand}" Gesture="Meta+OemComma" />
+        </NativeMenu>
+      </NativeMenuItem>
+      <NativeMenuItem Header="Window">
+        <NativeMenu>
+          <NativeMenuItem Header="Next Tab" Command="{Binding SelectNextTabCommand}" />
+          <NativeMenuItem Header="Previous Tab" Command="{Binding SelectPreviousTabCommand}" />
+        </NativeMenu>
+      </NativeMenuItem>
+    </NativeMenu>
+  </NativeMenu.Menu>
   <Grid>
     <Grid RowDefinitions="46,1,*,1,28">
       <!-- Top Suite Chrome & Tab Bar -->
@@ -74,7 +119,7 @@
                           <MenuItem Header="Close Tabs to the Right" Click="OnTabCloseRightClicked" Tag="{Binding}" />
                           <Separator />
                           <MenuItem Header="Copy File Path" Click="OnTabCopyPathClicked" Tag="{Binding}" />
-                          <MenuItem Header="Reveal in File Explorer" Click="OnTabRevealClicked" Tag="{Binding}" />
+                          <MenuItem Header="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).RevealInFileManagerLabel}" Click="OnTabRevealClicked" Tag="{Binding}" />
                         </ContextMenu>
                       </StackPanel.ContextMenu>
                       <controls:FolioIcon Data="{StaticResource IconPin}" Size="11" IsVisible="{Binding IsPinned}" Stroke="{DynamicResource FolioAccentBrush}" VerticalAlignment="Center" />
@@ -148,7 +193,7 @@
                         BorderThickness="1"
                         CornerRadius="4"
                         Padding="5,1">
-                  <TextBlock Text="Ctrl+K" FontSize="10" Foreground="{DynamicResource FolioTextMuted}" />
+                  <TextBlock Text="{Binding CommandsShortcutLabel}" FontSize="10" Foreground="{DynamicResource FolioTextMuted}" />
                 </Border>
               </StackPanel>
             </Button>
@@ -210,7 +255,7 @@
                   <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
                     <controls:FolioIcon Grid.Column="0" Data="{StaticResource IconFolderOpen}" Size="14" />
                     <TextBlock Grid.Column="1" Text="Open File…" VerticalAlignment="Center" />
-                    <TextBlock Grid.Column="2" Text="Ctrl+O" FontSize="10.5" Foreground="{DynamicResource FolioTextMuted}" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="2" Text="{Binding OpenShortcutLabel}" FontSize="10.5" Foreground="{DynamicResource FolioTextMuted}" VerticalAlignment="Center" />
                   </Grid>
                 </Button>
 
@@ -297,14 +342,14 @@
                   <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
                     <controls:FolioIcon Grid.Column="0" Data="{StaticResource IconSearch}" Size="13" />
                     <TextBlock Grid.Column="1" Text="Commands" VerticalAlignment="Center" />
-                    <TextBlock Grid.Column="2" Text="Ctrl+K" FontSize="10.5" Foreground="{DynamicResource FolioTextMuted}" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="2" Text="{Binding CommandsShortcutLabel}" FontSize="10.5" Foreground="{DynamicResource FolioTextMuted}" VerticalAlignment="Center" />
                   </Grid>
                 </Button>
                 <Button Classes="nav-item" Command="{Binding ToggleSettingsCommand}">
                   <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
                     <controls:FolioIcon Grid.Column="0" Data="{StaticResource IconSettings}" Size="13" />
                     <TextBlock Grid.Column="1" Text="Settings" VerticalAlignment="Center" />
-                    <TextBlock Grid.Column="2" Text="Ctrl+," FontSize="10.5" Foreground="{DynamicResource FolioTextMuted}" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="2" Text="{Binding SettingsShortcutLabel}" FontSize="10.5" Foreground="{DynamicResource FolioTextMuted}" VerticalAlignment="Center" />
                   </Grid>
                 </Button>
                 <Button Classes="nav-item" Command="{Binding ToggleThemeCommand}">
@@ -581,7 +626,7 @@
                                 Padding="12,8">
                           <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
                             <Button Grid.Column="0" Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
-                                    Click="OnRecentFileClicked" Tag="{Binding FilePath}">
+                                    Click="OnUserTemplateClicked" Tag="{Binding FilePath}">
                               <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                 <controls:FolioIcon Data="{StaticResource IconStar}" Size="13" Stroke="{DynamicResource FolioAccentBrush}" />
                                 <TextBlock Text="{Binding Name}" FontSize="12.5" FontWeight="Medium" Foreground="{DynamicResource FolioTextPrimary}" />
@@ -912,7 +957,7 @@
           </StackPanel>
 
           <TextBlock Grid.Column="2"
-                     Text="Folio v11.0 · .NET 10"
+                     Text="Folio v12.0 · .NET 10"
                      FontSize="11"
                      VerticalAlignment="Center"
                      Foreground="{DynamicResource FolioTextMuted}" />

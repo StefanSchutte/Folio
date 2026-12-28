@@ -43,6 +43,9 @@ public sealed class PhotoCanvasControl : Control, ICustomHitTest
     public static readonly StyledProperty<string?> SelectedMarkupIdProperty =
         AvaloniaProperty.Register<PhotoCanvasControl, string?>(nameof(SelectedMarkupId));
 
+    public static readonly StyledProperty<PhotoCropRect?> ActiveCropRectProperty =
+        AvaloniaProperty.Register<PhotoCanvasControl, PhotoCropRect?>(nameof(ActiveCropRect));
+
     private static readonly IBrush CheckerA = new SolidColorBrush(Color.Parse("#1C2029"));
     private static readonly IBrush CheckerB = new SolidColorBrush(Color.Parse("#252A36"));
     private static readonly IBrush DimMask = new SolidColorBrush(Color.Parse("#99000000"));
@@ -70,7 +73,7 @@ public sealed class PhotoCanvasControl : Control, ICustomHitTest
 
     static PhotoCanvasControl()
     {
-        AffectsRender<PhotoCanvasControl>(ImageProperty, ZoomProperty, IsCropModeProperty, CropRectProperty, CropAspectRatioProperty, IsCompareModeProperty, OriginalImageProperty, ActiveMarkupToolProperty, MarkupColorHexProperty, MarkupsProperty, SelectedMarkupIdProperty);
+        AffectsRender<PhotoCanvasControl>(ImageProperty, ZoomProperty, IsCropModeProperty, CropRectProperty, CropAspectRatioProperty, IsCompareModeProperty, OriginalImageProperty, ActiveMarkupToolProperty, MarkupColorHexProperty, MarkupsProperty, SelectedMarkupIdProperty, ActiveCropRectProperty);
         ImageProperty.Changed.AddClassHandler<PhotoCanvasControl>((c, e) =>
         {
             if (e.OldValue is Bitmap oldBmp && e.NewValue is Bitmap newBmp &&
@@ -120,6 +123,12 @@ public sealed class PhotoCanvasControl : Control, ICustomHitTest
     {
         get => GetValue(CropRectProperty);
         set => SetValue(CropRectProperty, value);
+    }
+
+    public PhotoCropRect? ActiveCropRect
+    {
+        get => GetValue(ActiveCropRectProperty);
+        set => SetValue(ActiveCropRectProperty, value);
     }
 
     public double? CropAspectRatio
@@ -310,14 +319,16 @@ public sealed class PhotoCanvasControl : Control, ICustomHitTest
             var sel = mList.FirstOrDefault(m => string.Equals(m.Id, SelectedMarkupId, StringComparison.Ordinal));
             if (sel is not null && sel.Kind != PhotoMarkupKind.Watermark)
             {
-                var mx1 = dest.X + Math.Min(sel.X1, sel.X2) * dest.Width;
-                var my1 = dest.Y + Math.Min(sel.Y1, sel.Y2) * dest.Height;
-                var mw = Math.Max(26, Math.Abs(sel.X2 - sel.X1) * dest.Width);
-                var mh = Math.Max(26, Math.Abs(sel.Y2 - sel.Y1) * dest.Height);
+                var (vx1, vy1) = ActiveCropRect is { IsValid: true } ac ? ac.ToViewportSpace(sel.X1, sel.Y1) : (sel.X1, sel.Y1);
+                var (vx2, vy2) = ActiveCropRect is { IsValid: true } ac2 ? ac2.ToViewportSpace(sel.X2, sel.Y2) : (sel.X2, sel.Y2);
+                var mx1 = dest.X + Math.Min(vx1, vx2) * dest.Width;
+                var my1 = dest.Y + Math.Min(vy1, vy2) * dest.Height;
+                var mw = Math.Max(26, Math.Abs(vx2 - vx1) * dest.Width);
+                var mh = Math.Max(26, Math.Abs(vy2 - vy1) * dest.Height);
                 if (sel.Kind is PhotoMarkupKind.StepBadge or PhotoMarkupKind.Text)
                 {
-                    mx1 = dest.X + sel.X1 * dest.Width - 18;
-                    my1 = dest.Y + sel.Y1 * dest.Height - 18;
+                    mx1 = dest.X + vx1 * dest.Width - 18;
+                    my1 = dest.Y + vy1 * dest.Height - 18;
                     mw = Math.Max(36, sel.Kind == PhotoMarkupKind.Text ? 110 : 36);
                     mh = 36;
                 }
@@ -332,7 +343,26 @@ public sealed class PhotoCanvasControl : Control, ICustomHitTest
             var p1 = new Point(dest.X + _markupStartNorm.X * dest.Width, dest.Y + _markupStartNorm.Y * dest.Height);
             var p2 = new Point(dest.X + _markupCurrentNorm.X * dest.Width, dest.Y + _markupCurrentNorm.Y * dest.Height);
             var box = new Rect(Math.Min(p1.X, p2.X), Math.Min(p1.Y, p2.Y), Math.Abs(p2.X - p1.X), Math.Abs(p2.Y - p1.Y));
-            if (string.Equals(ActiveMarkupTool, "Arrow", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(ActiveMarkupTool, "SpotHeal", StringComparison.OrdinalIgnoreCase))
+            {
+                var radPx = Math.Max(10.0, 0.035 * Math.Min(dest.Width, dest.Height));
+                var targetPen = new Pen(new SolidColorBrush(Color.Parse("#2DD4BF")), 1.8, new DashStyle([4, 2], 0));
+                var sourcePen = new Pen(new SolidColorBrush(Color.Parse("#F59E0B")), 1.8, new DashStyle([4, 2], 0));
+                var linkPen = new Pen(new SolidColorBrush(Color.FromArgb(180, 255, 255, 255)), 1.4, new DashStyle([3, 3], 0));
+                context.DrawLine(linkPen, p2, p1);
+                context.DrawEllipse(new SolidColorBrush(Color.FromArgb(36, 45, 212, 191)), targetPen, p1, radPx, radPx);
+                context.DrawEllipse(new SolidColorBrush(Color.FromArgb(32, 245, 158, 11)), sourcePen, p2, radPx, radPx);
+            }
+            else if (string.Equals(ActiveMarkupTool, "RadialMask", StringComparison.OrdinalIgnoreCase))
+            {
+                var rxPx = Math.Max(12.0, box.Width / 2.0);
+                var ryPx = Math.Max(12.0, box.Height / 2.0);
+                var maskPen = new Pen(new SolidColorBrush(Color.Parse("#38BDF8")), 2.0, new DashStyle([5, 3], 0));
+                context.DrawEllipse(new SolidColorBrush(Color.FromArgb(32, 56, 189, 248)), maskPen, box.Center, rxPx, ryPx);
+                context.DrawLine(maskPen, new Point(box.Center.X - 6, box.Center.Y), new Point(box.Center.X + 6, box.Center.Y));
+                context.DrawLine(maskPen, new Point(box.Center.X, box.Center.Y - 6), new Point(box.Center.X, box.Center.Y + 6));
+            }
+            else if (string.Equals(ActiveMarkupTool, "Arrow", StringComparison.OrdinalIgnoreCase))
                 context.DrawLine(pen, p1, p2);
             else if (string.Equals(ActiveMarkupTool, "Highlighter", StringComparison.OrdinalIgnoreCase))
                 context.DrawLine(new Pen(new SolidColorBrush(Color.FromArgb(115, col.R, col.G, col.B)), 14, lineCap: PenLineCap.Round), p1, p2);
@@ -443,10 +473,12 @@ public sealed class PhotoCanvasControl : Control, ICustomHitTest
                 {
                     var m = existingMarkups[i];
                     if (m.Kind == PhotoMarkupKind.Watermark) continue;
-                    var minX = Math.Min(m.X1, m.X2) - 0.025;
-                    var maxX = Math.Max(m.X1, m.X2) + 0.025;
-                    var minY = Math.Min(m.Y1, m.Y2) - 0.025;
-                    var maxY = Math.Max(m.Y1, m.Y2) + 0.025;
+                    var (vx1, vy1) = ActiveCropRect is { IsValid: true } ac ? ac.ToViewportSpace(m.X1, m.Y1) : (m.X1, m.Y1);
+                    var (vx2, vy2) = ActiveCropRect is { IsValid: true } ac2 ? ac2.ToViewportSpace(m.X2, m.Y2) : (m.X2, m.Y2);
+                    var minX = Math.Min(vx1, vx2) - 0.025;
+                    var maxX = Math.Max(vx1, vx2) + 0.025;
+                    var minY = Math.Min(vy1, vy2) - 0.025;
+                    var maxY = Math.Max(vy1, vy2) + 0.025;
                     if (nx >= minX && nx <= maxX && ny >= minY && ny <= maxY)
                     {
                         hitId = m.Id;

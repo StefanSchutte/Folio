@@ -192,7 +192,7 @@ public sealed class WriterRulerControl : Control
         var accentBrush = new SolidColorBrush(Color.FromRgb(99, 102, 241));
         var tabBrush = new SolidColorBrush(Color.FromRgb(45, 212, 191));
         var labelBrush = new SolidColorBrush(Color.FromRgb(148, 163, 184));
-        var tf = new Typeface("Segoe UI");
+        var tf = Typeface.Default;
 
         var m = Math.Clamp(_dragMode is 1 or 2 ? _dragMarginPx : MarginPixels, 24, w * 0.35);
         context.FillRectangle(marginBg, new Rect(0, 0, w, h));

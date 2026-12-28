@@ -49,12 +49,22 @@ public static class DocToHtmlExporter
                     break;
                 case BulletListBlock bl:
                     sb.AppendLine("<ul>");
-                    foreach (var it in bl.Items) sb.AppendLine(inv, $"<li>{RenderInlines(it)}</li>");
+                    for (var idx = 0; idx < bl.Items.Count; idx++)
+                    {
+                        var indent = bl.IndentLevels is not null && idx < bl.IndentLevels.Count ? bl.IndentLevels[idx] : 0;
+                        var style = indent > 0 ? string.Create(inv, $" style=\"margin-left:{indent * 20}px\"") : string.Empty;
+                        sb.AppendLine(inv, $"<li{style}>{RenderInlines(bl.Items[idx])}</li>");
+                    }
                     sb.AppendLine("</ul>");
                     break;
                 case OrderedListBlock ol:
                     sb.AppendLine("<ol>");
-                    foreach (var it in ol.Items) sb.AppendLine(inv, $"<li>{RenderInlines(it)}</li>");
+                    for (var idx = 0; idx < ol.Items.Count; idx++)
+                    {
+                        var indent = ol.IndentLevels is not null && idx < ol.IndentLevels.Count ? ol.IndentLevels[idx] : 0;
+                        var style = indent > 0 ? string.Create(inv, $" style=\"margin-left:{indent * 20}px\"") : string.Empty;
+                        sb.AppendLine(inv, $"<li{style}>{RenderInlines(ol.Items[idx])}</li>");
+                    }
                     sb.AppendLine("</ol>");
                     break;
                 case TaskListBlock tl:
@@ -91,6 +101,9 @@ public static class DocToHtmlExporter
                         sb.AppendLine("</tr>");
                     }
                     sb.AppendLine("</tbody></table>");
+                    break;
+                case MathBlock mb:
+                    sb.AppendLine(inv, $"<div class=\"math-block\" style=\"background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:12px 16px;text-align:center;font-family:Georgia,serif;font-style:italic;margin:1em 0\">{WebUtility.HtmlEncode(mb.Expression)}</div>");
                     break;
                 case TransclusionBlock tr:
                     sb.AppendLine(inv, $"<div style=\"border:1px dashed #8b5cf6;border-radius:8px;padding:10px 14px;margin:1em 0\"><strong>Embedded Note:</strong> {WebUtility.HtmlEncode(tr.Heading is not null ? $"{tr.Target}#{tr.Heading}" : tr.Target)}</div>");

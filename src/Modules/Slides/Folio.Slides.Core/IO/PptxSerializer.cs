@@ -559,15 +559,16 @@ public static class PptxSerializer
             var ser = new C.PieChartSeries(
                 new C.Index { Val = 0U },
                 new C.Order { Val = 0U },
-                new C.SeriesText(new C.NumericValue(first.Name)),
-                new C.CategoryAxisData(new C.StringLiteral(BuildCatCache(categories).ChildElements.Select(c => c.CloneNode(true)))),
-                new C.Values(new C.NumberLiteral(BuildNumCache(first.Values).ChildElements.Select(c => c.CloneNode(true)))));
+                new C.SeriesText(new C.NumericValue(first.Name)));
+            // ISO/IEC 29500 CT_PieSer requires <c:dPt> BEFORE <c:cat> and <c:val>
             for (uint i = 0; i < el.ChartData.Count; i++)
             {
                 ser.AppendChild(new C.DataPoint(
                     new C.Index { Val = i },
                     new C.ChartShapeProperties(new A.SolidFill(new A.RgbColorModelHex { Val = Hex6(el.ChartData[(int)i].ColorHex) }))));
             }
+            ser.AppendChild(new C.CategoryAxisData(new C.StringLiteral(BuildCatCache(categories).ChildElements.Select(c => c.CloneNode(true)))));
+            ser.AppendChild(new C.Values(new C.NumberLiteral(BuildNumCache(first.Values).ChildElements.Select(c => c.CloneNode(true)))));
             if (el.ChartKind == SlideChartKind.Donut)
                 plotArea.AppendChild(new C.DoughnutChart(new C.VaryColors { Val = true }, ser, new C.HoleSize { Val = 55 }));
             else
@@ -603,9 +604,8 @@ public static class PptxSerializer
                     new C.Index { Val = s },
                     new C.Order { Val = s },
                     new C.SeriesText(new C.NumericValue(ser.Name)),
-                    new C.ChartShapeProperties(new A.SolidFill(new A.RgbColorModelHex { Val = Hex6(ser.ColorHex) })),
-                    new C.CategoryAxisData(new C.StringLiteral(BuildCatCache(categories).ChildElements.Select(c => c.CloneNode(true)))),
-                    new C.Values(new C.NumberLiteral(BuildNumCache(ser.Values).ChildElements.Select(c => c.CloneNode(true)))));
+                    new C.ChartShapeProperties(new A.SolidFill(new A.RgbColorModelHex { Val = Hex6(ser.ColorHex) })));
+                // ISO/IEC 29500 CT_BarSer requires <c:dPt> BEFORE <c:cat> and <c:val>
                 if (seriesList.Count == 1 && el.ChartData.Count > 0)
                 {
                     for (uint i = 0; i < el.ChartData.Count; i++)
@@ -615,6 +615,8 @@ public static class PptxSerializer
                             new C.ChartShapeProperties(new A.SolidFill(new A.RgbColorModelHex { Val = Hex6(el.ChartData[(int)i].ColorHex) }))));
                     }
                 }
+                bSer.AppendChild(new C.CategoryAxisData(new C.StringLiteral(BuildCatCache(categories).ChildElements.Select(c => c.CloneNode(true)))));
+                bSer.AppendChild(new C.Values(new C.NumberLiteral(BuildNumCache(ser.Values).ChildElements.Select(c => c.CloneNode(true)))));
                 bc.AppendChild(bSer);
             }
             bc.AppendChild(new C.AxisId { Val = ax1 });

@@ -79,6 +79,8 @@ public static class DesignVectorEngine
         }
 
         var path = pb.Detach();
+        if (n.Kind == DesignNodeKind.Path && n.BezierAnchors.Any(a => a.IsSubPathStart))
+            path.FillType = SKPathFillType.EvenOdd;
         if (Math.Abs(n.Rotation) > 0.01)
         {
             var mat = SKMatrix.CreateRotationDegrees((float)n.Rotation, rect.MidX, rect.MidY);
@@ -90,35 +92,66 @@ public static class DesignVectorEngine
     public static void AppendBezierAnchorsToBuilder(SKPathBuilder pb, double originX, double originY, IReadOnlyList<BezierAnchor> anchors, bool closed)
     {
         if (anchors.Count < 2) return;
-        pb.MoveTo((float)(originX + anchors[0].X), (float)(originY + anchors[0].Y));
-        for (var i = 1; i < anchors.Count; i++)
+
+        var contourStart = 0;
+        for (var i = 0; i <= anchors.Count; i++)
         {
-            var prev = anchors[i - 1];
-            var cur = anchors[i];
-            if (IsStraightSegment(prev, cur))
+            var isBreak = i == anchors.Count || (i > contourStart && anchors[i].IsSubPathStart);
+            if (!isBreak) continue;
+
+            var count = i - contourStart;
+            if (count >= 2)
             {
-                pb.LineTo((float)(originX + cur.X), (float)(originY + cur.Y));
+                var first = anchors[contourStart];
+                pb.MoveTo((float)(originX + first.X), (float)(originY + first.Y));
+                for (var j = contourStart + 1; j < i; j++)
+                {
+                    var prev = anchors[j - 1];
+                    var cur = anchors[j];
+                    if (IsStraightSegment(prev, cur))
+                    {
+                        pb.LineTo((float)(originX + cur.X), (float)(originY + cur.Y));
+                    }
+                    else
+                    {
+                        pb.CubicTo(
+                            (float)(originX + prev.X + prev.OutDx), (float)(originY + prev.Y + prev.OutDy),
+                            (float)(originX + cur.X + cur.InDx), (float)(originY + cur.Y + cur.InDy),
+                            (float)(originX + cur.X), (float)(originY + cur.Y));
+                    }
+                }
+                if (closed)
+                {
+                    var last = anchors[i - 1];
+                    if (!IsStraightSegment(last, first))
+                    {
+                        pb.CubicTo(
+                            (float)(originX + last.X + last.OutDx), (float)(originY + last.Y + last.OutDy),
+                            (float)(originX + first.X + first.InDx), (float)(originY + first.Y + first.InDy),
+                            (float)(originX + first.X), (float)(originY + first.Y));
+                    }
+                    pb.Close();
+                }
             }
-            else
-            {
-                pb.CubicTo(
-                    (float)(originX + prev.X + prev.OutDx), (float)(originY + prev.Y + prev.OutDy),
-                    (float)(originX + cur.X + cur.InDx), (float)(originY + cur.Y + cur.InDy),
-                    (float)(originX + cur.X), (float)(originY + cur.Y));
-            }
+            contourStart = i;
         }
-        if (closed)
+    }
+
+    public static void FlipNodeGeometry(DesignNode n, bool horizontal)
+    {
+        if (n.Kind != DesignNodeKind.Path) return;
+        if (n.BezierAnchors.Count > 0)
         {
-            var last = anchors[^1];
-            var first = anchors[0];
-            if (!IsStraightSegment(last, first))
-            {
-                pb.CubicTo(
-                    (float)(originX + last.X + last.OutDx), (float)(originY + last.Y + last.OutDy),
-                    (float)(originX + first.X + first.InDx), (float)(originY + first.Y + first.InDy),
-                    (float)(originX + first.X), (float)(originY + first.Y));
-            }
-            pb.Close();
+            n.BezierAnchors = horizontal
+                ? n.BezierAnchors.Select(a => a with { X = n.Width - a.X, InDx = -a.InDx, OutDx = -a.OutDx }).ToList()
+                : n.BezierAnchors.Select(a => a with { Y = n.Height - a.Y, InDy = -a.InDy, OutDy = -a.OutDy }).ToList();
+            n.Points = n.BezierAnchors.Select(a => new DesignPoint(a.X, a.Y)).ToList();
+        }
+        else if (n.Points.Count > 0)
+        {
+            n.Points = horizontal
+                ? n.Points.Select(pt => new DesignPoint(n.Width - pt.X, pt.Y)).ToList()
+                : n.Points.Select(pt => new DesignPoint(pt.X, n.Height - pt.Y)).ToList();
         }
     }
 
@@ -192,29 +225,47 @@ public static class DesignVectorEngine
 
     private static List<BezierAnchor> ExtractBezierAnchors(SKPath path, float originX, float originY)
     {
-        var result = new List<BezierAnchor>();
+        var contours = new List<List<BezierAnchor>>();
+        List<BezierAnchor>? current = null;
         using var iter = path.CreateRawIterator();
         var pts = new SKPoint[4];
         SKPathVerb verb;
-        var hasContour = false;
+
+        void FinalizeCurrentContour()
+        {
+            if (current is null || current.Count < 2)
+                return;
+
+            // Merge closing duplicate anchor back into contour[0]
+            if (current.Count > 2)
+            {
+                var first = current[0];
+                var last = current[^1];
+                if (Math.Abs(first.X - last.X) < 0.5 && Math.Abs(first.Y - last.Y) < 0.5)
+                {
+                    current[0] = first with { InDx = last.InDx, InDy = last.InDy };
+                    current.RemoveAt(current.Count - 1);
+                }
+            }
+            if (current.Count >= 2)
+                contours.Add(current);
+        }
 
         while ((verb = iter.Next(pts)) != SKPathVerb.Done)
         {
             switch (verb)
             {
                 case SKPathVerb.Move:
-                    if (hasContour && result.Count >= 3)
-                        return result; // Keep primary contour clean for single-path Bézier editing
-                    hasContour = true;
-                    result.Clear();
-                    result.Add(new BezierAnchor(pts[0].X - originX, pts[0].Y - originY));
+                    FinalizeCurrentContour();
+                    current = [new BezierAnchor(pts[0].X - originX, pts[0].Y - originY)];
                     break;
                 case SKPathVerb.Line:
-                    result.Add(new BezierAnchor(pts[1].X - originX, pts[1].Y - originY));
+                    current ??= [new BezierAnchor(pts[0].X - originX, pts[0].Y - originY)];
+                    current.Add(new BezierAnchor(pts[1].X - originX, pts[1].Y - originY));
                     break;
                 case SKPathVerb.Quad:
                 {
-                    // Elevate quadratic (p0, p1, p2) to exact cubic (p0, c1, c2, p2)
+                    current ??= [new BezierAnchor(pts[0].X - originX, pts[0].Y - originY)];
                     var p0 = pts[0];
                     var p1 = pts[1];
                     var p2 = pts[2];
@@ -222,11 +273,12 @@ public static class DesignVectorEngine
                     var c1y = p0.Y + 2.0 / 3.0 * (p1.Y - p0.Y);
                     var c2x = p2.X + 2.0 / 3.0 * (p1.X - p2.X);
                     var c2y = p2.Y + 2.0 / 3.0 * (p1.Y - p2.Y);
-                    AppendCubic(result, originX, originY, c1x, c1y, c2x, c2y, p2.X, p2.Y);
+                    AppendCubic(current, originX, originY, c1x, c1y, c2x, c2y, p2.X, p2.Y);
                     break;
                 }
                 case SKPathVerb.Conic:
                 {
+                    current ??= [new BezierAnchor(pts[0].X - originX, pts[0].Y - originY)];
                     var quads = SKPath.ConvertConicToQuads(pts[0], pts[1], pts[2], iter.ConicWeight(), 1);
                     for (var q = 0; q + 2 < quads.Length; q += 2)
                     {
@@ -237,28 +289,31 @@ public static class DesignVectorEngine
                         var c1y = p0.Y + 2.0 / 3.0 * (p1.Y - p0.Y);
                         var c2x = p2.X + 2.0 / 3.0 * (p1.X - p2.X);
                         var c2y = p2.Y + 2.0 / 3.0 * (p1.Y - p2.Y);
-                        AppendCubic(result, originX, originY, c1x, c1y, c2x, c2y, p2.X, p2.Y);
+                        AppendCubic(current, originX, originY, c1x, c1y, c2x, c2y, p2.X, p2.Y);
                     }
                     break;
                 }
                 case SKPathVerb.Cubic:
-                    AppendCubic(result, originX, originY, pts[1].X, pts[1].Y, pts[2].X, pts[2].Y, pts[3].X, pts[3].Y);
+                    current ??= [new BezierAnchor(pts[0].X - originX, pts[0].Y - originY)];
+                    AppendCubic(current, originX, originY, pts[1].X, pts[1].Y, pts[2].X, pts[2].Y, pts[3].X, pts[3].Y);
+                    break;
+                case SKPathVerb.Close:
+                    FinalizeCurrentContour();
+                    current = null;
                     break;
             }
         }
 
-        // Merge closing duplicate anchor back into anchor[0]
-        if (result.Count > 2)
-        {
-            var first = result[0];
-            var last = result[^1];
-            if (Math.Abs(first.X - last.X) < 0.5 && Math.Abs(first.Y - last.Y) < 0.5)
-            {
-                result[0] = first with { InDx = last.InDx, InDy = last.InDy };
-                result.RemoveAt(result.Count - 1);
-            }
-        }
+        FinalizeCurrentContour();
 
+        var result = new List<BezierAnchor>();
+        for (var cIdx = 0; cIdx < contours.Count; cIdx++)
+        {
+            var c = contours[cIdx];
+            if (cIdx > 0)
+                c[0] = c[0] with { IsSubPathStart = true };
+            result.AddRange(c);
+        }
         return result;
     }
 

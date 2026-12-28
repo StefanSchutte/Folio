@@ -4,7 +4,7 @@
         x:Class="Folio.Slides.UI.Views.PresenterWindow"
         Title="Folio Slides — Present"
         Background="#000000"
-        WindowState="FullScreen"
+        WindowState="Normal"
         SystemDecorations="None"
         KeyDown="OnKeyDown"
         PointerPressed="OnPointerPressed"

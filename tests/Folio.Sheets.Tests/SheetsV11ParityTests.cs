@@ -164,4 +164,61 @@ public sealed class SheetsV11ParityTests
             if (File.Exists(tmp)) File.Delete(tmp);
         }
     }
+
+    [Fact]
+    public async Task V12Fixes_SessionUndoAndXlsxRoundTrip_PreservesScatterValueAxesChartBoundsAndSparklines()
+    {
+        var tmp = Path.Combine(Path.GetTempPath(), $"folio_v12_sheet_{Guid.NewGuid():N}.xlsx");
+        try
+        {
+            var sheet = new SheetModel { Name = "Analytics" };
+            sheet.SetCell(new CellAddress(0, 0), "X");
+            sheet.SetCell(new CellAddress(0, 1), "Y");
+            sheet.SetCell(new CellAddress(1, 0), "1");
+            sheet.SetCell(new CellAddress(1, 1), "10");
+            sheet.SetCell(new CellAddress(2, 0), "2");
+            sheet.SetCell(new CellAddress(2, 1), "25");
+
+            await using var session = new Folio.Sheets.Core.Services.SheetDocumentSession(sheet);
+            session.SetSheetTabColor("#F59E0B");
+            Assert.True(session.IsDirty);
+            Assert.True(session.Undo());
+            Assert.Null(session.Model.TabColorHex);
+            Assert.True(session.Redo());
+            Assert.Equal("#F59E0B", session.Model.TabColorHex);
+
+            session.SetSparkline(new CellAddress(1, 3), new CellSparkline("A2:B2", SparklineKind.Column, "#10B981"));
+            var chart = new EmbeddedSheetChart { Title = "XY Scatter", Kind = SheetChartType.Scatter, SourceRangeA1 = "A1:B3", X = 480, Y = 112, Width = 500, Height = 288 };
+            session.AddEmbeddedChart(chart);
+            session.UpdateEmbeddedChartGeometry(chart.Id, 600, 140, 500, 288);
+            Assert.Equal(600, session.Model.EmbeddedCharts[0].X);
+
+            await session.SaveAsAsync(tmp);
+
+            // Verify ScatterChart XML uses TWO ValueAxis elements (ISO/IEC 29500 compliant)
+            using (var xlDoc = DocumentFormat.OpenXml.Packaging.SpreadsheetDocument.Open(tmp, false))
+            {
+                var wsPart = xlDoc.WorkbookPart!.WorksheetParts.First();
+                var chartPart = wsPart.DrawingsPart!.ChartParts.First();
+                var plotArea = chartPart.ChartSpace!.GetFirstChild<DocumentFormat.OpenXml.Drawing.Charts.Chart>()!.PlotArea!;
+                Assert.Equal(2, plotArea.Elements<DocumentFormat.OpenXml.Drawing.Charts.ValueAxis>().Count());
+                Assert.Empty(plotArea.Elements<DocumentFormat.OpenXml.Drawing.Charts.CategoryAxis>());
+            }
+
+            // Reload and verify TabColor, Sparkline (.xlsx x14:sparklineGroups), AND Chart anchor position survived!
+            var reloaded = SheetSerializer.LoadWorkbook(tmp);
+            Assert.Equal("#F59E0B", reloaded[0].TabColorHex);
+            var sp = reloaded[0].GetSparkline(new CellAddress(1, 3));
+            Assert.NotNull(sp);
+            Assert.Equal(SparklineKind.Column, sp.Kind);
+            Assert.Single(reloaded[0].EmbeddedCharts);
+            Assert.Equal(SheetChartType.Scatter, reloaded[0].EmbeddedCharts[0].Kind);
+            Assert.Equal(600, reloaded[0].EmbeddedCharts[0].X);
+            Assert.Equal(140, reloaded[0].EmbeddedCharts[0].Y);
+        }
+        finally
+        {
+            if (File.Exists(tmp)) File.Delete(tmp);
+        }
+    }
 }

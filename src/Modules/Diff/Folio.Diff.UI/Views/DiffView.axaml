@@ -14,7 +14,7 @@
     <FontFamily x:Key="DiffMonoFont">Cascadia Mono, Consolas, Liberation Mono, Menlo, monospace</FontFamily>
   </UserControl.Resources>
 
-  <Grid RowDefinitions="40,1,30,1,Auto,*,1,28">
+  <Grid RowDefinitions="40,1,Auto,Auto,Auto,*,1,28">
     <!-- Row 0: Diff Toolbar -->
     <Border Grid.Row="0" Background="{DynamicResource FolioChromeBg}" Padding="12,0">
       <Grid ColumnDefinitions="Auto,*,Auto">
@@ -64,7 +64,7 @@
           <Button Classes="toolbar" Classes.active="{Binding IgnoreWhitespace}" Command="{Binding ToggleIgnoreWhitespaceCommand}" Content="Space" FontSize="10.5" MinHeight="24" Padding="6,2" ToolTip.Tip="Ignore Whitespace" />
           <Button Classes="toolbar" Classes.active="{Binding IgnoreCase}" Command="{Binding ToggleIgnoreCaseCommand}" Content="Aa" FontSize="10.5" FontWeight="SemiBold" MinHeight="24" Padding="6,2" ToolTip.Tip="Ignore Case" />
           <Button Classes="toolbar" Classes.active="{Binding IgnoreBlankLines}" Command="{Binding ToggleIgnoreBlankLinesCommand}" Content="Blanks" FontSize="10.5" MinHeight="24" Padding="6,2" ToolTip.Tip="Ignore Blank Lines" />
-          <Button Classes="toolbar" Content=".*" FontSize="10.5" FontWeight="Bold" MinHeight="24" Padding="6,2" ToolTip.Tip="Regex Ignore Filter (e.g., timestamps or GUIDs)">
+          <Button Classes="toolbar" Classes.active="{Binding HasIgnoreRegex}" Content=".*" FontSize="10.5" FontWeight="Bold" MinHeight="24" Padding="6,2" ToolTip.Tip="Regex Ignore Filter (e.g., timestamps or GUIDs)">
             <Button.Flyout>
               <Flyout Placement="BottomEdgeAlignedLeft" FlyoutPresenterClasses="folio-popover">
                 <StackPanel Width="240" Spacing="6">
@@ -140,8 +140,8 @@
 
     <Border Grid.Row="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
 
-    <!-- Row 2: Column Header Strip -->
-    <Border Grid.Row="2" Background="{DynamicResource FolioSurfaceBg}">
+    <!-- Row 2: Column Header Strip (only shown in Text Diff / Edit modes) -->
+    <Border Grid.Row="2" Height="30" IsVisible="{Binding ShowTextHeaderStrip}" Background="{DynamicResource FolioSurfaceBg}">
       <Grid ColumnDefinitions="*,1,*">
         <Grid Grid.Column="0" ColumnDefinitions="*,Auto" Margin="14,0">
           <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
@@ -165,13 +165,13 @@
       </Grid>
     </Border>
 
-    <Border Grid.Row="3" Background="{DynamicResource FolioBorderBrush}" />
+    <Border Grid.Row="3" Height="1" IsVisible="{Binding ShowTextHeaderStrip}" Background="{DynamicResource FolioBorderBrush}" />
 
     <!-- Row 4: Optional Find in Diff Bar -->
     <Border Grid.Row="4" IsVisible="{Binding IsFindOpen}" Background="{DynamicResource FolioChromeBg}"
             BorderBrush="{DynamicResource FolioBorderSubtleBrush}" BorderThickness="0,0,0,1" Padding="12,5">
       <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-        <TextBox x:Name="DiffFindBox" Classes="compact" Width="210" HorizontalContentAlignment="Left" Watermark="Find in diff..." Text="{Binding FindQuery}" />
+        <TextBox x:Name="DiffFindBox" Classes="compact" Width="210" HorizontalContentAlignment="Left" Watermark="Find in diff..." Text="{Binding FindQuery}" KeyDown="OnDiffFindKeyDown" />
         <Button Classes="toolbar" Content="Prev" Command="{Binding FindPrevCommand}" Padding="7,3" FontSize="11" />
         <Button Classes="toolbar" Content="Next" Command="{Binding FindNextCommand}" Padding="7,3" FontSize="11" />
         <TextBlock Text="{Binding FindStatus}" FontSize="11" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
@@ -461,7 +461,7 @@
           </Grid>
         </Border>
         <Border Grid.Row="3" Background="{DynamicResource FolioBorderSubtleBrush}" />
-        <ListBox Grid.Row="4" ItemsSource="{Binding SheetDiffRows}" Background="Transparent" Padding="6,4">
+        <ListBox x:Name="SheetDiffList" Grid.Row="4" ItemsSource="{Binding SheetDiffRows}" SelectedIndex="{Binding SelectedSheetRowIndex}" Background="Transparent" Padding="6,4">
           <ListBox.ItemTemplate>
             <DataTemplate x:DataType="models:SpreadsheetCellDiff">
               <Grid ColumnDefinitions="110,70,80,*,*,*,*" Margin="8,2">
@@ -524,7 +524,7 @@
       </Grid>
 
       <!-- Fixed-Offset Full Binary Hex Grid View -->
-      <Grid IsVisible="{Binding IsBinaryHexMode}" RowDefinitions="38,1,26,1,*">
+      <Grid IsVisible="{Binding IsBinaryHexMode}" RowDefinitions="38,Auto,1,26,1,*">
         <Border Grid.Row="0" Background="{DynamicResource FolioChromeBg}" Padding="14,0">
           <Grid ColumnDefinitions="*,Auto">
             <TextBlock Grid.Column="0" Text="{Binding HexDiffSummary}" FontSize="11.5" FontWeight="SemiBold"
@@ -532,15 +532,25 @@
             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
               <CheckBox IsChecked="{Binding HexDiffsOnly}" Content="Diffs only" FontSize="11" />
               <TextBox Classes="compact" Width="96" Text="{Binding HexOffsetQuery}" Watermark="0x00000000"
-                       FontFamily="{StaticResource DiffMonoFont}" FontSize="11" HorizontalContentAlignment="Left" />
+                       FontFamily="{StaticResource DiffMonoFont}" FontSize="11" HorizontalContentAlignment="Left"
+                       KeyDown="OnHexOffsetKeyDown" />
               <Button Classes="toolbar" Content="Go" Command="{Binding JumpToHexOffsetCommand}" FontSize="10.5" Padding="7,3" />
               <Button Classes="toolbar" Content="Prev Diff" Command="{Binding PrevHexDiffCommand}" FontSize="10.5" Padding="7,3" />
               <Button Classes="toolbar" Content="Next Diff" Command="{Binding NextHexDiffCommand}" FontSize="10.5" Padding="7,3" />
             </StackPanel>
           </Grid>
         </Border>
-        <Border Grid.Row="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
-        <Border Grid.Row="2" Background="{DynamicResource FolioSurfaceBg}" Padding="12,0">
+        <Border Grid.Row="1" IsVisible="{Binding IsHexTruncated}" Background="#29F59E0B" BorderBrush="#66F59E0B" BorderThickness="0,1,0,0" Padding="14,4">
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBlock Grid.Column="0" Text="{Binding HexTruncationNotice}" FontSize="11" FontWeight="SemiBold" Foreground="#FBBF24" VerticalAlignment="Center" />
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+              <Button Classes="toolbar" Content="← Prev 1 MB" Command="{Binding LoadPrevHexWindowCommand}" IsEnabled="{Binding CanLoadPrevHexWindow}" FontSize="10" Padding="7,2" MinHeight="22" />
+              <Button Classes="toolbar" Content="Next 1 MB →" Command="{Binding LoadNextHexWindowCommand}" IsEnabled="{Binding CanLoadNextHexWindow}" FontSize="10" Padding="7,2" MinHeight="22" />
+            </StackPanel>
+          </Grid>
+        </Border>
+        <Border Grid.Row="2" Background="{DynamicResource FolioBorderSubtleBrush}" />
+        <Border Grid.Row="3" Background="{DynamicResource FolioSurfaceBg}" Padding="12,0">
           <Grid ColumnDefinitions="88,12,*,150,16,*,150">
             <TextBlock Grid.Column="0" Text="OFFSET" FontFamily="{StaticResource DiffMonoFont}" FontSize="10" FontWeight="Bold" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
             <TextBlock Grid.Column="2" Text="LEFT HEX (16 BYTES)" FontFamily="{StaticResource DiffMonoFont}" FontSize="10" FontWeight="Bold" VerticalAlignment="Center" Foreground="{DynamicResource FolioBadgePdfFg}" />
@@ -549,8 +559,8 @@
             <TextBlock Grid.Column="6" Text="RIGHT ASCII" FontFamily="{StaticResource DiffMonoFont}" FontSize="10" FontWeight="Bold" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
           </Grid>
         </Border>
-        <Border Grid.Row="3" Background="{DynamicResource FolioBorderSubtleBrush}" />
-        <ListBox x:Name="HexDiffList" Grid.Row="4" ItemsSource="{Binding BinaryHexRows}" SelectedIndex="{Binding SelectedHexRowIndex}"
+        <Border Grid.Row="4" Background="{DynamicResource FolioBorderSubtleBrush}" />
+        <ListBox x:Name="HexDiffList" Grid.Row="5" ItemsSource="{Binding BinaryHexRows}" SelectedIndex="{Binding SelectedHexRowIndex}"
                  Background="Transparent" BorderThickness="0" Padding="0">
           <ListBox.Styles>
             <Style Selector="ListBoxItem">
@@ -563,21 +573,29 @@
           <ListBox.ItemTemplate>
             <DataTemplate x:DataType="models:BinaryHexDiffRow">
               <Grid>
-                <Border Background="#1FF87171" IsVisible="{Binding HasDiff}" />
+                <Border Background="#14F87171" IsVisible="{Binding HasDiff}" />
                 <Border Padding="12,2">
                   <Grid ColumnDefinitions="88,12,*,150,16,*,150">
                     <TextBlock Grid.Column="0" Text="{Binding OffsetHex}" FontFamily="{StaticResource DiffMonoFont}" FontSize="11.5"
                                Foreground="{DynamicResource FolioAccentBrush}" FontWeight="SemiBold" VerticalAlignment="Center" />
                     <Border Grid.Column="1" Width="6" Height="6" CornerRadius="3" Background="#EF4444" IsVisible="{Binding HasDiff}" VerticalAlignment="Center" HorizontalAlignment="Left" />
-                    <TextBlock Grid.Column="2" Text="{Binding LeftHex}" FontFamily="{StaticResource DiffMonoFont}" FontSize="11.5"
-                               Foreground="{DynamicResource FolioTextPrimary}" VerticalAlignment="Center" />
-                    <TextBlock Grid.Column="3" Text="{Binding LeftAscii}" FontFamily="{StaticResource DiffMonoFont}" FontSize="11.5"
-                               Foreground="{DynamicResource FolioTextMuted}" VerticalAlignment="Center" />
+                    <diffControls:DiffHighlightBlock Grid.Column="2" DisableSyntaxColoring="True" IsAddedSide="False"
+                                                     Spans="{Binding LeftHexSpans}" FallbackText="{Binding LeftHex}"
+                                                     FontFamily="{StaticResource DiffMonoFont}" FontSize="11.5"
+                                                     Foreground="{DynamicResource FolioTextPrimary}" VerticalAlignment="Center" />
+                    <diffControls:DiffHighlightBlock Grid.Column="3" DisableSyntaxColoring="True" IsAddedSide="False"
+                                                     Spans="{Binding LeftAsciiSpans}" FallbackText="{Binding LeftAscii}"
+                                                     FontFamily="{StaticResource DiffMonoFont}" FontSize="11.5"
+                                                     Foreground="{DynamicResource FolioTextMuted}" VerticalAlignment="Center" />
                     <Border Grid.Column="4" Width="1" Background="{DynamicResource FolioBorderSubtleBrush}" HorizontalAlignment="Center" />
-                    <TextBlock Grid.Column="5" Text="{Binding RightHex}" FontFamily="{StaticResource DiffMonoFont}" FontSize="11.5"
-                               Foreground="{DynamicResource FolioTextPrimary}" VerticalAlignment="Center" />
-                    <TextBlock Grid.Column="6" Text="{Binding RightAscii}" FontFamily="{StaticResource DiffMonoFont}" FontSize="11.5"
-                               Foreground="{DynamicResource FolioTextMuted}" VerticalAlignment="Center" />
+                    <diffControls:DiffHighlightBlock Grid.Column="5" DisableSyntaxColoring="True" IsAddedSide="True"
+                                                     Spans="{Binding RightHexSpans}" FallbackText="{Binding RightHex}"
+                                                     FontFamily="{StaticResource DiffMonoFont}" FontSize="11.5"
+                                                     Foreground="{DynamicResource FolioTextPrimary}" VerticalAlignment="Center" />
+                    <diffControls:DiffHighlightBlock Grid.Column="6" DisableSyntaxColoring="True" IsAddedSide="True"
+                                                     Spans="{Binding RightAsciiSpans}" FallbackText="{Binding RightAscii}"
+                                                     FontFamily="{StaticResource DiffMonoFont}" FontSize="11.5"
+                                                     Foreground="{DynamicResource FolioTextMuted}" VerticalAlignment="Center" />
                   </Grid>
                 </Border>
               </Grid>

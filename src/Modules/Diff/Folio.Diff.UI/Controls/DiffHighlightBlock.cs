@@ -35,6 +35,9 @@ public sealed partial class DiffHighlightBlock : TextBlock
     public static readonly StyledProperty<bool> ShowWhitespaceProperty =
         AvaloniaProperty.Register<DiffHighlightBlock, bool>(nameof(ShowWhitespace));
 
+    public static readonly StyledProperty<bool> DisableSyntaxColoringProperty =
+        AvaloniaProperty.Register<DiffHighlightBlock, bool>(nameof(DisableSyntaxColoring));
+
     public IReadOnlyList<InlineDiffSpan>? Spans
     {
         get => GetValue(SpansProperty);
@@ -59,13 +62,20 @@ public sealed partial class DiffHighlightBlock : TextBlock
         set => SetValue(ShowWhitespaceProperty, value);
     }
 
+    public bool DisableSyntaxColoring
+    {
+        get => GetValue(DisableSyntaxColoringProperty);
+        set => SetValue(DisableSyntaxColoringProperty, value);
+    }
+
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
         if (change.Property == SpansProperty ||
             change.Property == FallbackTextProperty ||
             change.Property == IsAddedSideProperty ||
-            change.Property == ShowWhitespaceProperty)
+            change.Property == ShowWhitespaceProperty ||
+            change.Property == DisableSyntaxColoringProperty)
         {
             RebuildInlines();
         }
@@ -81,15 +91,35 @@ public sealed partial class DiffHighlightBlock : TextBlock
         var inlines = Inlines ??= new InlineCollection();
         inlines.Clear();
 
+        var plainOnly = DisableSyntaxColoring;
         if (spans is null || spans.Count == 0)
         {
-            AppendSyntaxRuns(inlines, FormatText(FallbackText ?? string.Empty), bg: null);
+            var txt = FormatText(FallbackText ?? string.Empty);
+            if (plainOnly) { if (!string.IsNullOrEmpty(txt)) inlines.Add(new Run(txt)); }
+            else AppendSyntaxRuns(inlines, txt, bg: null);
             return;
         }
 
         var highlightBrush = IsAddedSide ? AddedTokenBg : RemovedTokenBg;
         foreach (var span in spans)
-            AppendSyntaxRuns(inlines, FormatText(span.Text), span.IsChanged ? highlightBrush : null);
+        {
+            var txt = FormatText(span.Text);
+            if (plainOnly)
+            {
+                if (string.IsNullOrEmpty(txt)) continue;
+                var run = new Run(txt);
+                if (span.IsChanged)
+                {
+                    run.Background = highlightBrush;
+                    run.FontWeight = FontWeight.Bold;
+                }
+                inlines.Add(run);
+            }
+            else
+            {
+                AppendSyntaxRuns(inlines, txt, span.IsChanged ? highlightBrush : null);
+            }
+        }
     }
 
     private static void AppendSyntaxRuns(InlineCollection inlines, string text, IBrush? bg)
