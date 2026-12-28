@@ -34,6 +34,64 @@ public static class DiffProExporter
             maxLen);
     }
 
+    /// <summary>
+    /// Builds a fixed-offset 16-byte/row synchronized binary hex grid up to <paramref name="maxBytes"/> (default 1 MB)
+    /// so byte offsets remain strictly aligned without line-diff drift.
+    /// </summary>
+    public static BinaryHexDiffGrid CompareBinaryHexGrid(string leftPath, string rightPath, int maxBytes = 1024 * 1024)
+    {
+        var leftBytes = ReadHead(leftPath, maxBytes);
+        var rightBytes = ReadHead(rightPath, maxBytes);
+        var maxLen = Math.Max(leftBytes.Length, rightBytes.Length);
+        var rows = new List<BinaryHexDiffRow>((maxLen + 15) / 16);
+        var totalChanged = 0;
+
+        var lHex = new StringBuilder(52);
+        var rHex = new StringBuilder(52);
+        var lAsc = new StringBuilder(16);
+        var rAsc = new StringBuilder(16);
+
+        for (var offset = 0; offset < maxLen; offset += 16)
+        {
+            lHex.Clear();
+            rHex.Clear();
+            lAsc.Clear();
+            rAsc.Clear();
+            var rowDiffs = 0;
+
+            for (var i = 0; i < 16; i++)
+            {
+                if (i == 8) { lHex.Append(' '); rHex.Append(' '); }
+                var hasL = offset + i < leftBytes.Length;
+                var hasR = offset + i < rightBytes.Length;
+                var lb = hasL ? leftBytes[offset + i] : -1;
+                var rb = hasR ? rightBytes[offset + i] : -1;
+                if (lb != rb) rowDiffs++;
+
+                lHex.Append(hasL ? leftBytes[offset + i].ToString("X2", CultureInfo.InvariantCulture) : "  ").Append(' ');
+                rHex.Append(hasR ? rightBytes[offset + i].ToString("X2", CultureInfo.InvariantCulture) : "  ").Append(' ');
+
+                if (hasL) lAsc.Append(lb is >= 32 and <= 126 ? (char)lb : '.');
+                else lAsc.Append(' ');
+                if (hasR) rAsc.Append(rb is >= 32 and <= 126 ? (char)rb : '.');
+                else rAsc.Append(' ');
+            }
+
+            totalChanged += rowDiffs;
+            rows.Add(new BinaryHexDiffRow(
+                offset,
+                offset.ToString("X8", CultureInfo.InvariantCulture),
+                lHex.ToString().TrimEnd(),
+                lAsc.ToString(),
+                rHex.ToString().TrimEnd(),
+                rAsc.ToString(),
+                rowDiffs > 0,
+                rowDiffs));
+        }
+
+        return new BinaryHexDiffGrid(rows, totalChanged, maxLen);
+    }
+
     public static string FormatHexDump(byte[] data)
     {
         var sb = new StringBuilder(data.Length * 5);

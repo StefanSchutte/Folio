@@ -15,7 +15,11 @@ using Folio.UI.Abstractions;
 namespace Folio.Photos.UI.ViewModels;
 
 public sealed record PhotoInfoRow(string Label, string Value);
-public sealed record PhotoFilmstripItem(string FilePath, string FileName, bool IsCurrent);
+public sealed record PhotoFilmstripItem(string FilePath, string FileName, bool IsCurrent, Bitmap? Thumbnail = null, int Rating = 0)
+{
+    public string RatingLabel => Rating > 0 ? new string('★', Rating) : string.Empty;
+    public bool HasRating => Rating > 0;
+}
 
 public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandContributor, IDisposable
 {
@@ -128,6 +132,41 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
 
     [ObservableProperty]
     private double _splitToneStrength; // 0..100
+
+    [ObservableProperty]
+    private double _vibrance; // -100..+100
+
+    [ObservableProperty]
+    private double _whites; // -100..+100
+
+    [ObservableProperty]
+    private double _blacks; // -100..+100
+
+    [ObservableProperty]
+    private double _noiseReduction; // 0..100
+
+    [ObservableProperty]
+    private double _filmGrain; // 0..100
+
+    [ObservableProperty]
+    private double _radialMaskExposure = 0.5; // -2..+2 EV
+
+    [ObservableProperty]
+    private bool _radialMaskInvert;
+
+    [ObservableProperty]
+    private int _currentRating;
+
+    [ObservableProperty]
+    private int _minRatingFilter;
+
+    public bool HasNonDestructiveCrop => _session.Adjustments.NonDestructiveCrop is { IsValid: true };
+    public bool HasSpotHeals => _session.Adjustments.SpotHeals is { Count: > 0 };
+    public bool HasRadialMasks => _session.Adjustments.RadialMasks is { Count: > 0 };
+    public string LocalRetouchSummary => string.Create(CultureInfo.InvariantCulture,
+        $"Heals: {_session.Adjustments.SpotHeals?.Count ?? 0} · Masks: {_session.Adjustments.RadialMasks?.Count ?? 0}");
+
+    private readonly Dictionary<string, Bitmap> _thumbnailCache = new(StringComparer.OrdinalIgnoreCase);
 
     [ObservableProperty]
     private int _selectedHslChannel; // 0..7 (R,O,Y,G,A,B,P,M)
@@ -321,6 +360,15 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
             CurveHighlights = Math.Round(a.CurveHighlights * 100);
             Clarity = Math.Round(a.Clarity * 100);
             SplitToneStrength = Math.Round(a.SplitToneStrength * 100);
+            Vibrance = Math.Round(a.Vibrance * 100);
+            Whites = Math.Round(a.Whites * 100);
+            Blacks = Math.Round(a.Blacks * 100);
+            NoiseReduction = Math.Round(a.NoiseReduction * 100);
+            FilmGrain = Math.Round(a.FilmGrain * 100);
+            OnPropertyChanged(nameof(HasNonDestructiveCrop));
+            OnPropertyChanged(nameof(HasSpotHeals));
+            OnPropertyChanged(nameof(HasRadialMasks));
+            OnPropertyChanged(nameof(LocalRetouchSummary));
             _hslMixer = a.HslMixer ?? PhotoHslMixer.Identity;
             var ch = _hslMixer.GetChannel(SelectedHslChannel);
             HslChannelHue = Math.Round(ch.Hue, 1);
@@ -399,20 +447,54 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
             SiblingCounterText = CanNavigateSiblings
                 ? string.Create(CultureInfo.InvariantCulture, $"{_siblingIndex + 1} / {_siblings.Count}")
                 : string.Empty;
-            FilmstripItems.Clear();
-            foreach (var sib in _siblings.Take(40))
-            {
-                FilmstripItems.Add(new PhotoFilmstripItem(
-                    sib,
-                    Path.GetFileName(sib),
-                    string.Equals(Path.GetFullPath(sib), full, PathComparison)));
-            }
+            var dir = Path.GetDirectoryName(full);
+            var ratings = !string.IsNullOrEmpty(dir) ? PhotoDocumentSession.LoadFolderRatings(dir) : [];
+            CurrentRating = ratings.TryGetValue(Path.GetFileName(full), out var cr) ? cr : 0;
+            RebuildFilmstrip(full, ratings);
         }
         else
         {
             CanNavigateSiblings = false;
             SiblingCounterText = string.Empty;
             FilmstripItems.Clear();
+            if (_session.FilePath is not null)
+            {
+                var dir = Path.GetDirectoryName(_session.FilePath);
+                var ratings = !string.IsNullOrEmpty(dir) ? PhotoDocumentSession.LoadFolderRatings(dir) : [];
+                CurrentRating = ratings.TryGetValue(Path.GetFileName(_session.FilePath), out var cr) ? cr : 0;
+            }
+            else CurrentRating = 0;
+        }
+    }
+
+    private void RebuildFilmstrip(string currentFullPath, Dictionary<string, int> ratings)
+    {
+        FilmstripItems.Clear();
+        foreach (var sib in _siblings.Take(40))
+        {
+            var name = Path.GetFileName(sib);
+            var r = ratings.TryGetValue(name, out var rv) ? rv : 0;
+            var isCur = string.Equals(Path.GetFullPath(sib), currentFullPath, PathComparison);
+            if (MinRatingFilter > 0 && r < MinRatingFilter && !isCur) continue;
+            var thumb = GetOrLoadThumbnail(sib);
+            FilmstripItems.Add(new PhotoFilmstripItem(sib, name, isCur, thumb, r));
+        }
+    }
+
+    private Bitmap? GetOrLoadThumbnail(string filePath)
+    {
+        if (_thumbnailCache.TryGetValue(filePath, out var existing))
+            return existing;
+        try
+        {
+            using var fs = File.OpenRead(filePath);
+            var bmp = Bitmap.DecodeToWidth(fs, 72, BitmapInterpolationMode.LowQuality);
+            _thumbnailCache[filePath] = bmp;
+            return bmp;
+        }
+        catch
+        {
+            return null;
         }
     }
 
@@ -447,7 +529,15 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
             SplitToneStrength: (float)(SplitToneStrength / 100.0),
             HighlightTintHex: cur.HighlightTintHex,
             ShadowTintHex: cur.ShadowTintHex,
-            HslMixer: _hslMixer.IsIdentity ? null : _hslMixer);
+            HslMixer: _hslMixer.IsIdentity ? null : _hslMixer,
+            Vibrance: (float)(Vibrance / 100.0),
+            Whites: (float)(Whites / 100.0),
+            Blacks: (float)(Blacks / 100.0),
+            NoiseReduction: (float)(NoiseReduction / 100.0),
+            FilmGrain: (float)(FilmGrain / 100.0),
+            NonDestructiveCrop: cur.NonDestructiveCrop,
+            SpotHeals: cur.SpotHeals,
+            RadialMasks: cur.RadialMasks);
         if (recordUndo)
         {
             _adjustDebounceTimer.Stop();
@@ -482,6 +572,56 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
     partial void OnCurveHighlightsChanged(double value) => PushAdjustments(recordUndo: false);
     partial void OnClarityChanged(double value) => PushAdjustments(recordUndo: false);
     partial void OnSplitToneStrengthChanged(double value) => PushAdjustments(recordUndo: false);
+    partial void OnVibranceChanged(double value) => PushAdjustments(recordUndo: false);
+    partial void OnWhitesChanged(double value) => PushAdjustments(recordUndo: false);
+    partial void OnBlacksChanged(double value) => PushAdjustments(recordUndo: false);
+    partial void OnNoiseReductionChanged(double value) => PushAdjustments(recordUndo: false);
+    partial void OnFilmGrainChanged(double value) => PushAdjustments(recordUndo: false);
+
+    [RelayCommand]
+    public void SetRating(string? starsStr)
+    {
+        if (!int.TryParse(starsStr, NumberStyles.Integer, CultureInfo.InvariantCulture, out var stars)) return;
+        var next = CurrentRating == stars ? 0 : Math.Clamp(stars, 0, 5);
+        CurrentRating = next;
+        if (!string.IsNullOrWhiteSpace(_session.FilePath))
+        {
+            PhotoDocumentSession.SaveFolderRating(_session.FilePath, next);
+            RefreshMetadataAndSiblings(force: true);
+        }
+    }
+
+    [RelayCommand]
+    public void SetMinRatingFilter(string? minStr)
+    {
+        MinRatingFilter = int.TryParse(minStr, NumberStyles.Integer, CultureInfo.InvariantCulture, out var v) ? Math.Clamp(v, 0, 5) : 0;
+        RefreshMetadataAndSiblings(force: true);
+    }
+
+    [RelayCommand]
+    public void ClearNonDestructiveCrop() => _session.ClearNonDestructiveCrop();
+
+    [RelayCommand]
+    public void ClearSpotHeals() => _session.ClearSpotHeals();
+
+    [RelayCommand]
+    public void ClearRadialMasks() => _session.ClearRadialMasks();
+
+    public void OnSpotHealDrawn(double targetX, double targetY, double sourceX, double sourceY)
+    {
+        _session.AddSpotHeal(new PhotoSpotHeal(Guid.NewGuid().ToString("N")[..8], targetX, targetY, sourceX, sourceY, 0.035));
+    }
+
+    public void OnRadialMaskDrawn(double cx, double cy, double rx, double ry)
+    {
+        _session.AddRadialMask(new PhotoRadialMask(
+            Guid.NewGuid().ToString("N")[..8],
+            cx, cy, rx, ry,
+            ExposureDelta: (float)RadialMaskExposure,
+            SaturationDelta: 0.12f,
+            WarmthDelta: 0f,
+            Invert: RadialMaskInvert));
+    }
 
     partial void OnSelectedHslChannelChanged(int value)
     {
@@ -1011,5 +1151,7 @@ public sealed partial class PhotoViewModel : ObservableObject, ISessionCommandCo
         OriginalBitmap = null;
         d?.Dispose();
         o?.Dispose();
+        foreach (var t in _thumbnailCache.Values) t.Dispose();
+        _thumbnailCache.Clear();
     }
 }

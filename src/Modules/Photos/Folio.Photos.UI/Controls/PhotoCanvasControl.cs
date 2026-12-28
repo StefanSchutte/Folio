@@ -168,6 +168,8 @@ public sealed class PhotoCanvasControl : Control, ICustomHitTest
     public event EventHandler<PhotoCropRect>? CropRectChanged;
     public event EventHandler<(PhotoMarkupKind Kind, double X1, double Y1, double X2, double Y2)>? MarkupDrawn;
     public event EventHandler<string?>? MarkupSelected;
+    public event EventHandler<(double TargetX, double TargetY, double SourceX, double SourceY)>? SpotHealDrawn;
+    public event EventHandler<(double Cx, double Cy, double Rx, double Ry)>? RadialMaskDrawn;
 
     public bool HitTest(Point point) => new Rect(Bounds.Size).Contains(point);
 
@@ -605,10 +607,28 @@ public sealed class PhotoCanvasControl : Control, ICustomHitTest
             e.Pointer.Capture(null);
             e.Handled = true;
             InvalidateVisual();
+            var toolLower = ActiveMarkupTool.ToLowerInvariant();
+            if (toolLower == "spotheal")
+            {
+                var distHeal = double.Hypot(_markupCurrentNorm.X - _markupStartNorm.X, _markupCurrentNorm.Y - _markupStartNorm.Y);
+                var sx = distHeal > 0.01 ? _markupCurrentNorm.X : Math.Clamp(_markupStartNorm.X + 0.06, 0, 1);
+                var sy = distHeal > 0.01 ? _markupCurrentNorm.Y : _markupStartNorm.Y;
+                SpotHealDrawn?.Invoke(this, (_markupStartNorm.X, _markupStartNorm.Y, sx, sy));
+                return;
+            }
+            if (toolLower == "radialmask")
+            {
+                var cx = (_markupStartNorm.X + _markupCurrentNorm.X) / 2.0;
+                var cy = (_markupStartNorm.Y + _markupCurrentNorm.Y) / 2.0;
+                var rx = Math.Max(0.06, Math.Abs(_markupCurrentNorm.X - _markupStartNorm.X) / 2.0);
+                var ry = Math.Max(0.06, Math.Abs(_markupCurrentNorm.Y - _markupStartNorm.Y) / 2.0);
+                RadialMaskDrawn?.Invoke(this, (cx, cy, rx, ry));
+                return;
+            }
             var dist = double.Hypot(_markupCurrentNorm.X - _markupStartNorm.X, _markupCurrentNorm.Y - _markupStartNorm.Y);
             if (dist > 0.015)
             {
-                var kind = ActiveMarkupTool.ToLowerInvariant() switch
+                var kind = toolLower switch
                 {
                     "rectangle" => PhotoMarkupKind.Rectangle,
                     "ellipse" => PhotoMarkupKind.Ellipse,

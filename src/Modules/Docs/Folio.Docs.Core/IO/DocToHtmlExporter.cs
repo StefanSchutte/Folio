@@ -31,8 +31,19 @@ public static class DocToHtmlExporter
                 case ParagraphBlock p: sb.AppendLine(inv, $"<p>{RenderInlines(p.Inlines)}</p>"); break;
                 case QuoteBlock q: sb.AppendLine(inv, $"<blockquote>{RenderInlines(q.Inlines)}</blockquote>"); break;
                 case CalloutBlock cb:
-                    sb.AppendLine(inv, $"<blockquote style=\"border-left-width:4px\"><strong>{WebUtility.HtmlEncode(cb.Kind)}</strong><br>{RenderInlines(cb.Inlines)}</blockquote>");
+                {
+                    var headingText = string.IsNullOrWhiteSpace(cb.Title) ? cb.Kind : $"{cb.Kind}: {cb.Title}";
+                    if (cb.IsCollapsible)
+                    {
+                        var openAttr = cb.DefaultExpanded ? " open" : "";
+                        sb.AppendLine(inv, $"<details{openAttr} style=\"border-left:4px solid #2563eb;padding:.5em 1em;background:#f8fafc;margin:1em 0\"><summary style=\"cursor:pointer;font-weight:700\">{WebUtility.HtmlEncode(headingText)}</summary><div style=\"margin-top:.4em\">{RenderInlines(cb.Inlines)}</div></details>");
+                    }
+                    else
+                    {
+                        sb.AppendLine(inv, $"<blockquote style=\"border-left-width:4px\"><strong>{WebUtility.HtmlEncode(headingText)}</strong><br>{RenderInlines(cb.Inlines)}</blockquote>");
+                    }
                     break;
+                }
                 case FootnoteDefinitionBlock fn:
                     sb.AppendLine(inv, $"<p style=\"font-size:.88em;color:#64748b\"><sup>[{WebUtility.HtmlEncode(fn.Id)}]</sup> {RenderInlines(fn.Inlines)}</p>");
                     break;
@@ -53,15 +64,36 @@ public static class DocToHtmlExporter
                     break;
                 case TableBlock tb:
                     sb.AppendLine("<table><thead><tr>");
-                    foreach (var h in tb.Headers) sb.Append(inv, $"<th>{RenderInlines(MarkdownParser.ParseInlines(h))}</th>");
+                    for (var c = 0; c < tb.Headers.Count; c++)
+                    {
+                        var alignAttr = c < (tb.Alignments?.Count ?? 0) ? tb.Alignments![c] switch
+                        {
+                            TableColumnAlignment.Center => " style=\"text-align:center\"",
+                            TableColumnAlignment.Right => " style=\"text-align:right\"",
+                            _ => ""
+                        } : "";
+                        sb.Append(inv, $"<th{alignAttr}>{RenderInlines(MarkdownParser.ParseInlines(tb.Headers[c]))}</th>");
+                    }
                     sb.AppendLine("</tr></thead><tbody>");
                     foreach (var r in tb.Rows)
                     {
                         sb.Append("<tr>");
-                        foreach (var c in r) sb.Append(inv, $"<td>{RenderInlines(MarkdownParser.ParseInlines(c))}</td>");
+                        for (var c = 0; c < r.Count; c++)
+                        {
+                            var alignAttr = c < (tb.Alignments?.Count ?? 0) ? tb.Alignments![c] switch
+                            {
+                                TableColumnAlignment.Center => " style=\"text-align:center\"",
+                                TableColumnAlignment.Right => " style=\"text-align:right\"",
+                                _ => ""
+                            } : "";
+                            sb.Append(inv, $"<td{alignAttr}>{RenderInlines(MarkdownParser.ParseInlines(r[c]))}</td>");
+                        }
                         sb.AppendLine("</tr>");
                     }
                     sb.AppendLine("</tbody></table>");
+                    break;
+                case TransclusionBlock tr:
+                    sb.AppendLine(inv, $"<div style=\"border:1px dashed #8b5cf6;border-radius:8px;padding:10px 14px;margin:1em 0\"><strong>Embedded Note:</strong> {WebUtility.HtmlEncode(tr.Heading is not null ? $"{tr.Target}#{tr.Heading}" : tr.Target)}</div>");
                     break;
                 case CodeBlock cb: sb.AppendLine(inv, $"<pre><code>{WebUtility.HtmlEncode(cb.Code)}</code></pre>"); break;
                 case ImageBlock img: sb.AppendLine(inv, $"<p><img src=\"{WebUtility.HtmlEncode(SanitizeHref(img.Source))}\" alt=\"{WebUtility.HtmlEncode(img.AltText)}\" style=\"max-width:100%;border-radius:8px\"></p>"); break;
@@ -116,14 +148,20 @@ public static class DocToHtmlExporter
             sb.Append(i switch
             {
                 TextInline t => WebUtility.HtmlEncode(t.Text),
-                BoldInline b => $"<strong>{WebUtility.HtmlEncode(b.Text)}</strong>",
-                ItalicInline it => $"<em>{WebUtility.HtmlEncode(it.Text)}</em>",
-                BoldItalicInline bi => $"<strong><em>{WebUtility.HtmlEncode(bi.Text)}</em></strong>",
-                StrikethroughInline st => $"<del>{WebUtility.HtmlEncode(st.Text)}</del>",
+                BoldInline b => $"<strong>{(b.Children is { Count: > 0 } ? RenderInlines(b.Children) : WebUtility.HtmlEncode(b.Text))}</strong>",
+                ItalicInline it => $"<em>{(it.Children is { Count: > 0 } ? RenderInlines(it.Children) : WebUtility.HtmlEncode(it.Text))}</em>",
+                BoldItalicInline bi => $"<strong><em>{(bi.Children is { Count: > 0 } ? RenderInlines(bi.Children) : WebUtility.HtmlEncode(bi.Text))}</em></strong>",
+                StrikethroughInline st => $"<del>{(st.Children is { Count: > 0 } ? RenderInlines(st.Children) : WebUtility.HtmlEncode(st.Text))}</del>",
+                HighlightInline hl => $"<mark>{(hl.Children is { Count: > 0 } ? RenderInlines(hl.Children) : WebUtility.HtmlEncode(hl.Text))}</mark>",
                 CodeInline c => $"<code>{WebUtility.HtmlEncode(c.Text)}</code>",
                 LinkInline lk => $"<a href=\"{WebUtility.HtmlEncode(SanitizeHref(lk.Url))}\">{WebUtility.HtmlEncode(lk.Text)}</a>",
                 WikiLinkInline wl => $"<a href=\"#{WebUtility.HtmlEncode(wl.Target)}\">{WebUtility.HtmlEncode(wl.Display)}</a>",
+                ImageInline img => $"<img src=\"{WebUtility.HtmlEncode(SanitizeHref(img.Source))}\" alt=\"{WebUtility.HtmlEncode(img.AltText)}\" style=\"max-height:1.8em;vertical-align:middle\">",
+                TransclusionInline tr => $"<span>![[{WebUtility.HtmlEncode(tr.Heading is not null ? $"{tr.Target}#{tr.Heading}" : tr.Target)}]]</span>",
                 FootnoteRefInline fn => $"<sup>[{WebUtility.HtmlEncode(fn.Id)}]</sup>",
+                SuperscriptInline sup => $"<sup>{WebUtility.HtmlEncode(sup.Text)}</sup>",
+                SubscriptInline sub => $"<sub>{WebUtility.HtmlEncode(sub.Text)}</sub>",
+                MathInline m => $"<code>{WebUtility.HtmlEncode(m.Expression)}</code>",
                 _ => string.Empty
             });
         }

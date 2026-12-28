@@ -144,13 +144,17 @@ public static class MarkdownParser
                     quoteLines.Add(lines[i].TrimStart()[1..].Trim());
                     i++;
                 }
-                if (quoteLines.Count > 0 && TryParseCalloutKind(quoteLines[0], out var calloutKind, out var restFirst))
+                if (quoteLines.Count > 0 && TryParseCalloutHeader(quoteLines[0], out var calloutKind, out var calloutTitle, out var isCollapsible, out var defaultExpanded))
                 {
                     var bodyParts = new List<string>();
-                    if (!string.IsNullOrWhiteSpace(restFirst)) bodyParts.Add(restFirst);
                     for (var q = 1; q < quoteLines.Count; q++)
                         if (!string.IsNullOrWhiteSpace(quoteLines[q])) bodyParts.Add(quoteLines[q]);
-                    blocks.Add(new CalloutBlock(calloutKind, ParseInlines(string.Join(" ", bodyParts))));
+                    if (bodyParts.Count == 0 && !string.IsNullOrWhiteSpace(calloutTitle))
+                    {
+                        bodyParts.Add(calloutTitle);
+                        calloutTitle = null;
+                    }
+                    blocks.Add(new CalloutBlock(calloutKind, ParseInlines(string.Join(" ", bodyParts)), calloutTitle, isCollapsible, defaultExpanded));
                 }
                 else
                 {
@@ -167,10 +171,11 @@ public static class MarkdownParser
                 continue;
             }
 
-            // GFM Table (header | row followed by |---| separator)
+            // GFM Table (header | row followed by |---| separator with optional alignment colons)
             if (trimmed.Contains('|', StringComparison.Ordinal) && i + 1 < lines.Length && IsTableSeparator(lines[i + 1].Trim()))
             {
                 var headers = SplitTableRow(trimmed);
+                var alignments = ParseTableAlignments(lines[i + 1].Trim(), headers.Count);
                 i += 2;
                 var rows = new List<IReadOnlyList<string>>();
                 while (i < lines.Length)
@@ -180,7 +185,7 @@ public static class MarkdownParser
                     rows.Add(SplitTableRow(rt));
                     i++;
                 }
-                blocks.Add(new TableBlock(headers, rows));
+                blocks.Add(new TableBlock(headers, rows, alignments));
                 continue;
             }
 
@@ -197,6 +202,18 @@ public static class MarkdownParser
                 }
                 blocks.Add(new TaskListBlock(items));
                 continue;
+            }
+
+            // Standalone Obsidian transclusion: ![[Note]] or ![[Note#Heading]]
+            if (trimmed.StartsWith("![[", StringComparison.Ordinal) && trimmed.EndsWith("]]", StringComparison.Ordinal) && trimmed.Length > 5)
+            {
+                var (tTarget, tHeading) = SplitTransclusionTarget(trimmed[3..^2]);
+                if (!string.IsNullOrWhiteSpace(tTarget))
+                {
+                    blocks.Add(new TransclusionBlock(tTarget, tHeading));
+                    i++;
+                    continue;
+                }
             }
 
             // Standalone image: ![alt](src)
@@ -277,11 +294,25 @@ public static class MarkdownParser
         return blocks;
     }
 
-    public static IReadOnlyList<MarkdownInline> ParseInlines(string text)
+    public static IReadOnlyList<MarkdownInline> ParseInlines(string text) => ParseInlines(text, depth: 0);
+
+    private static List<MarkdownInline> ParseInlines(string text, int depth)
     {
         var result = new List<MarkdownInline>();
         if (string.IsNullOrEmpty(text))
             return result;
+
+        if (depth >= 6)
+        {
+            result.Add(new TextInline(text));
+            return result;
+        }
+
+        IReadOnlyList<MarkdownInline>? ParseNestedChildren(string inner)
+        {
+            var kids = ParseInlines(inner, depth + 1);
+            return kids.Count == 1 && kids[0] is TextInline ? null : kids;
+        }
 
         var plain = new StringBuilder();
         var i = 0;
@@ -305,6 +336,40 @@ public static class MarkdownParser
                     result.Add(new CodeInline(text[(i + 1)..end]));
                     i = end + 1;
                     continue;
+                }
+            }
+
+            // Inline Obsidian Transclusion ![[Note]] or ![[Note#Heading]]
+            if (i + 2 < text.Length && text[i] == '!' && text[i + 1] == '[' && text[i + 2] == '[')
+            {
+                var closeTr = text.IndexOf("]]", i + 3, StringComparison.Ordinal);
+                if (closeTr > i + 3)
+                {
+                    var (tTarget, tHeading) = SplitTransclusionTarget(text[(i + 3)..closeTr]);
+                    if (!string.IsNullOrWhiteSpace(tTarget))
+                    {
+                        FlushPlain();
+                        result.Add(new TransclusionInline(tTarget, tHeading));
+                        i = closeTr + 2;
+                        continue;
+                    }
+                }
+            }
+
+            // Inline image ![alt](src)
+            if (i + 1 < text.Length && text[i] == '!' && text[i + 1] == '[')
+            {
+                var closeBracket = text.IndexOf(']', i + 2);
+                if (closeBracket >= i + 2 && closeBracket + 1 < text.Length && text[closeBracket + 1] == '(')
+                {
+                    var closeParen = text.IndexOf(')', closeBracket + 2);
+                    if (closeParen > closeBracket + 2)
+                    {
+                        FlushPlain();
+                        result.Add(new ImageInline(text[(i + 2)..closeBracket], text[(closeBracket + 2)..closeParen].Trim()));
+                        i = closeParen + 1;
+                        continue;
+                    }
                 }
             }
 
@@ -362,7 +427,8 @@ public static class MarkdownParser
                 if (end > i + 2)
                 {
                     FlushPlain();
-                    result.Add(new HighlightInline(text[(i + 2)..end]));
+                    var inner = text[(i + 2)..end];
+                    result.Add(new HighlightInline(inner, ParseNestedChildren(inner)));
                     i = end + 2;
                     continue;
                 }
@@ -392,7 +458,8 @@ public static class MarkdownParser
                 if (end > i + 2)
                 {
                     FlushPlain();
-                    result.Add(new StrikethroughInline(text[(i + 2)..end]));
+                    var inner = text[(i + 2)..end];
+                    result.Add(new StrikethroughInline(inner, ParseNestedChildren(inner)));
                     i = end + 2;
                     continue;
                 }
@@ -431,21 +498,23 @@ public static class MarkdownParser
                 if (end > i + 3)
                 {
                     FlushPlain();
-                    result.Add(new BoldItalicInline(text[(i + 3)..end]));
+                    var inner = text[(i + 3)..end];
+                    result.Add(new BoldItalicInline(inner, ParseNestedChildren(inner)));
                     i = end + 3;
                     continue;
                 }
             }
 
-            // Bold **...** or __...__
+            // Bold **...** or __...__ (supports nested *italic* inside **bold *italic***!)
             if (i + 1 < text.Length && ((text[i] == '*' && text[i + 1] == '*') || (text[i] == '_' && text[i + 1] == '_')))
             {
                 var delim = text.Substring(i, 2);
-                var end = text.IndexOf(delim, i + 2, StringComparison.Ordinal);
+                var end = FindClosingDoubleDelimiter(text, i + 2, delim);
                 if (end > i + 2)
                 {
                     FlushPlain();
-                    result.Add(new BoldInline(text[(i + 2)..end]));
+                    var inner = text[(i + 2)..end];
+                    result.Add(new BoldInline(inner, ParseNestedChildren(inner)));
                     i = end + 2;
                     continue;
                 }
@@ -465,7 +534,8 @@ public static class MarkdownParser
                     if (end > i + 1 && (delim == '*' || end + 1 >= text.Length || !char.IsLetterOrDigit(text[end + 1])))
                     {
                         FlushPlain();
-                        result.Add(new ItalicInline(text[(i + 1)..end]));
+                        var inner = text[(i + 1)..end];
+                        result.Add(new ItalicInline(inner, ParseNestedChildren(inner)));
                         i = end + 1;
                         continue;
                     }
@@ -479,6 +549,20 @@ public static class MarkdownParser
         return result;
     }
 
+    private static int FindClosingDoubleDelimiter(string text, int startIndex, string delim)
+    {
+        var ch = delim[0];
+        var idx = text.IndexOf(delim, startIndex, StringComparison.Ordinal);
+        while (idx >= 0)
+        {
+            // Handle **bold *italic*** where three consecutive stars end inner * then outer **
+            if (idx + 2 < text.Length && text[idx + 2] == ch)
+                return idx + 1;
+            return idx;
+        }
+        return -1;
+    }
+
     public static string ToPlainText(IReadOnlyList<MarkdownInline> inlines)
     {
         var sb = new StringBuilder();
@@ -487,15 +571,17 @@ public static class MarkdownParser
             sb.Append(inline switch
             {
                 TextInline t => t.Text,
-                BoldInline b => b.Text,
-                ItalicInline it => it.Text,
-                BoldItalicInline bi => bi.Text,
-                StrikethroughInline st => st.Text,
+                BoldInline b => b.Children is { Count: > 0 } ? ToPlainText(b.Children) : b.Text,
+                ItalicInline it => it.Children is { Count: > 0 } ? ToPlainText(it.Children) : it.Text,
+                BoldItalicInline bi => bi.Children is { Count: > 0 } ? ToPlainText(bi.Children) : bi.Text,
+                StrikethroughInline st => st.Children is { Count: > 0 } ? ToPlainText(st.Children) : st.Text,
                 CodeInline c => c.Text,
                 LinkInline lk => lk.Text,
                 WikiLinkInline wl => wl.Display,
+                ImageInline img => img.AltText,
+                TransclusionInline tr => tr.Heading is not null ? $"{tr.Target}#{tr.Heading}" : tr.Target,
                 FootnoteRefInline fn => $"[{fn.Id}]",
-                HighlightInline hl => hl.Text,
+                HighlightInline hl => hl.Children is { Count: > 0 } ? ToPlainText(hl.Children) : hl.Text,
                 SuperscriptInline sup => sup.Text,
                 SubscriptInline sub => sub.Text,
                 MathInline m => m.Expression,
@@ -542,18 +628,126 @@ public static class MarkdownParser
         return count;
     }
 
-    private static bool TryParseCalloutKind(string firstLine, out string kind, out string remainder)
+    private static bool TryParseCalloutHeader(string firstLine, out string kind, out string? title, out bool isCollapsible, out bool defaultExpanded)
     {
         kind = string.Empty;
-        remainder = string.Empty;
+        title = null;
+        isCollapsible = false;
+        defaultExpanded = true;
         if (!firstLine.StartsWith("[!", StringComparison.Ordinal)) return false;
         var close = firstLine.IndexOf(']');
         if (close <= 2) return false;
         var rawKind = firstLine[2..close].Trim().ToUpperInvariant();
         if (rawKind is not ("NOTE" or "TIP" or "IMPORTANT" or "WARNING" or "CAUTION")) return false;
         kind = rawKind;
-        remainder = firstLine[(close + 1)..].Trim();
+        var rest = firstLine[(close + 1)..];
+        if (rest.StartsWith('-'))
+        {
+            isCollapsible = true;
+            defaultExpanded = false;
+            rest = rest[1..];
+        }
+        else if (rest.StartsWith('+'))
+        {
+            isCollapsible = true;
+            defaultExpanded = true;
+            rest = rest[1..];
+        }
+        var trimmedTitle = rest.Trim();
+        title = string.IsNullOrEmpty(trimmedTitle) ? null : trimmedTitle;
         return true;
+    }
+
+    private static (string Target, string? Heading) SplitTransclusionTarget(string raw)
+    {
+        var inner = raw.Trim();
+        var pipe = inner.IndexOf('|');
+        if (pipe >= 0) inner = inner[..pipe].Trim();
+        var hash = inner.IndexOf('#');
+        if (hash > 0)
+            return (inner[..hash].Trim(), inner[(hash + 1)..].Trim());
+        return (inner, null);
+    }
+
+    private static List<TableColumnAlignment> ParseTableAlignments(string separatorLine, int colCount)
+    {
+        var cells = SplitTableRow(separatorLine);
+        var list = new List<TableColumnAlignment>(colCount);
+        for (var c = 0; c < colCount; c++)
+        {
+            var token = c < cells.Count ? cells[c].Trim() : string.Empty;
+            var left = token.StartsWith(':');
+            var right = token.EndsWith(':');
+            if (left && right) list.Add(TableColumnAlignment.Center);
+            else if (right) list.Add(TableColumnAlignment.Right);
+            else list.Add(TableColumnAlignment.Left);
+        }
+        return list;
+    }
+
+    public static string? ResolveTransclusion(string target, string? heading, string? baseDirectory, ISet<string>? visitedPaths = null)
+    {
+        if (string.IsNullOrWhiteSpace(target) || string.IsNullOrWhiteSpace(baseDirectory) || !Directory.Exists(baseDirectory))
+            return null;
+
+        var cleanTarget = target.Trim();
+        string? matchedPath = null;
+        var direct = Path.Combine(baseDirectory, cleanTarget.EndsWith(".md", StringComparison.OrdinalIgnoreCase) ? cleanTarget : cleanTarget + ".md");
+        if (File.Exists(direct))
+        {
+            matchedPath = Path.GetFullPath(direct);
+        }
+        else
+        {
+            var wantedName = Path.GetFileNameWithoutExtension(cleanTarget);
+            foreach (var f in Directory.EnumerateFiles(baseDirectory, "*.md", SearchOption.AllDirectories).Take(400))
+            {
+                if (string.Equals(Path.GetFileNameWithoutExtension(f), wantedName, StringComparison.OrdinalIgnoreCase))
+                {
+                    matchedPath = Path.GetFullPath(f);
+                    break;
+                }
+            }
+        }
+
+        if (matchedPath is null) return null;
+        if (visitedPaths is not null && !visitedPaths.Add(matchedPath))
+            return null; // cycle guard
+
+        var content = File.ReadAllText(matchedPath);
+        if (string.IsNullOrWhiteSpace(heading))
+            return content;
+
+        var lines = content.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+        var sb = new StringBuilder();
+        var capturing = false;
+        var headingLevel = 0;
+        foreach (var line in lines)
+        {
+            var t = line.Trim();
+            if (IsHeadingLine(t))
+            {
+                var lvl = 0;
+                while (lvl < t.Length && lvl < 6 && t[lvl] == '#') lvl++;
+                var title = ToPlainText(ParseInlines(t[(lvl + 1)..].Trim()));
+                if (!capturing)
+                {
+                    if (string.Equals(title, heading.Trim(), StringComparison.OrdinalIgnoreCase))
+                    {
+                        capturing = true;
+                        headingLevel = lvl;
+                        sb.AppendLine(line);
+                    }
+                    continue;
+                }
+                else if (lvl <= headingLevel)
+                {
+                    break;
+                }
+            }
+            if (capturing) sb.AppendLine(line);
+        }
+        return sb.Length > 0 ? sb.ToString().TrimEnd() : content;
     }
 
     private static bool TryParseFootnoteDef(string trimmed, out string id, out string body)

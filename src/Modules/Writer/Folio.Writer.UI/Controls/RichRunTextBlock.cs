@@ -24,11 +24,19 @@ public sealed class RichRunTextBlock : TextBlock
     public static readonly StyledProperty<bool> IsDarkPaperProperty =
         AvaloniaProperty.Register<RichRunTextBlock, bool>(nameof(IsDarkPaper));
 
+    public static readonly StyledProperty<double> FirstLineIndentPixelsProperty =
+        AvaloniaProperty.Register<RichRunTextBlock, double>(nameof(FirstLineIndentPixels));
+
+    public static readonly StyledProperty<IReadOnlyList<double>?> TabStopsPtProperty =
+        AvaloniaProperty.Register<RichRunTextBlock, IReadOnlyList<double>?>(nameof(TabStopsPt));
+
     static RichRunTextBlock()
     {
         RunsProperty.Changed.AddClassHandler<RichRunTextBlock>((tb, _) => tb.Rebuild());
         RenderVersionProperty.Changed.AddClassHandler<RichRunTextBlock>((tb, _) => tb.Rebuild());
         IsDarkPaperProperty.Changed.AddClassHandler<RichRunTextBlock>((tb, _) => tb.Rebuild());
+        FirstLineIndentPixelsProperty.Changed.AddClassHandler<RichRunTextBlock>((tb, _) => tb.Rebuild());
+        TabStopsPtProperty.Changed.AddClassHandler<RichRunTextBlock>((tb, _) => tb.Rebuild());
     }
 
     public RichRunTextBlock()
@@ -70,15 +78,39 @@ public sealed class RichRunTextBlock : TextBlock
         set => SetValue(RenderVersionProperty, value);
     }
 
+    public double FirstLineIndentPixels
+    {
+        get => GetValue(FirstLineIndentPixelsProperty);
+        set => SetValue(FirstLineIndentPixelsProperty, value);
+    }
+
+    public IReadOnlyList<double>? TabStopsPt
+    {
+        get => GetValue(TabStopsPtProperty);
+        set => SetValue(TabStopsPtProperty, value);
+    }
+
     private void Rebuild()
     {
         Inlines?.Clear();
         if (Runs is not { Count: > 0 } runs || Inlines is null)
             return;
 
+        if (FirstLineIndentPixels > 0.5)
+        {
+            Inlines.Add(new InlineUIContainer
+            {
+                Child = new Border { Width = FirstLineIndentPixels, Height = 1, Background = Brushes.Transparent }
+            });
+        }
+
+        var stops = TabStopsPt is { Count: > 0 } ? TabStopsPt.OrderBy(t => t).ToList() : null;
+        var colPt = FirstLineIndentPixels * (72.0 / 96.0);
+
         foreach (var r in runs)
         {
-            var span = new Run(r.Text)
+            var expandedText = ExpandTabs(r.Text, stops, ref colPt);
+            var span = new Run(expandedText)
             {
                 FontWeight = r.Bold ? FontWeight.Bold : FontWeight.Normal,
                 FontStyle = r.Italic ? FontStyle.Italic : FontStyle.Normal
@@ -136,5 +168,34 @@ public sealed class RichRunTextBlock : TextBlock
 
             Inlines.Add(span);
         }
+    }
+
+    private static string ExpandTabs(string text, List<double>? stops, ref double colPt)
+    {
+        if (string.IsNullOrEmpty(text)) return string.Empty;
+        if (!text.Contains('\t'))
+        {
+            colPt += text.Length * 5.2;
+            return text;
+        }
+        var sb = new System.Text.StringBuilder(text.Length + 12);
+        foreach (var ch in text)
+        {
+            if (ch == '\t')
+            {
+                var curCol = colPt;
+                var nextStop = stops?.FirstOrDefault(st => st > curCol + 4) ?? (Math.Floor(curCol / 36.0) + 1) * 36.0;
+                if (nextStop <= curCol) nextStop = curCol + 36.0;
+                var spaces = Math.Clamp((int)Math.Round((nextStop - curCol) / 4.2), 2, 24);
+                sb.Append(' ', spaces);
+                colPt = nextStop;
+            }
+            else
+            {
+                sb.Append(ch);
+                colPt = ch == '\n' ? 0 : colPt + 5.2;
+            }
+        }
+        return sb.ToString();
     }
 }

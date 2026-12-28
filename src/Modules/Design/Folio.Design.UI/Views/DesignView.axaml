@@ -51,9 +51,11 @@
             <Button Classes="toolbar" Classes.active="{Binding IsToolText}" Command="{Binding SetToolCommand}" CommandParameter="Text" Padding="6,4" ToolTip.Tip="Text (T)">
               <uiControls:FolioIcon Data="{StaticResource IconType}" Size="13" />
             </Button>
-            <Button Classes="toolbar" Classes.active="{Binding IsToolPencil}" Command="{Binding SetToolCommand}" CommandParameter="Pencil" Padding="6,4" ToolTip.Tip="Freehand Vector Path (P)">
+            <Button Classes="toolbar" Classes.active="{Binding IsToolPen}" Command="{Binding SetToolCommand}" CommandParameter="Pen" Padding="6,4" FontSize="11" Content="Pen" ToolTip.Tip="Bézier Vector Pen Tool (P) · Enter to finish" />
+            <Button Classes="toolbar" Classes.active="{Binding IsToolPencil}" Command="{Binding SetToolCommand}" CommandParameter="Pencil" Padding="6,4" ToolTip.Tip="Freehand Pencil (B)">
               <uiControls:FolioIcon Data="{StaticResource IconPen}" Size="13" />
             </Button>
+            <Button Classes="toolbar" Classes.active="{Binding IsToolEyedropper}" Command="{Binding SetToolCommand}" CommandParameter="Eyedropper" Padding="6,4" FontSize="11" Content="Pick" ToolTip.Tip="Eyedropper Color Picker (I)" />
             <Button Classes="toolbar" Classes.active="{Binding IsToolSticky}" Command="{Binding SetToolCommand}" CommandParameter="Sticky" Padding="6,4" FontSize="11" Content="Note" ToolTip.Tip="Sticky Note (S)" />
             <Button Classes="toolbar" Classes.active="{Binding IsToolComment}" Command="{Binding SetToolCommand}" CommandParameter="Comment" Padding="6,4" FontSize="11" Content="Pin" ToolTip.Tip="Pin Review Comment (M)" />
             <Button Classes="toolbar" Command="{Binding InsertImageCommand}" Padding="6,4" ToolTip.Tip="Embed Image">
@@ -97,6 +99,13 @@
                   <MenuItem Header="Align Bottom" Command="{Binding AlignSelectedCommand}" CommandParameter="Bottom" />
                   <MenuItem Header="Distribute Horizontally (Equal Gap)" Command="{Binding AlignSelectedCommand}" CommandParameter="DistributeH" />
                   <MenuItem Header="Distribute Vertically (Equal Gap)" Command="{Binding AlignSelectedCommand}" CommandParameter="DistributeV" />
+                  <Separator />
+                  <MenuItem Header="Boolean Union (Combine)" Command="{Binding BooleanOpCommand}" CommandParameter="Union" />
+                  <MenuItem Header="Boolean Subtract (Difference)" Command="{Binding BooleanOpCommand}" CommandParameter="Subtract" />
+                  <MenuItem Header="Boolean Intersect" Command="{Binding BooleanOpCommand}" CommandParameter="Intersect" />
+                  <MenuItem Header="Boolean Exclude (XOR)" Command="{Binding BooleanOpCommand}" CommandParameter="Exclude" />
+                  <Separator />
+                  <MenuItem Header="Clear Page Ruler Guides" Command="{Binding ClearPageGuidesCommand}" />
                 </MenuFlyout>
               </Button.Flyout>
             </Button>
@@ -104,6 +113,7 @@
 
           <!-- Right: Grid, Snap, Zoom, Export -->
           <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+            <ToggleButton Classes="toolbar" IsChecked="{Binding ShowRulers}" Padding="6,3" FontSize="11" Content="Rulers" ToolTip.Tip="Toggle Rulers &amp; Draggable Guides (drag from rulers)" />
             <ToggleButton Classes="toolbar" IsChecked="{Binding ShowGrid}" Padding="6,3" FontSize="11" Content="Grid" ToolTip.Tip="Toggle 16px Dot Grid" />
             <ToggleButton Classes="toolbar" IsChecked="{Binding SnapToGrid}" Padding="6,3" FontSize="11" Content="Snap" ToolTip.Tip="Snap to 16px Grid &amp; Smart Guides" />
             <Button Classes="toolbar" Command="{Binding ZoomOutCommand}" Width="24" Padding="0" Content="−" />
@@ -394,7 +404,19 @@
                         <NumericUpDown Value="{Binding SelLayoutPadding}" Minimum="0" Maximum="80" FormatString="0" ShowButtonSpinner="False" FontSize="11.5" LostFocus="OnInspectorFieldCommit" />
                       </StackPanel>
                     </UniformGrid>
+                    <CheckBox IsChecked="{Binding SelClipContent}" Content="Clip Content to Frame" FontSize="11" />
                     <Button Classes="toolbar" Command="{Binding ApplyAutoLayoutNowCommand}" Content="Reflow Frame Children" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" FontSize="11.5" />
+                  </StackPanel>
+
+                  <!-- Boolean Vector Ops (when 2+ shapes selected) -->
+                  <StackPanel IsVisible="{Binding IsMultiSelected}" Spacing="4">
+                    <TextBlock Text="BOOLEAN VECTOR OPS" FontSize="10" FontWeight="SemiBold" LetterSpacing="0.8" Foreground="{DynamicResource FolioAccentBrush}" />
+                    <UniformGrid Columns="4" Margin="-2,0">
+                      <Button Margin="2" Classes="toolbar" Command="{Binding BooleanOpCommand}" CommandParameter="Union" Content="Union" FontSize="10" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                      <Button Margin="2" Classes="toolbar" Command="{Binding BooleanOpCommand}" CommandParameter="Subtract" Content="Sub" FontSize="10" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                      <Button Margin="2" Classes="toolbar" Command="{Binding BooleanOpCommand}" CommandParameter="Intersect" Content="Inter" FontSize="10" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                      <Button Margin="2" Classes="toolbar" Command="{Binding BooleanOpCommand}" CommandParameter="Exclude" Content="XOR" FontSize="10" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                    </UniformGrid>
                   </StackPanel>
 
                   <!-- Connector Options (when Connector selected) -->
@@ -413,31 +435,38 @@
                     </UniformGrid>
                   </StackPanel>
 
-                  <!-- Fill & Gradient & Angle -->
+                  <!-- Fill, Gradient & Visual Color Tokens -->
                   <StackPanel Spacing="6">
-                    <TextBlock Text="FILL &amp; GRADIENT" FontSize="10" FontWeight="SemiBold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
-                    <UniformGrid Columns="6" Margin="-2,0">
-                      <Button Margin="2" Height="22" Padding="0" CornerRadius="4" Background="#1E293B" Command="{Binding ApplyFillSwatchCommand}" CommandParameter="#1E293B" />
-                      <Button Margin="2" Height="22" Padding="0" CornerRadius="4" Background="#134E4A" Command="{Binding ApplyFillSwatchCommand}" CommandParameter="#134E4A" />
-                      <Button Margin="2" Height="22" Padding="0" CornerRadius="4" Background="#172554" Command="{Binding ApplyFillSwatchCommand}" CommandParameter="#172554" />
-                      <Button Margin="2" Height="22" Padding="0" CornerRadius="4" Background="#2E1065" Command="{Binding ApplyFillSwatchCommand}" CommandParameter="#2E1065" />
-                      <Button Margin="2" Height="22" Padding="0" CornerRadius="4" Background="#422006" Command="{Binding ApplyFillSwatchCommand}" CommandParameter="#422006" />
-                      <Button Margin="2" Height="22" Padding="0" CornerRadius="4" Background="#FEF08A" Command="{Binding ApplyFillSwatchCommand}" CommandParameter="#FEF08A" />
-                      <Button Margin="2" Height="22" Padding="0" CornerRadius="4" Background="#4F8CFF" Command="{Binding ApplyFillSwatchCommand}" CommandParameter="#4F8CFF" />
-                      <Button Margin="2" Height="22" Padding="0" CornerRadius="4" Background="#2DD4BF" Command="{Binding ApplyFillSwatchCommand}" CommandParameter="#2DD4BF" />
-                      <Button Margin="2" Height="22" Padding="0" CornerRadius="4" Background="#A78BFA" Command="{Binding ApplyFillSwatchCommand}" CommandParameter="#A78BFA" />
-                      <Button Margin="2" Height="22" Padding="0" CornerRadius="4" Background="#F472B6" Command="{Binding ApplyFillSwatchCommand}" CommandParameter="#F472B6" />
-                      <Button Margin="2" Height="22" Padding="0" CornerRadius="4" Background="#34D399" Command="{Binding ApplyFillSwatchCommand}" CommandParameter="#34D399" />
-                      <Button Margin="2" Height="22" Padding="0" CornerRadius="4" Background="#FFFFFF" Command="{Binding ApplyFillSwatchCommand}" CommandParameter="#FFFFFF" />
-                    </UniformGrid>
-                    <Grid ColumnDefinitions="*,*,54" ColumnSpacing="4">
+                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
+                      <TextBlock Grid.Column="0" Text="COLOR TOKENS &amp; FILL" FontSize="10" FontWeight="SemiBold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" VerticalAlignment="Center" />
+                      <Button Grid.Column="1" Classes="toolbar" Command="{Binding AddColorTokenCommand}" Padding="5,1" FontSize="10" Content="+ Token" ToolTip.Tip="Save current Fill hex to Document Color Tokens" />
+                      <Button Grid.Column="2" Classes="toolbar" Command="{Binding SetToolCommand}" CommandParameter="Eyedropper" Padding="5,1" FontSize="10" Content="Pick" ToolTip.Tip="Eyedropper (I)" />
+                    </Grid>
+                    <ItemsControl ItemsSource="{Binding ColorTokens}">
+                      <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                          <WrapPanel Orientation="Horizontal" />
+                        </ItemsPanelTemplate>
+                      </ItemsControl.ItemsPanel>
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="x:String">
+                          <Button Margin="2" Width="22" Height="22" Padding="0" CornerRadius="4"
+                                  Background="{Binding}" BorderBrush="#44FFFFFF" BorderThickness="1"
+                                  Click="OnColorTokenClicked" Tag="{Binding}" ToolTip.Tip="{Binding}" />
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <Grid ColumnDefinitions="*,*" ColumnSpacing="4">
                       <TextBox Grid.Column="0" Classes="compact" Text="{Binding SelFillHex}" Watermark="Fill #Hex" LostFocus="OnInspectorFieldCommit" />
                       <TextBox Grid.Column="1" Classes="compact" Text="{Binding SelGradientEndHex}" Watermark="Grad #Hex" LostFocus="OnInspectorFieldCommit" />
-                      <NumericUpDown Grid.Column="2" Value="{Binding SelGradientAngle}" Minimum="0" Maximum="360" FormatString="0°" ShowButtonSpinner="False" FontSize="11" LostFocus="OnInspectorFieldCommit" />
+                    </Grid>
+                    <Grid ColumnDefinitions="*,64" ColumnSpacing="4">
+                      <ComboBox Grid.Column="0" ItemsSource="{x:Static vm:DesignViewModel.GradientKindOptions}" SelectedItem="{Binding SelGradientKind}" HorizontalAlignment="Stretch" FontSize="11" />
+                      <NumericUpDown Grid.Column="1" Value="{Binding SelGradientAngle}" Minimum="0" Maximum="360" FormatString="0°" ShowButtonSpinner="False" FontSize="11" LostFocus="OnInspectorFieldCommit" />
                     </Grid>
                   </StackPanel>
 
-                  <!-- Stroke & Shadow -->
+                  <!-- Stroke & Blurred Drop Shadow -->
                   <StackPanel Spacing="6">
                     <TextBlock Text="STROKE &amp; EFFECTS" FontSize="10" FontWeight="SemiBold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
                     <UniformGrid Columns="2" Margin="-2,0">
@@ -445,7 +474,15 @@
                       <NumericUpDown Margin="2" Value="{Binding SelStrokeWidth}" Minimum="0" Maximum="16" Increment="0.5" FormatString="0.#" ShowButtonSpinner="False" FontSize="11.5" LostFocus="OnInspectorFieldCommit" />
                     </UniformGrid>
                     <ComboBox ItemsSource="{x:Static vm:DesignViewModel.DashOptions}" SelectedItem="{Binding SelStrokeDash}" HorizontalAlignment="Stretch" FontSize="11.5" />
-                    <CheckBox IsChecked="{Binding SelHasShadow}" Content="Drop Shadow" FontSize="11.5" />
+                    <CheckBox IsChecked="{Binding SelHasShadow}" Content="Blurred Drop Shadow" FontSize="11.5" />
+                    <StackPanel IsVisible="{Binding SelHasShadow}" Spacing="4">
+                      <Grid ColumnDefinitions="*,56,56,56" ColumnSpacing="3">
+                        <TextBox Grid.Column="0" Classes="compact" Text="{Binding SelShadowColorHex}" Watermark="#55000000" FontSize="10.5" LostFocus="OnInspectorFieldCommit" />
+                        <NumericUpDown Grid.Column="1" Value="{Binding SelShadowBlur}" Minimum="0" Maximum="64" FormatString="0" ShowButtonSpinner="False" FontSize="10.5" ToolTip.Tip="Blur px" LostFocus="OnInspectorFieldCommit" />
+                        <NumericUpDown Grid.Column="2" Value="{Binding SelShadowOffsetX}" Minimum="-64" Maximum="64" FormatString="0" ShowButtonSpinner="False" FontSize="10.5" ToolTip.Tip="Offset X" LostFocus="OnInspectorFieldCommit" />
+                        <NumericUpDown Grid.Column="3" Value="{Binding SelShadowOffsetY}" Minimum="-64" Maximum="64" FormatString="0" ShowButtonSpinner="False" FontSize="10.5" ToolTip.Tip="Offset Y" LostFocus="OnInspectorFieldCommit" />
+                      </Grid>
+                    </StackPanel>
                     <StackPanel Spacing="2">
                       <TextBlock Text="Opacity %" FontSize="10" Foreground="{DynamicResource FolioTextMuted}" />
                       <Slider Minimum="10" Maximum="100" Value="{Binding SelOpacity}" />

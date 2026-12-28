@@ -110,6 +110,8 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
     [NotifyPropertyChangedFor(nameof(IsRedactTool))]
     [NotifyPropertyChangedFor(nameof(IsTextSelectTool))]
     [NotifyPropertyChangedFor(nameof(IsMeasureTool))]
+    [NotifyPropertyChangedFor(nameof(IsStickyNoteTool))]
+    [NotifyPropertyChangedFor(nameof(IsFormFieldTool))]
     private PdfEditTool _activeTool = PdfEditTool.Select;
 
     [ObservableProperty]
@@ -260,6 +262,32 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
     [ObservableProperty]
     private string _preflightSummary = string.Empty;
 
+    [ObservableProperty]
+    private bool _isPasswordPromptOpen;
+
+    [ObservableProperty]
+    private string _unlockPasswordInput = string.Empty;
+
+    [ObservableProperty]
+    private string _unlockErrorText = string.Empty;
+
+    [ObservableProperty]
+    private bool _isPageOrganizerOpen;
+
+    [ObservableProperty]
+    private string _newFormFieldKind = "Text";
+
+    [ObservableProperty]
+    private string _newFormFieldName = "Applicant.FullName";
+
+    [ObservableProperty]
+    private string _newFormFieldOptions = "Option A, Option B, Option C";
+
+    [ObservableProperty]
+    private string _stickyReplyInput = string.Empty;
+
+    public static IReadOnlyList<string> FormFieldKindOptions { get; } = ["Text", "CheckBox", "RadioGroup", "Dropdown", "Signature"];
+
     public ObservableCollection<PdfPreflightCheck> PreflightChecks { get; } = [];
 
     public PdfViewerViewModel(
@@ -270,6 +298,7 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
         _session = session;
         _fileDialogService = fileDialogService;
         _openFileInShell = openFileInShell;
+        _isPasswordPromptOpen = session.IsLocked;
 
         _session.PagesChanged += OnSessionPagesChanged;
         _session.AnnotationsChanged += OnSessionAnnotationsChanged;
@@ -346,6 +375,8 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
     public bool IsRedactTool => ActiveTool == PdfEditTool.Redact;
     public bool IsTextSelectTool => ActiveTool == PdfEditTool.TextSelect;
     public bool IsMeasureTool => ActiveTool == PdfEditTool.Measure;
+    public bool IsStickyNoteTool => ActiveTool == PdfEditTool.StickyNote;
+    public bool IsFormFieldTool => ActiveTool == PdfEditTool.FormField;
     public string SelectedTextFull => _selectedTextResult?.Text ?? string.Empty;
 
     public string ZoomLabel => string.Create(CultureInfo.InvariantCulture, $"{Math.Round(ZoomFactor * 100):0}%");
@@ -1396,6 +1427,7 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
                 var (kind, detail) = ann switch
                 {
                     TextAnnotation t => ("Note", t.Text),
+                    StickyNoteAnnotation sn => (sn.IsResolved ? "Sticky ✓" : "Sticky", $"{sn.Text} ({sn.Replies?.Count ?? 0} replies)"),
                     HighlightAnnotation => ("Highlight", "Highlighted region"),
                     RedactionAnnotation => ("Redaction", "Pending permanent burn"),
                     StampAnnotation s => ("Stamp", s.Label),
@@ -1573,11 +1605,123 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
             else
                 page.CancelPendingRender();
 
-            if (IsThumbnailRailVisible && i >= first - thumbRadius && i <= last + thumbRadius)
+            if ((IsThumbnailRailVisible && i >= first - thumbRadius && i <= last + thumbRadius) || IsPageOrganizerOpen)
                 page.EnsureThumbnail();
         }
 
         UpdateTelemetry();
+    }
+
+    [RelayCommand]
+    public async Task UnlockPdfAsync()
+    {
+        if (string.IsNullOrEmpty(UnlockPasswordInput))
+        {
+            UnlockErrorText = "Please enter the document password.";
+            return;
+        }
+        UnlockErrorText = string.Empty;
+        var ok = await _session.UnlockAsync(UnlockPasswordInput);
+        if (ok)
+        {
+            IsPasswordPromptOpen = false;
+            UnlockPasswordInput = string.Empty;
+            TelemetryText = $"Unlocked {_session.Title} ({_session.PageCount} pages)";
+        }
+        else
+        {
+            UnlockErrorText = "Incorrect password. Please try again.";
+        }
+    }
+
+    [RelayCommand]
+    public void TogglePageOrganizer()
+    {
+        IsPageOrganizerOpen = !IsPageOrganizerOpen;
+        if (IsPageOrganizerOpen)
+            ScheduleVisibleRenders(forceCurrentViewport: true);
+    }
+
+    public void OrganizerRotatePage(PdfPageViewModel page, int delta) => _session.RotatePage(page.LogicalIndex, delta);
+    public void OrganizerDuplicatePage(PdfPageViewModel page) => _session.DuplicatePage(page.LogicalIndex);
+    public void OrganizerDeletePage(PdfPageViewModel page) => _session.DeletePage(page.LogicalIndex);
+    public void OrganizerMovePage(PdfPageViewModel page, int delta)
+    {
+        var target = Math.Clamp(page.LogicalIndex + delta, 0, Pages.Count - 1);
+        if (target != page.LogicalIndex)
+            _session.ReorderPage(page.LogicalIndex, target);
+    }
+
+    public void ReplyToSelectedStickyNote()
+    {
+        if (_selectedAnnotationPageId is null || _selectedAnnotation is not StickyNoteAnnotation sn || string.IsNullOrWhiteSpace(StickyReplyInput))
+            return;
+        _session.AddStickyNoteReply(_selectedAnnotationPageId, sn.Id, StickyReplyInput);
+        StickyReplyInput = string.Empty;
+        TelemetryText = "Added reply to sticky note thread";
+    }
+
+    public void ToggleStickyNoteResolved(PdfAnnotationSummaryItem item)
+    {
+        if (item.Annotation is StickyNoteAnnotation sn)
+            _session.ToggleStickyNoteResolved(item.PageId, sn.Id);
+    }
+
+    public async Task OnFormFieldDrawnAsync(string pageId, NormalizedRect rect)
+    {
+        if (!File.Exists(_session.Model.FilePath)) return;
+        var pageIdx = _session.Model.Pages.FindIndex(p => string.Equals(p.Id, pageId, StringComparison.Ordinal));
+        if (pageIdx < 0) return;
+
+        var kind = Enum.TryParse<PdfFormFieldKind>(NewFormFieldKind, true, out var parsed) ? parsed : PdfFormFieldKind.Text;
+        var name = string.IsNullOrWhiteSpace(NewFormFieldName) ? $"{kind}_{pageIdx + 1}" : NewFormFieldName.Trim();
+        var opts = (NewFormFieldOptions ?? string.Empty)
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .ToList();
+
+        var baseName = Path.GetFileNameWithoutExtension(_session.Title);
+        var dest = await _fileDialogService.ShowSaveFileAsync($"{baseName}_form.pdf", ".pdf");
+        if (string.IsNullOrWhiteSpace(dest)) return;
+
+        await Task.Run(() => PdfProTools.AddInteractiveFormFields(
+            _session.Model.FilePath,
+            dest,
+            [new PdfNewFormFieldSpec(pageIdx, name, kind == PdfFormFieldKind.CheckBox, rect, string.Empty, kind, opts)],
+            _session.Model.OpenPassword));
+
+        ActiveTool = PdfEditTool.Select;
+        TelemetryText = $"Placed {kind} field '{name}' → {Path.GetFileName(dest)}";
+        if (_openFileInShell is not null) await _openFileInShell(dest);
+    }
+
+    [RelayCommand]
+    public async Task CompressWithPresetAsync(string? presetName)
+    {
+        if (!File.Exists(_session.Model.FilePath)) return;
+        var preset = Enum.TryParse<PdfCompressionPreset>(presetName, true, out var p) ? p : PdfCompressionPreset.Ebook150;
+        var baseName = Path.GetFileNameWithoutExtension(_session.Title);
+        var dest = await _fileDialogService.ShowSaveFileAsync($"{baseName}_{preset}.pdf", ".pdf");
+        if (string.IsNullOrWhiteSpace(dest)) return;
+
+        TelemetryText = $"Compressing ({preset})…";
+        var res = await _session.CompressToAsync(dest, preset);
+        var savedPct = res.BeforeBytes > 0 ? Math.Max(0, (1.0 - res.AfterBytes / (double)res.BeforeBytes) * 100.0) : 0;
+        TelemetryText = string.Create(CultureInfo.InvariantCulture, $"Compressed ({preset}): {FormatBytes(res.BeforeBytes)} → {FormatBytes(res.AfterBytes)} (-{savedPct:0}%, {res.ImagesRecompressed} images)");
+        if (_openFileInShell is not null) await _openFileInShell(dest);
+    }
+
+    [RelayCommand]
+    public async Task RunOfflineOcrAsync()
+    {
+        if (!File.Exists(_session.Model.FilePath)) return;
+        var baseName = Path.GetFileNameWithoutExtension(_session.Title);
+        var dest = await _fileDialogService.ShowSaveFileAsync($"{baseName}_searchable_ocr.pdf", ".pdf");
+        if (string.IsNullOrWhiteSpace(dest)) return;
+
+        TelemetryText = "Running offline OCR & embedding searchable text layer…";
+        var res = await _session.RunOfflineOcrAsync(dest);
+        TelemetryText = string.Create(CultureInfo.InvariantCulture, $"Offline OCR complete: {res.TotalWordsRecognized} word(s) across {res.PagesProcessed} page(s)");
+        if (_openFileInShell is not null) await _openFileInShell(dest);
     }
 
     private void SetCurrentPage(int oneBasedPage)
@@ -1709,6 +1853,10 @@ public sealed partial class PdfViewerViewModel : ObservableObject, ISessionComma
         new("pdf.batch", "PDF: Offline Batch Folder Pipeline...", "PDF", null, _ => { OpenBatchPanel(); return Task.CompletedTask; }),
         new("pdf.trimMargins", "PDF: Trim / Reset Current Page Margins", "PDF", null, _ => { TrimPageMargins(); return Task.CompletedTask; }),
         new("pdf.optimize", "PDF: Optimize & Compress Copy...", "PDF", null, _ => OptimizePdfAsync()),
+        new("pdf.compressScreen", "PDF: Compress for Screen (72 DPI)...", "PDF", null, _ => CompressWithPresetAsync("Screen72")),
+        new("pdf.compressEbook", "PDF: Compress for Ebook (150 DPI)...", "PDF", null, _ => CompressWithPresetAsync("Ebook150")),
+        new("pdf.offlineOcr", "PDF: Offline OCR — Make Searchable PDF...", "PDF", null, _ => RunOfflineOcrAsync()),
+        new("pdf.organizer", "PDF: Toggle Page Organizer Grid", "PDF", null, _ => { TogglePageOrganizer(); return Task.CompletedTask; }),
         new("pdf.preflight", "PDF: Run Preflight & Compliance Audit", "PDF", null, _ => { RunPreflightAudit(); return Task.CompletedTask; }),
         new("pdf.piiEmails", "PDF: Auto-Redact All Emails (PII)", "PDF", null, _ => AutoRedactPiiAsync("Emails")),
         new("pdf.piiSsn", "PDF: Auto-Redact All SSNs / IDs (PII)", "PDF", null, _ => AutoRedactPiiAsync("SSNs / IDs")),

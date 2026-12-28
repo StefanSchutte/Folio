@@ -8,7 +8,11 @@ public enum ArchiveKind
     Tar,
     TarGz,
     Gzip,
-    Vault
+    Vault,
+    SevenZip,
+    Rar,
+    Zstd,
+    TarZstd
 }
 
 public enum ExtractConflictPolicy

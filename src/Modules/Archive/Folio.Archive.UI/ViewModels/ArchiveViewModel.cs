@@ -14,6 +14,11 @@ using Folio.UI.Abstractions;
 namespace Folio.Archive.UI.ViewModels;
 
 public sealed record BreadcrumbSegment(string Label, string FolderPath);
+public sealed record ArchiveFolderTreeNode(string Name, string FolderPath, int Depth, int FileCount, bool IsSelected)
+{
+    public Avalonia.Thickness IndentPadding => new(8 + Depth * 12, 4, 8, 4);
+    public string DisplayLabel => string.Create(CultureInfo.InvariantCulture, $"{Name} ({FileCount})");
+}
 
 public sealed partial class ArchiveViewModel : ObservableObject, ISessionCommandContributor, IDisposable
 {
@@ -67,6 +72,21 @@ public sealed partial class ArchiveViewModel : ObservableObject, ISessionCommand
     private bool _isPreviewOpen = true;
 
     [ObservableProperty]
+    private bool _isTreeVisible = true;
+
+    [ObservableProperty]
+    private bool _isFlatView;
+
+    [ObservableProperty]
+    private bool _isHexPreview;
+
+    [ObservableProperty]
+    private string _zipPasswordInput = string.Empty;
+
+    [ObservableProperty]
+    private bool _showZipPasswordBanner;
+
+    [ObservableProperty]
     private string _previewTitle = "Quick Preview";
 
     [ObservableProperty]
@@ -109,11 +129,17 @@ public sealed partial class ArchiveViewModel : ObservableObject, ISessionCommand
             PreviewTitle = _session.Title;
             PreviewText = "This archive is encrypted with AES-256-GCM.\nOpen Tools → Enter Vault Passphrase → Click Decrypt to restore and open the archive.";
         }
+        else if (_session.IsPasswordProtectedZip)
+        {
+            ShowZipPasswordBanner = true;
+            StatusNote = "Password-protected ZIP (WinZip AES-256 / ZipCrypto) — enter password to unlock previews & extraction.";
+        }
         RefreshView();
     }
 
     public ObservableCollection<ArchiveEntryInfo> VisibleEntries { get; } = [];
     public ObservableCollection<BreadcrumbSegment> Breadcrumbs { get; } = [];
+    public ObservableCollection<ArchiveFolderTreeNode> FolderTreeNodes { get; } = [];
     public bool CanModify => _session.CanModify;
     public bool CanGoUp => !string.IsNullOrEmpty(CurrentFolder);
     public bool HasSelection => SelectedEntry is not null || _selectedEntries.Count > 0;
@@ -171,6 +197,74 @@ public sealed partial class ArchiveViewModel : ObservableObject, ISessionCommand
 
     [RelayCommand]
     private void TogglePreview() => IsPreviewOpen = !IsPreviewOpen;
+
+    [RelayCommand]
+    private void ToggleTree() => IsTreeVisible = !IsTreeVisible;
+
+    [RelayCommand]
+    private void ToggleFlatView()
+    {
+        IsFlatView = !IsFlatView;
+        RefreshView();
+    }
+
+    [RelayCommand]
+    private void ToggleHexPreview()
+    {
+        IsHexPreview = !IsHexPreview;
+        if (IsPreviewOpen) _ = LoadInlinePreviewAsync(SelectedEntry);
+    }
+
+    [RelayCommand]
+    public void UnlockEncryptedZip()
+    {
+        if (string.IsNullOrEmpty(ZipPasswordInput)) return;
+        _session.ZipPassword = ZipPasswordInput;
+        var firstFile = _session.Entries.FirstOrDefault(e => !e.IsDirectory);
+        if (firstFile is not null)
+        {
+            try
+            {
+                _ = EncryptedZipCodec.ReadEntryBytes(_session.FilePath, firstFile.FullName, ZipPasswordInput);
+                ShowZipPasswordBanner = false;
+                StatusNote = "Unlocked password-protected ZIP — ready to preview and extract!";
+                if (IsPreviewOpen) _ = LoadInlinePreviewAsync(SelectedEntry);
+            }
+            catch (Exception ex)
+            {
+                StatusNote = $"Unlock failed: {ex.Message}";
+            }
+        }
+        else
+        {
+            ShowZipPasswordBanner = false;
+        }
+    }
+
+    [RelayCommand]
+    public async Task CreateEncryptedAesZipAsync()
+    {
+        if (string.IsNullOrWhiteSpace(VaultPassword))
+        {
+            StatusNote = "Enter a passphrase in Tools first to create a WinZip AES-256 encrypted ZIP.";
+            return;
+        }
+        var baseName = Path.GetFileNameWithoutExtension(_session.Title) + "_aes256.zip";
+        var dest = await _fileDialogService.ShowSaveFileAsync(baseName, ".zip");
+        if (string.IsNullOrWhiteSpace(dest)) return;
+        try
+        {
+            StatusNote = $"Encrypting to WinZip AES-256 ZIP: {Path.GetFileName(dest)}...";
+            await Task.Run(() => EncryptedZipCodec.CreateEncryptedZipFromExistingZip(_session.FilePath, dest, VaultPassword, useAes256: true));
+            StatusNote = $"Created WinZip AES-256 encrypted ZIP: {Path.GetFileName(dest)}";
+            if (_openFileInShell is not null)
+                await _openFileInShell(dest);
+        }
+        catch (Exception ex)
+        {
+            StatusNote = $"AES ZIP creation failed: {ex.Message}";
+        }
+    }
 
     [RelayCommand]
     public async Task ComputeChecksumAsync()
@@ -242,9 +336,9 @@ public sealed partial class ArchiveViewModel : ObservableObject, ISessionCommand
             }
 
             ClearImage();
-            if (Array.IndexOf(bytes, (byte)0) >= 0)
+            if (IsHexPreview || Array.IndexOf(bytes, (byte)0) >= 0)
             {
-                PreviewText = $"Binary file ({entry.TypeLabel}, {entry.SizeLabel}).\nDouble-click to open in Folio or click Extract File.";
+                PreviewText = $"HEX PREVIEW ({entry.TypeLabel}, {entry.SizeLabel})\n\n" + ExtendedArchiveFormats.FormatHexDump(bytes, 4096);
                 return;
             }
 
@@ -574,6 +668,12 @@ public sealed partial class ArchiveViewModel : ObservableObject, ISessionCommand
                 e.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
                 e.FullName.Contains(query, StringComparison.OrdinalIgnoreCase));
         }
+        else if (IsFlatView)
+        {
+            items = _session.Entries
+                .Where(e => !e.IsDirectory)
+                .Select(e => e with { Name = e.FullName });
+        }
         else
         {
             items = _session.Entries.Where(e =>
@@ -583,6 +683,17 @@ public sealed partial class ArchiveViewModel : ObservableObject, ISessionCommand
                 var parent = parentSlash < 0 ? string.Empty : trimmed[..(parentSlash + 1)];
                 return string.Equals(parent, prefix, StringComparison.Ordinal);
             });
+        }
+
+        // Rebuild Folder Tree Sidebar
+        FolderTreeNodes.Clear();
+        var totalFiles = _session.Entries.Count(e => !e.IsDirectory);
+        FolderTreeNodes.Add(new ArchiveFolderTreeNode(_session.Title, string.Empty, 0, totalFiles, string.IsNullOrEmpty(prefix)));
+        foreach (var dirEntry in _session.Entries.Where(e => e.IsDirectory).OrderBy(e => e.FullName, StringComparer.OrdinalIgnoreCase))
+        {
+            var depth = dirEntry.FullName.TrimEnd('/').Count(c => c == '/') + 1;
+            var count = _session.Entries.Count(e => !e.IsDirectory && e.FullName.StartsWith(dirEntry.FullName, StringComparison.Ordinal));
+            FolderTreeNodes.Add(new ArchiveFolderTreeNode(dirEntry.Name, dirEntry.FullName, depth, count, string.Equals(dirEntry.FullName, prefix, StringComparison.Ordinal)));
         }
 
         IOrderedEnumerable<ArchiveEntryInfo> sorted = SortColumn switch

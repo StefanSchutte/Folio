@@ -229,6 +229,9 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
         _activeTableCol = Math.Max(0, col);
     }
 
+    public double ActiveFirstLineIndentPixels => ActiveBlock is not null ? ActiveBlock.FirstLineIndentPixels : 0.0;
+    public IReadOnlyList<double> ActiveTabStopsPoints => ActiveBlock?.Model.TabStopsPt ?? [];
+
     public void ApplyCustomMarginPoints(double marginPoints)
     {
         var clamped = Math.Clamp(marginPoints, 24.0, 144.0);
@@ -238,6 +241,32 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
         });
         OnPropertyChanged(nameof(PaperCanvasPadding));
         OnPropertyChanged(nameof(PaperMarginPixels));
+    }
+
+    public void ApplyFirstLineIndentPoints(double indentPoints)
+    {
+        if (ActiveBlock is null || !ActiveBlock.IsTextBlock) return;
+        var clamped = Math.Clamp(indentPoints, 0.0, 144.0);
+        var target = ActiveBlock;
+        _session.ExecuteSnapshotCommand("Adjust First-Line Indent", () =>
+        {
+            target.Model.FirstLineIndentPt = clamped;
+        });
+        target.RefreshVisuals();
+        OnPropertyChanged(nameof(ActiveFirstLineIndentPixels));
+    }
+
+    public void ApplyTabStopsPoints(IReadOnlyList<double> stopsPt)
+    {
+        if (ActiveBlock is null || !ActiveBlock.IsTextBlock) return;
+        var target = ActiveBlock;
+        var copy = stopsPt.OrderBy(x => x).ToList();
+        _session.ExecuteSnapshotCommand("Edit Paragraph Tab Stops", () =>
+        {
+            target.Model.TabStopsPt = copy.ToList();
+        });
+        target.RefreshVisuals();
+        OnPropertyChanged(nameof(ActiveTabStopsPoints));
     }
 
     partial void OnIsTrackChangesEnabledChanged(bool value) => _session.Model.TrackChangesEnabled = value;
@@ -992,6 +1021,8 @@ public sealed partial class WriterViewModel : ObservableObject, ISessionCommandC
         if (ReferenceEquals(ActiveBlock, block)) return;
         if (ActiveBlock is not null) ActiveBlock.IsActive = false;
         ActiveBlock = block;
+        OnPropertyChanged(nameof(ActiveFirstLineIndentPixels));
+        OnPropertyChanged(nameof(ActiveTabStopsPoints));
         if (ActiveBlock is not null)
         {
             if (IsFormatPainterActive && _copiedFormatTemplate is not null && ActiveBlock.IsTextBlock)

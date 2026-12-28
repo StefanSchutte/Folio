@@ -10,11 +10,19 @@ public enum DiffLineKind
     Empty
 }
 
+public enum DiffAlgorithm
+{
+    Auto,
+    Myers,
+    Patience
+}
+
 public sealed record DiffOptions(
     bool IgnoreWhitespace = false,
     bool IgnoreCase = false,
     bool IgnoreBlankLines = false,
-    string? IgnoreRegexPattern = null);
+    string? IgnoreRegexPattern = null,
+    DiffAlgorithm Algorithm = DiffAlgorithm.Auto);
 
 public sealed record UnifiedDiffLine(
     DiffLineKind Kind,
@@ -127,6 +135,21 @@ public sealed record SpreadsheetCellDiff(
     string RightFormula,
     string Kind);
 
+public sealed record BinaryHexDiffRow(
+    long Offset,
+    string OffsetHex,
+    string LeftHex,
+    string LeftAscii,
+    string RightHex,
+    string RightAscii,
+    bool HasDiff,
+    int DiffByteCount);
+
+public sealed record BinaryHexDiffGrid(
+    IReadOnlyList<BinaryHexDiffRow> Rows,
+    int ChangedBytes,
+    long TotalBytes);
+
 public sealed record ImageDiffReport(
     int Width,
     int Height,
@@ -134,7 +157,8 @@ public sealed record ImageDiffReport(
     double ChangedPercent,
     byte[] LeftPngBytes,
     byte[] RightPngBytes,
-    byte[] HeatmapPngBytes);
+    byte[] HeatmapPngBytes,
+    int Tolerance = 6);
 
 public sealed record ThreeWayMergeResult(
     string MergedText,

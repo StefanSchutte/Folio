@@ -211,6 +211,35 @@ public sealed class DiffDocumentSession : IDocumentSession
         return true;
     }
 
+    /// <summary>
+    /// Edits a single 1-based line in the Left or Right document with full Undo/Redo and live re-diff.
+    /// </summary>
+    public bool EditSideLine(bool isLeft, int lineNumber1Based, string newText)
+    {
+        if (lineNumber1Based < 1) return false;
+        var current = isLeft ? LeftText : RightText;
+        var eol = current.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+        var lines = current.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+        var idx = lineNumber1Based - 1;
+        if (idx < 0 || idx >= lines.Length) return false;
+
+        var sanitized = (newText ?? string.Empty).Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+        if (string.Equals(lines[idx], sanitized, StringComparison.Ordinal)) return false;
+
+        var beforeLeft = LeftText;
+        var beforeRight = RightText;
+        lines[idx] = sanitized;
+        var updated = string.Join(eol, lines);
+        var afterLeft = isLeft ? updated : beforeLeft;
+        var afterRight = isLeft ? beforeRight : updated;
+
+        CommandHistory.Execute(new DiffMergeCommand(
+            isLeft ? $"Edit Left line {lineNumber1Based}" : $"Edit Right line {lineNumber1Based}",
+            () => { LeftText = afterLeft; RightText = afterRight; Recompute(markDirty: true); },
+            () => { LeftText = beforeLeft; RightText = beforeRight; Recompute(markDirty: true); }));
+        return true;
+    }
+
     public bool Undo() => CommandHistory.Undo();
     public bool Redo() => CommandHistory.Redo();
 

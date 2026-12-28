@@ -127,6 +127,38 @@ public sealed record ImageStampAnnotation(
     NormalizedRect Rect,
     byte[] ImageBytes) : PdfAnnotation(Id);
 
+public sealed record StickyNoteReply(
+    string Id,
+    string Author,
+    DateTimeOffset CreatedUtc,
+    string Text);
+
+public sealed record StickyNoteAnnotation(
+    string Id,
+    double X,
+    double Y,
+    string Text,
+    string Author = "Folio User",
+    string ColorHex = "#FBBF24",
+    bool IsResolved = false,
+    List<StickyNoteReply>? Replies = null) : PdfAnnotation(Id);
+
+public enum PdfFormFieldKind
+{
+    Text,
+    CheckBox,
+    RadioGroup,
+    Dropdown,
+    Signature
+}
+
+public enum PdfCompressionPreset
+{
+    Screen72,
+    Ebook150,
+    Print300
+}
+
 public sealed record WhiteoutAnnotation(
     string Id,
     NormalizedRect Rect,
@@ -256,9 +288,11 @@ public sealed class PdfFormFieldInfo
 {
     public required string Name { get; init; }
     public required string FieldType { get; init; }
+    public PdfFormFieldKind Kind { get; init; } = PdfFormFieldKind.Text;
     public string Value { get; set; } = string.Empty;
     public bool IsChecked { get; set; }
     public bool IsCheckBox { get; init; }
+    public List<string> Options { get; init; } = [];
     public bool IsModified { get; set; }
 }
 
@@ -293,5 +327,7 @@ public sealed class PdfDocumentModel
     public bool AddPageNumbers { get; set; }
     public string? UserPassword { get; set; }
     public string? OwnerPassword { get; set; }
+    public string? OpenPassword { get; set; }
+    public bool IsLocked { get; set; }
     public bool HasPendingRedactions => Pages.Any(p => p.HasRedactions);
 }

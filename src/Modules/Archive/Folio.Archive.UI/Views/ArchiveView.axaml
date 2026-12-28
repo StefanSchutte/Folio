@@ -89,12 +89,13 @@
                     <Button Classes="toolbar danger" IsEnabled="{Binding CanModify}" Command="{Binding DeleteDuplicatesCommand}" Content="Dedup ZIP" FontSize="10.5" Margin="2,0,0,0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" ToolTip.Tip="Delete Duplicate Entries (Keep First Copy)" />
                   </UniformGrid>
                   <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" Margin="0,2" />
-                  <TextBlock Text="AES-256-GCM ENCRYPTED VAULT (.FVAULT)" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
-                  <TextBox Classes="compact" PasswordChar="•" Text="{Binding VaultPassword}" Watermark="Vault passphrase..." HorizontalContentAlignment="Left" />
+                  <TextBlock Text="ENCRYPTION (AES-256 ZIP &amp; .FVAULT)" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+                  <TextBox Classes="compact" PasswordChar="•" Text="{Binding VaultPassword}" Watermark="Passphrase..." HorizontalContentAlignment="Left" />
                   <UniformGrid Columns="2">
-                    <Button Classes="primary" Content="Encrypt…" Command="{Binding EncryptToVaultCommand}" FontSize="11" Margin="0,0,2,0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-                    <Button Classes="toolbar" Content="Decrypt…" Command="{Binding DecryptVaultCommand}" FontSize="11" Margin="2,0,0,0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                    <Button Classes="primary" Content="Vault…" Command="{Binding EncryptToVaultCommand}" FontSize="11" Margin="0,0,2,2" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                    <Button Classes="toolbar" Content="Decrypt…" Command="{Binding DecryptVaultCommand}" FontSize="11" Margin="2,0,0,2" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
                   </UniformGrid>
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Command="{Binding CreateEncryptedAesZipCommand}" Content="Save as Password ZIP (AES-256)…" FontSize="11" />
                   <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" Margin="0,2" />
                   <TextBlock Text="MULTI-VOLUME SPLIT / REJOIN (MB)" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
                   <Grid ColumnDefinitions="78,*,*" ColumnSpacing="4">
@@ -130,33 +131,73 @@
 
     <Border Grid.Row="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
 
-    <!-- Row 2: Breadcrumb Bar -->
+    <!-- Row 2: Breadcrumb Bar + Tree & Flat View Toggles -->
     <Border Grid.Row="2" Background="{DynamicResource FolioSurfaceBg}" Padding="12,0">
-      <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-        <Button Classes="toolbar" Command="{Binding GoUpCommand}" IsEnabled="{Binding CanGoUp}" Content="↑ Up" FontSize="11" MinHeight="22" Padding="7,2" />
-        <Border Width="1" Height="14" Background="{DynamicResource FolioBorderBrush}" Margin="4,0" />
-        <ItemsControl ItemsSource="{Binding Breadcrumbs}">
-          <ItemsControl.ItemsPanel>
-            <ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="2" /></ItemsPanelTemplate>
-          </ItemsControl.ItemsPanel>
-          <ItemsControl.ItemTemplate>
-            <DataTemplate x:DataType="vm:BreadcrumbSegment">
-              <StackPanel Orientation="Horizontal" Spacing="2">
-                <Button Classes="toolbar" Content="{Binding Label}" FontSize="11.5" MinHeight="22" Padding="6,2"
-                        Click="OnBreadcrumbClicked" Tag="{Binding FolderPath}" />
-                <TextBlock Text="/" FontSize="11" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
-              </StackPanel>
-            </DataTemplate>
-          </ItemsControl.ItemTemplate>
-        </ItemsControl>
-      </StackPanel>
+      <Grid ColumnDefinitions="Auto,*,Auto">
+        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+          <Button Classes="toolbar" Classes.active="{Binding IsTreeVisible}" Command="{Binding ToggleTreeCommand}" Content="Tree" FontSize="10.5" MinHeight="22" Padding="7,2" ToolTip.Tip="Toggle Folder Tree Sidebar" />
+          <Button Classes="toolbar" Classes.active="{Binding IsFlatView}" Command="{Binding ToggleFlatViewCommand}" Content="Flat" FontSize="10.5" MinHeight="22" Padding="7,2" ToolTip.Tip="Flat View (show all files across all folders)" />
+          <Button Classes="toolbar" Command="{Binding GoUpCommand}" IsEnabled="{Binding CanGoUp}" Content="↑ Up" FontSize="11" MinHeight="22" Padding="7,2" />
+          <Border Width="1" Height="14" Background="{DynamicResource FolioBorderBrush}" Margin="4,0" />
+          <ItemsControl ItemsSource="{Binding Breadcrumbs}">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="2" /></ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:BreadcrumbSegment">
+                <StackPanel Orientation="Horizontal" Spacing="2">
+                  <Button Classes="toolbar" Content="{Binding Label}" FontSize="11.5" MinHeight="22" Padding="6,2"
+                          Click="OnBreadcrumbClicked" Tag="{Binding FolderPath}" />
+                  <TextBlock Text="/" FontSize="11" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
+                </StackPanel>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+
+        <!-- Encrypted ZIP Inline Unlock Bar -->
+        <StackPanel Grid.Column="2" IsVisible="{Binding ShowZipPasswordBanner}" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+          <TextBlock Text="🔒 Password ZIP:" FontSize="10.5" FontWeight="SemiBold" Foreground="#F59E0B" VerticalAlignment="Center" />
+          <TextBox Classes="compact" PasswordChar="•" Width="130" MinHeight="22" Text="{Binding ZipPasswordInput}" Watermark="Enter password..." />
+          <Button Classes="primary" Content="Unlock" Command="{Binding UnlockEncryptedZipCommand}" MinHeight="22" Padding="8,2" FontSize="10.5" />
+        </StackPanel>
+      </Grid>
     </Border>
 
     <Border Grid.Row="3" Background="{DynamicResource FolioBorderBrush}" />
 
-    <!-- Row 4: Entry Table + Collapsible Quick-Preview & Checksum Pane -->
-    <Grid Grid.Row="4" ColumnDefinitions="*,Auto" Background="{DynamicResource FolioWindowBg}">
-      <Grid Grid.Column="0" RowDefinitions="30,1,*">
+    <!-- Row 4: Optional Folder Tree Sidebar | Entry Table | Collapsible Quick-Preview & Hex/Checksum Pane -->
+    <Grid Grid.Row="4" ColumnDefinitions="Auto,*,Auto" Background="{DynamicResource FolioWindowBg}">
+      <!-- Left Folder Tree Sidebar -->
+      <Border Grid.Column="0" Width="196" IsVisible="{Binding IsTreeVisible}"
+              Background="{DynamicResource FolioSurfaceBg}"
+              BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="0,0,1,0">
+        <Grid RowDefinitions="30,1,*">
+          <Border Grid.Row="0" Background="{DynamicResource FolioChromeBg}" Padding="10,0">
+            <TextBlock Text="FOLDERS" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
+          </Border>
+          <Border Grid.Row="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
+          <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+            <ItemsControl ItemsSource="{Binding FolderTreeNodes}" Margin="4,6">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:ArchiveFolderTreeNode">
+                  <Button Classes="toolbar" Classes.active="{Binding IsSelected}"
+                          HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                          Padding="{Binding IndentPadding}" MinHeight="24"
+                          Click="OnFolderTreeClicked" Tag="{Binding FolderPath}">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                      <uiControls:FolioIcon Data="{StaticResource IconFolder}" Size="12" Stroke="{DynamicResource FolioBadgeArchiveFg}" />
+                      <TextBlock Text="{Binding DisplayLabel}" FontSize="11" TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                  </Button>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+        </Grid>
+      </Border>
+
+      <Grid Grid.Column="1" RowDefinitions="30,1,*">
         <Border Grid.Row="0" Background="{DynamicResource FolioChromeBg}" Padding="18,0">
           <Grid ColumnDefinitions="*,72,82,82,66,130" ColumnSpacing="4">
             <Button Grid.Column="0" Classes="toolbar" Command="{Binding SortByCommand}" CommandParameter="Name" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="0,2" MinHeight="22">
@@ -201,16 +242,18 @@
         </ListBox>
       </Grid>
 
-      <!-- Inline Quick-Preview & Hash Inspector -->
-      <Border Grid.Column="1" Width="360" IsVisible="{Binding IsPreviewOpen}"
+      <!-- Inline Quick-Preview, Hex Dump & Hash Inspector -->
+      <Border Grid.Column="2" Width="360" IsVisible="{Binding IsPreviewOpen}"
               Background="{DynamicResource FolioSurfaceBg}"
               BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1,0,0,0">
         <Grid RowDefinitions="30,1,*,Auto">
-          <Grid Grid.Row="0" Background="{DynamicResource FolioChromeBg}" ColumnDefinitions="*,Auto" Margin="12,0">
+          <Grid Grid.Row="0" Background="{DynamicResource FolioChromeBg}" ColumnDefinitions="*,Auto,Auto" Margin="12,0" ColumnSpacing="4">
             <TextBlock Grid.Column="0" Text="{Binding PreviewTitle}" FontSize="11" FontWeight="SemiBold"
                        VerticalAlignment="Center" Foreground="{DynamicResource FolioTextSecondary}"
                        TextTrimming="CharacterEllipsis" />
-            <Button Grid.Column="1" Classes="toolbar" IsVisible="{Binding HasSelectedFile}" Command="{Binding ComputeChecksumCommand}"
+            <Button Grid.Column="1" Classes="toolbar" Classes.active="{Binding IsHexPreview}" IsVisible="{Binding HasSelectedFile}"
+                    Command="{Binding ToggleHexPreviewCommand}" Content="Hex" FontSize="10" MinHeight="20" Padding="6,1" ToolTip.Tip="Toggle 16-byte Hexadecimal Binary Inspector" />
+            <Button Grid.Column="2" Classes="toolbar" IsVisible="{Binding HasSelectedFile}" Command="{Binding ComputeChecksumCommand}"
                     Content="SHA-256" FontSize="10" MinHeight="20" Padding="6,1" ToolTip.Tip="Compute SHA-256 &amp; CRC32 Checksums" />
           </Grid>
           <Border Grid.Row="1" Background="{DynamicResource FolioBorderSubtleBrush}" />

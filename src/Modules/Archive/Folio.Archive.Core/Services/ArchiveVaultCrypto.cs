@@ -17,42 +17,86 @@ public sealed record ArchiveDuplicateGroup(string Sha256Hex, long SizeBytes, IRe
 /// </summary>
 public static class ArchiveVaultCrypto
 {
-    private static readonly byte[] Magic = "FVAULT01"u8.ToArray();
+    private static readonly byte[] MagicV1 = "FVAULT01"u8.ToArray();
+    private static readonly byte[] MagicV2 = "FVAULT02"u8.ToArray();
     private const int SaltLen = 16;
     private const int NonceLen = 12;
     private const int TagLen = 16;
     private const int Pbkdf2Iterations = 100_000;
+    private const int DefaultChunkSize = 1024 * 1024; // 1 MB streaming chunks
 
     public static void EncryptFileToVault(string sourceFilePath, string destVaultPath, string password)
+        => EncryptFileToVaultStreaming(sourceFilePath, destVaultPath, password, DefaultChunkSize);
+
+    /// <summary>
+    /// Streams a file of arbitrary size into an authenticated chunked AES-256-GCM vault (FVAULT02)
+    /// using constant O(chunkSize) memory instead of loading the entire file into RAM.
+    /// </summary>
+    public static void EncryptFileToVaultStreaming(string sourceFilePath, string destVaultPath, string password, int chunkSize = DefaultChunkSize)
     {
         if (string.IsNullOrEmpty(password))
             throw new ArgumentException("Password must not be empty.", nameof(password));
+        chunkSize = Math.Clamp(chunkSize, 4096, 8 * 1024 * 1024);
 
-        var plaintext = File.ReadAllBytes(sourceFilePath);
         var salt = RandomNumberGenerator.GetBytes(SaltLen);
-        var nonce = RandomNumberGenerator.GetBytes(NonceLen);
+        var baseNonce = RandomNumberGenerator.GetBytes(NonceLen);
         var key = Rfc2898DeriveBytes.Pbkdf2(Encoding.UTF8.GetBytes(password), salt, Pbkdf2Iterations, HashAlgorithmName.SHA256, 32);
-        var ciphertext = new byte[plaintext.Length];
-        var tag = new byte[TagLen];
+
+        var fullDest = Path.GetFullPath(destVaultPath);
+        var dir = Path.GetDirectoryName(fullDest) ?? ".";
+        Directory.CreateDirectory(dir);
+        var tempPath = Path.Combine(dir, $".{Path.GetFileName(fullDest)}.{Guid.NewGuid():N}.folio.tmp");
 
         try
         {
-            using var gcm = new AesGcm(key, TagLen);
-            gcm.Encrypt(nonce, plaintext, ciphertext, tag, Magic);
+            using (var src = File.OpenRead(sourceFilePath))
+            using (var dst = File.Create(tempPath))
+            using (var gcm = new AesGcm(key, TagLen))
+            {
+                dst.Write(MagicV2);
+                dst.Write(salt);
+                dst.Write(baseNonce);
+                Span<byte> chunkSizeLe = stackalloc byte[4];
+                System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(chunkSizeLe, chunkSize);
+                dst.Write(chunkSizeLe);
+
+                var plainBuf = new byte[chunkSize];
+                var cipherBuf = new byte[chunkSize];
+                var tag = new byte[TagLen];
+                Span<byte> chunkNonce = stackalloc byte[NonceLen];
+                Span<byte> aad = stackalloc byte[MagicV2.Length + 9];
+                Span<byte> lenLe = stackalloc byte[4];
+
+                long chunkIndex = 0;
+                while (true)
+                {
+                    var read = ReadExactOrEof(src, plainBuf);
+                    var isFinal = src.Position >= src.Length;
+                    DeriveChunkNonce(baseNonce, chunkIndex, chunkNonce);
+                    BuildChunkAad(MagicV2, chunkIndex, isFinal, aad);
+
+                    gcm.Encrypt(chunkNonce, plainBuf.AsSpan(0, read), cipherBuf.AsSpan(0, read), tag, aad);
+                    System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(lenLe, read);
+                    dst.Write(lenLe);
+                    dst.Write(tag);
+                    if (read > 0) dst.Write(cipherBuf, 0, read);
+
+                    chunkIndex++;
+                    if (isFinal) break;
+                }
+            }
+
+            File.Move(tempPath, fullDest, overwrite: true);
+        }
+        catch
+        {
+            if (File.Exists(tempPath)) { try { File.Delete(tempPath); } catch { /* ignore */ } }
+            throw;
         }
         finally
         {
             CryptographicOperations.ZeroMemory(key);
         }
-
-        var fullDest = Path.GetFullPath(destVaultPath);
-        Directory.CreateDirectory(Path.GetDirectoryName(fullDest) ?? ".");
-        using var fs = File.Create(fullDest);
-        fs.Write(Magic);
-        fs.Write(salt);
-        fs.Write(nonce);
-        fs.Write(tag);
-        fs.Write(ciphertext);
     }
 
     public static void DecryptVaultToFile(string vaultPath, string destFilePath, string password)
@@ -60,31 +104,127 @@ public static class ArchiveVaultCrypto
         if (string.IsNullOrEmpty(password))
             throw new ArgumentException("Password must not be empty.", nameof(password));
 
-        var raw = File.ReadAllBytes(vaultPath);
-        var headerLen = Magic.Length + SaltLen + NonceLen + TagLen;
-        if (raw.Length < headerLen || !raw.AsSpan(0, Magic.Length).SequenceEqual(Magic))
-            throw new InvalidDataException("Not a valid Folio AES-256-GCM vault (.fvault) file.");
+        var fullDest = Path.GetFullPath(destFilePath);
+        var dir = Path.GetDirectoryName(fullDest) ?? ".";
+        Directory.CreateDirectory(dir);
+        var tempPath = Path.Combine(dir, $".{Path.GetFileName(fullDest)}.{Guid.NewGuid():N}.folio.tmp");
 
-        var salt = raw.AsSpan(Magic.Length, SaltLen);
-        var nonce = raw.AsSpan(Magic.Length + SaltLen, NonceLen);
-        var tag = raw.AsSpan(Magic.Length + SaltLen + NonceLen, TagLen);
-        var ciphertext = raw.AsSpan(headerLen);
-
-        var key = Rfc2898DeriveBytes.Pbkdf2(Encoding.UTF8.GetBytes(password), salt, Pbkdf2Iterations, HashAlgorithmName.SHA256, 32);
-        var plaintext = new byte[ciphertext.Length];
+        byte[]? key = null;
         try
         {
-            using var gcm = new AesGcm(key, TagLen);
-            gcm.Decrypt(nonce, ciphertext, tag, plaintext, Magic);
+            using (var src = File.OpenRead(vaultPath))
+            {
+                var magicBuf = new byte[8];
+                if (ReadExactOrEof(src, magicBuf) < 8)
+                    throw new InvalidDataException("Not a valid Folio AES-256-GCM vault (.fvault) file.");
+
+                if (magicBuf.AsSpan().SequenceEqual(MagicV2))
+                {
+                    var salt = new byte[SaltLen];
+                    var baseNonce = new byte[NonceLen];
+                    var chunkSizeBuf = new byte[4];
+                    if (ReadExactOrEof(src, salt) < SaltLen || ReadExactOrEof(src, baseNonce) < NonceLen || ReadExactOrEof(src, chunkSizeBuf) < 4)
+                        throw new InvalidDataException("Truncated FVAULT02 header.");
+
+                    var chunkSize = System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(chunkSizeBuf);
+                    if (chunkSize < 1 || chunkSize > 64 * 1024 * 1024)
+                        throw new InvalidDataException("Invalid FVAULT02 chunk size.");
+
+                    key = Rfc2898DeriveBytes.Pbkdf2(Encoding.UTF8.GetBytes(password), salt, Pbkdf2Iterations, HashAlgorithmName.SHA256, 32);
+                    using var gcm = new AesGcm(key, TagLen);
+                    using var dst = File.Create(tempPath);
+
+                    var cipherBuf = new byte[chunkSize];
+                    var plainBuf = new byte[chunkSize];
+                    var tag = new byte[TagLen];
+                    var lenBuf = new byte[4];
+                    Span<byte> chunkNonce = stackalloc byte[NonceLen];
+                    Span<byte> aad = stackalloc byte[MagicV2.Length + 9];
+
+                    long chunkIndex = 0;
+                    while (src.Position < src.Length)
+                    {
+                        if (ReadExactOrEof(src, lenBuf) < 4 || ReadExactOrEof(src, tag) < TagLen)
+                            throw new InvalidDataException("Truncated FVAULT02 chunk.");
+
+                        var len = System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(lenBuf);
+                        if (len < 0 || len > chunkSize)
+                            throw new InvalidDataException("Corrupt FVAULT02 chunk length.");
+                        if (len > 0 && ReadExactOrEof(src, cipherBuf.AsSpan(0, len)) < len)
+                            throw new InvalidDataException("Truncated FVAULT02 chunk payload.");
+
+                        var isFinal = src.Position >= src.Length;
+                        DeriveChunkNonce(baseNonce, chunkIndex, chunkNonce);
+                        BuildChunkAad(MagicV2, chunkIndex, isFinal, aad);
+                        gcm.Decrypt(chunkNonce, cipherBuf.AsSpan(0, len), tag, plainBuf.AsSpan(0, len), aad);
+                        if (len > 0) dst.Write(plainBuf, 0, len);
+                        chunkIndex++;
+                    }
+                }
+                else if (magicBuf.AsSpan().SequenceEqual(MagicV1))
+                {
+                    var salt = new byte[SaltLen];
+                    var nonce = new byte[NonceLen];
+                    var tag = new byte[TagLen];
+                    if (ReadExactOrEof(src, salt) < SaltLen || ReadExactOrEof(src, nonce) < NonceLen || ReadExactOrEof(src, tag) < TagLen)
+                        throw new InvalidDataException("Truncated FVAULT01 header.");
+
+                    var remaining = (int)(src.Length - src.Position);
+                    var ciphertext = new byte[remaining];
+                    if (remaining > 0 && ReadExactOrEof(src, ciphertext) < remaining)
+                        throw new InvalidDataException("Truncated FVAULT01 payload.");
+
+                    key = Rfc2898DeriveBytes.Pbkdf2(Encoding.UTF8.GetBytes(password), salt, Pbkdf2Iterations, HashAlgorithmName.SHA256, 32);
+                    var plaintext = new byte[remaining];
+                    using var gcm = new AesGcm(key, TagLen);
+                    gcm.Decrypt(nonce, ciphertext, tag, plaintext, MagicV1);
+                    File.WriteAllBytes(tempPath, plaintext);
+                }
+                else
+                {
+                    throw new InvalidDataException("Not a valid Folio AES-256-GCM vault (.fvault) file.");
+                }
+            }
+
+            File.Move(tempPath, fullDest, overwrite: true);
+        }
+        catch
+        {
+            if (File.Exists(tempPath)) { try { File.Delete(tempPath); } catch { /* ignore */ } }
+            throw;
         }
         finally
         {
-            CryptographicOperations.ZeroMemory(key);
+            if (key is not null) CryptographicOperations.ZeroMemory(key);
         }
+    }
 
-        var fullDest = Path.GetFullPath(destFilePath);
-        Directory.CreateDirectory(Path.GetDirectoryName(fullDest) ?? ".");
-        File.WriteAllBytes(fullDest, plaintext);
+    private static int ReadExactOrEof(Stream stream, Span<byte> buffer)
+    {
+        var total = 0;
+        while (total < buffer.Length)
+        {
+            var n = stream.Read(buffer[total..]);
+            if (n <= 0) break;
+            total += n;
+        }
+        return total;
+    }
+
+    private static void DeriveChunkNonce(ReadOnlySpan<byte> baseNonce, long chunkIndex, Span<byte> dest)
+    {
+        baseNonce.CopyTo(dest);
+        Span<byte> idxBytes = stackalloc byte[8];
+        System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(idxBytes, chunkIndex);
+        for (var i = 0; i < 8; i++)
+            dest[4 + i] ^= idxBytes[i];
+    }
+
+    private static void BuildChunkAad(ReadOnlySpan<byte> magic, long chunkIndex, bool isFinal, Span<byte> dest)
+    {
+        magic.CopyTo(dest);
+        System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(dest[magic.Length..], chunkIndex);
+        dest[magic.Length + 8] = isFinal ? (byte)1 : (byte)0;
     }
 
     public static IReadOnlyList<string> SplitArchive(string sourcePath, long chunkSizeBytes)

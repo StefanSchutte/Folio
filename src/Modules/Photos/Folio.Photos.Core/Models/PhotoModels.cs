@@ -54,8 +54,27 @@ public sealed record PhotoHslMixer(
     };
 }
 
+public sealed record PhotoSpotHeal(
+    string Id,
+    double TargetX,
+    double TargetY,
+    double SourceX,
+    double SourceY,
+    double RadiusNormalized = 0.035);
+
+public sealed record PhotoRadialMask(
+    string Id,
+    double CenterX,
+    double CenterY,
+    double RadiusX,
+    double RadiusY,
+    float ExposureDelta = 0.45f,
+    float SaturationDelta = 0.15f,
+    float WarmthDelta = 0f,
+    bool Invert = false);
+
 /// <summary>
-/// Non-destructive color, tone, geometry, and filter adjustments applied to a photo bitmap.
+/// Non-destructive color, tone, geometry, crop, local mask, and filter adjustments applied to a photo bitmap.
 /// </summary>
 public sealed record PhotoAdjustments(
     float Brightness = 0f,        // -1.0 .. +1.0
@@ -83,13 +102,23 @@ public sealed record PhotoAdjustments(
     float SplitToneStrength = 0f, // 0.0 .. 1.0
     string HighlightTintHex = "#F59E0B",
     string ShadowTintHex = "#3B82F6",
-    PhotoHslMixer? HslMixer = null)
+    PhotoHslMixer? HslMixer = null,
+    float Vibrance = 0f,          // -1.0 .. +1.0
+    float Whites = 0f,            // -1.0 .. +1.0
+    float Blacks = 0f,            // -1.0 .. +1.0
+    float NoiseReduction = 0f,    // 0.0 .. 1.0
+    float FilmGrain = 0f,         // 0.0 .. 1.0
+    PhotoCropRect? NonDestructiveCrop = null,
+    IReadOnlyList<PhotoSpotHeal>? SpotHeals = null,
+    IReadOnlyList<PhotoRadialMask>? RadialMasks = null)
 {
     public static readonly PhotoAdjustments Identity = new();
 
     public bool HasToneCurve =>
         MathF.Abs(Highlights) >= 0.005f ||
         MathF.Abs(Shadows) >= 0.005f ||
+        MathF.Abs(Whites) >= 0.005f ||
+        MathF.Abs(Blacks) >= 0.005f ||
         MathF.Abs(CurveShadows) >= 0.005f ||
         MathF.Abs(CurveMidtones) >= 0.005f ||
         MathF.Abs(CurveHighlights) >= 0.005f ||
@@ -100,7 +129,11 @@ public sealed record PhotoAdjustments(
 
     public bool HasPixelPass =>
         SplitToneStrength >= 0.01f ||
-        (HslMixer is not null && !HslMixer.IsIdentity);
+        MathF.Abs(Vibrance) >= 0.01f ||
+        FilmGrain >= 0.01f ||
+        (HslMixer is not null && !HslMixer.IsIdentity) ||
+        (SpotHeals is { Count: > 0 }) ||
+        (RadialMasks is { Count: > 0 });
 
     public bool IsIdentity =>
         MathF.Abs(Brightness) < 0.001f &&
@@ -110,6 +143,8 @@ public sealed record PhotoAdjustments(
         MathF.Abs(Exposure) < 0.001f &&
         MathF.Abs(Tint) < 0.001f &&
         MathF.Abs(StraightenDegrees) < 0.05f &&
+        NoiseReduction < 0.01f &&
+        NonDestructiveCrop is null &&
         !HasToneCurve &&
         !HasPixelPass &&
         BlurSigma < 0.05f &&

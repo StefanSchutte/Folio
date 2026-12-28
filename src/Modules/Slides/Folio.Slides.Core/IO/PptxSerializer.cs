@@ -5,6 +5,7 @@ using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
 using Folio.Slides.Core.Models;
 using A = DocumentFormat.OpenXml.Drawing;
+using C = DocumentFormat.OpenXml.Drawing.Charts;
 using P = DocumentFormat.OpenXml.Presentation;
 
 namespace Folio.Slides.Core.IO;
@@ -97,13 +98,14 @@ public static class PptxSerializer
                     switch (child)
                     {
                         case P.Shape sp:
-                            if (ReadShape(sp, sldW, sldH, schemeColors) is { } el) page.Elements.Add(el);
+                            if (ReadShape(sp, slidePart, sldW, sldH, schemeColors) is { } el) page.Elements.Add(el);
                             break;
                         case P.Picture pic:
                             if (ReadPicture(pic, slidePart, sldW, sldH) is { } imgEl) page.Elements.Add(imgEl);
                             break;
                         case P.GraphicFrame gf:
-                            if (ReadTableFrame(gf, sldW, sldH) is { } tblEl) page.Elements.Add(tblEl);
+                            if (ReadChartFrame(gf, slidePart, sldW, sldH) is { } chartEl) page.Elements.Add(chartEl);
+                            else if (ReadTableFrame(gf, sldW, sldH) is { } tblEl) page.Elements.Add(tblEl);
                             break;
                     }
                 }
@@ -347,13 +349,13 @@ public static class PptxSerializer
                         {
                             spTree.AppendChild(BuildTableFrame(el, shapeId++));
                         }
-                        else if (el.Kind == SlideElementKind.Chart && el.ChartData.Count > 0)
+                        else if (el.Kind == SlideElementKind.Chart && (el.ChartData.Count > 0 || el.ChartSeries.Count > 0))
                         {
-                            spTree.AppendChild(BuildChartTableFrame(el, shapeId++));
+                            spTree.AppendChild(BuildOpenXmlChartFrame(sldPart, el, shapeId++));
                         }
                         else
                         {
-                            spTree.AppendChild(BuildShape(el, shapeId++));
+                            spTree.AppendChild(BuildShape(sldPart, el, shapeId++));
                         }
                     }
 
@@ -424,7 +426,7 @@ public static class PptxSerializer
         }
     }
 
-    private static P.Shape BuildShape(SlideElement el, uint id)
+    private static P.Shape BuildShape(SlidePart slidePart, SlideElement el, uint id)
     {
         var x = (long)Math.Round(el.X * SlideWidthEmu);
         var y = (long)Math.Round(el.Y * SlideHeightEmu);
@@ -471,23 +473,38 @@ public static class PptxSerializer
             _ => A.TextAlignmentTypeValues.Left
         };
         var fontSz = (int)Math.Round(Math.Clamp(el.FontSize, 8, 96) * 100);
-        var lines = (el.Text ?? string.Empty).Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
-        foreach (var line in lines)
+        var paragraphs = SlideRichTextParser.GetParagraphs(el);
+        foreach (var paraRuns in paragraphs)
         {
-            var rPr = new A.RunProperties
+            var pPr = new A.ParagraphProperties { Alignment = align };
+            var workingRuns = paraRuns.Select(r => r with { }).ToList();
+            if (workingRuns.Count > 0 && workingRuns[0].Text.StartsWith("• ", StringComparison.Ordinal))
             {
-                Language = "en-US",
-                FontSize = fontSz,
-                Bold = el.Bold,
-                Italic = el.Italic,
-                Underline = el.Underline ? A.TextUnderlineValues.Single : A.TextUnderlineValues.None
-            };
-            rPr.AppendChild(new A.SolidFill(new A.RgbColorModelHex { Val = Hex6(el.TextColorHex) }));
-            if (!string.IsNullOrWhiteSpace(el.FontFamily))
-                rPr.AppendChild(new A.LatinFont { Typeface = el.FontFamily });
-            textBody.AppendChild(new A.Paragraph(
-                new A.ParagraphProperties { Alignment = align },
-                new A.Run(rPr, new A.Text(line))));
+                pPr.AppendChild(new A.CharacterBullet { Char = "•" });
+                workingRuns[0] = workingRuns[0] with { Text = workingRuns[0].Text[2..] };
+            }
+            var para = new A.Paragraph(pPr);
+            foreach (var run in workingRuns)
+            {
+                var rPr = new A.RunProperties
+                {
+                    Language = "en-US",
+                    FontSize = fontSz,
+                    Bold = run.Bold,
+                    Italic = run.Italic,
+                    Underline = run.Underline ? A.TextUnderlineValues.Single : A.TextUnderlineValues.None
+                };
+                rPr.AppendChild(new A.SolidFill(new A.RgbColorModelHex { Val = Hex6(run.ColorHex ?? el.TextColorHex) }));
+                if (!string.IsNullOrWhiteSpace(el.FontFamily))
+                    rPr.AppendChild(new A.LatinFont { Typeface = el.FontFamily });
+                if (!string.IsNullOrWhiteSpace(run.HyperlinkUrl) && Uri.TryCreate(run.HyperlinkUrl, UriKind.Absolute, out var linkUri))
+                {
+                    var hRel = slidePart.AddHyperlinkRelationship(linkUri, true);
+                    rPr.AppendChild(new A.HyperlinkOnClick { Id = hRel.Id });
+                }
+                para.AppendChild(new A.Run(rPr, new A.Text(run.Text)));
+            }
+            textBody.AppendChild(para);
         }
 
         return new P.Shape(
@@ -499,21 +516,254 @@ public static class PptxSerializer
             textBody);
     }
 
-    private static P.GraphicFrame BuildChartTableFrame(SlideElement el, uint id)
+    private static P.GraphicFrame BuildOpenXmlChartFrame(SlidePart slidePart, SlideElement el, uint id)
     {
-        var proxy = el.Clone();
-        proxy.Kind = SlideElementKind.Table;
-        proxy.TableRows = [["Series", "Value", "Color"]];
-        foreach (var item in el.ChartData)
-            proxy.TableRows.Add([item.Label, item.Value.ToString(CultureInfo.InvariantCulture), item.ColorHex]);
-        var frame = BuildTableFrame(proxy, id);
-        var nvPr = frame.NonVisualGraphicFrameProperties?.NonVisualDrawingProperties;
-        if (nvPr is not null)
+        var x = (long)Math.Round(el.X * SlideWidthEmu);
+        var y = (long)Math.Round(el.Y * SlideHeightEmu);
+        var cx = Math.Max(400000L, (long)Math.Round(el.Width * SlideWidthEmu));
+        var cy = Math.Max(300000L, (long)Math.Round(el.Height * SlideHeightEmu));
+
+        var chartPart = slidePart.AddNewPart<ChartPart>();
+        var rId = slidePart.GetIdOfPart(chartPart);
+
+        var categories = el.ChartData.Count > 0
+            ? el.ChartData.Select(d => d.Label).ToList()
+            : Enumerable.Range(1, el.ChartSeries.FirstOrDefault()?.Values.Count ?? 1).Select(i => $"C{i}").ToList();
+
+        var seriesList = el.ChartSeries.Count > 0
+            ? el.ChartSeries
+            : [new SlideChartSeries(string.IsNullOrWhiteSpace(el.Text) ? "Series 1" : el.Text, el.ChartData.FirstOrDefault()?.ColorHex ?? "#2DD4BF", el.ChartData.Select(d => d.Value).ToList())];
+
+        static C.StringCache BuildCatCache(List<string> cats)
         {
-            var meta = BuildElementMeta(el);
-            nvPr.Description = string.IsNullOrEmpty(meta) ? $"FolioChart|{el.Text}" : $"FolioChart|{el.Text}|{meta}";
+            var sc = new C.StringCache(new C.PointCount { Val = (uint)cats.Count });
+            for (uint i = 0; i < cats.Count; i++)
+                sc.AppendChild(new C.StringPoint(new C.NumericValue(cats[(int)i])) { Index = i });
+            return sc;
         }
-        return frame;
+
+        static C.NumberingCache BuildNumCache(List<double> vals)
+        {
+            var nc = new C.NumberingCache(new C.FormatCode("General"), new C.PointCount { Val = (uint)vals.Count });
+            for (uint i = 0; i < vals.Count; i++)
+                nc.AppendChild(new C.NumericPoint(new C.NumericValue(vals[(int)i].ToString("G15", CultureInfo.InvariantCulture))) { Index = i });
+            return nc;
+        }
+
+        var plotArea = new C.PlotArea(new C.Layout());
+        uint ax1 = 48650112U, ax2 = 48672768U;
+
+        if (el.ChartKind == SlideChartKind.Pie || el.ChartKind == SlideChartKind.Donut)
+        {
+            var first = seriesList[0];
+            var ser = new C.PieChartSeries(
+                new C.Index { Val = 0U },
+                new C.Order { Val = 0U },
+                new C.SeriesText(new C.NumericValue(first.Name)),
+                new C.CategoryAxisData(new C.StringLiteral(BuildCatCache(categories).ChildElements.Select(c => c.CloneNode(true)))),
+                new C.Values(new C.NumberLiteral(BuildNumCache(first.Values).ChildElements.Select(c => c.CloneNode(true)))));
+            for (uint i = 0; i < el.ChartData.Count; i++)
+            {
+                ser.AppendChild(new C.DataPoint(
+                    new C.Index { Val = i },
+                    new C.ChartShapeProperties(new A.SolidFill(new A.RgbColorModelHex { Val = Hex6(el.ChartData[(int)i].ColorHex) }))));
+            }
+            if (el.ChartKind == SlideChartKind.Donut)
+                plotArea.AppendChild(new C.DoughnutChart(new C.VaryColors { Val = true }, ser, new C.HoleSize { Val = 55 }));
+            else
+                plotArea.AppendChild(new C.PieChart(new C.VaryColors { Val = true }, ser));
+        }
+        else if (el.ChartKind == SlideChartKind.Line)
+        {
+            var lc = new C.LineChart(new C.Grouping { Val = C.GroupingValues.Standard });
+            for (uint s = 0; s < seriesList.Count; s++)
+            {
+                var ser = seriesList[(int)s];
+                lc.AppendChild(new C.LineChartSeries(
+                    new C.Index { Val = s },
+                    new C.Order { Val = s },
+                    new C.SeriesText(new C.NumericValue(ser.Name)),
+                    new C.ChartShapeProperties(new A.Outline(new A.SolidFill(new A.RgbColorModelHex { Val = Hex6(ser.ColorHex) })) { Width = 28575 }),
+                    new C.CategoryAxisData(new C.StringLiteral(BuildCatCache(categories).ChildElements.Select(c => c.CloneNode(true)))),
+                    new C.Values(new C.NumberLiteral(BuildNumCache(ser.Values).ChildElements.Select(c => c.CloneNode(true))))));
+            }
+            lc.AppendChild(new C.AxisId { Val = ax1 });
+            lc.AppendChild(new C.AxisId { Val = ax2 });
+            plotArea.AppendChild(lc);
+        }
+        else
+        {
+            var bc = new C.BarChart(
+                new C.BarDirection { Val = C.BarDirectionValues.Column },
+                new C.BarGrouping { Val = el.ChartKind == SlideChartKind.StackedBar ? C.BarGroupingValues.Stacked : C.BarGroupingValues.Clustered });
+            for (uint s = 0; s < seriesList.Count; s++)
+            {
+                var ser = seriesList[(int)s];
+                var bSer = new C.BarChartSeries(
+                    new C.Index { Val = s },
+                    new C.Order { Val = s },
+                    new C.SeriesText(new C.NumericValue(ser.Name)),
+                    new C.ChartShapeProperties(new A.SolidFill(new A.RgbColorModelHex { Val = Hex6(ser.ColorHex) })),
+                    new C.CategoryAxisData(new C.StringLiteral(BuildCatCache(categories).ChildElements.Select(c => c.CloneNode(true)))),
+                    new C.Values(new C.NumberLiteral(BuildNumCache(ser.Values).ChildElements.Select(c => c.CloneNode(true)))));
+                if (seriesList.Count == 1 && el.ChartData.Count > 0)
+                {
+                    for (uint i = 0; i < el.ChartData.Count; i++)
+                    {
+                        bSer.AppendChild(new C.DataPoint(
+                            new C.Index { Val = i },
+                            new C.ChartShapeProperties(new A.SolidFill(new A.RgbColorModelHex { Val = Hex6(el.ChartData[(int)i].ColorHex) }))));
+                    }
+                }
+                bc.AppendChild(bSer);
+            }
+            bc.AppendChild(new C.AxisId { Val = ax1 });
+            bc.AppendChild(new C.AxisId { Val = ax2 });
+            plotArea.AppendChild(bc);
+        }
+
+        if (el.ChartKind is not (SlideChartKind.Pie or SlideChartKind.Donut))
+        {
+            plotArea.AppendChild(new C.CategoryAxis(
+                new C.AxisId { Val = ax1 },
+                new C.Scaling(new C.Orientation { Val = C.OrientationValues.MinMax }),
+                new C.Delete { Val = false },
+                new C.AxisPosition { Val = C.AxisPositionValues.Bottom },
+                new C.CrossingAxis { Val = ax2 }));
+            plotArea.AppendChild(new C.ValueAxis(
+                new C.AxisId { Val = ax2 },
+                new C.Scaling(new C.Orientation { Val = C.OrientationValues.MinMax }),
+                new C.Delete { Val = false },
+                new C.AxisPosition { Val = C.AxisPositionValues.Left },
+                new C.CrossingAxis { Val = ax1 }));
+        }
+
+        var title = new C.Title(
+            new C.ChartText(
+                new C.RichText(
+                    new A.BodyProperties(),
+                    new A.ListStyle(),
+                    new A.Paragraph(new A.Run(new A.Text(el.Text ?? "Chart"))))));
+
+        chartPart.ChartSpace = new C.ChartSpace(
+            new C.Chart(
+                title,
+                plotArea,
+                new C.Legend(new C.LegendPosition { Val = C.LegendPositionValues.Bottom })));
+        chartPart.ChartSpace.Save();
+
+        return new P.GraphicFrame(
+            new P.NonVisualGraphicFrameProperties(
+                new P.NonVisualDrawingProperties { Id = id, Name = $"Chart {id}", Description = BuildElementMeta(el) },
+                new P.NonVisualGraphicFrameDrawingProperties(new A.GraphicFrameLocks { NoGrouping = true }),
+                new P.ApplicationNonVisualDrawingProperties()),
+            new P.Transform(new A.Offset { X = x, Y = y }, new A.Extents { Cx = cx, Cy = cy }),
+            new A.Graphic(new A.GraphicData(new C.ChartReference { Id = rId })
+            {
+                Uri = "http://schemas.openxmlformats.org/drawingml/2006/chart"
+            }));
+    }
+
+    private static SlideElement? ReadChartFrame(P.GraphicFrame gf, SlidePart slidePart, long sldW, long sldH)
+    {
+        var chartRef = gf.Graphic?.GraphicData?.GetFirstChild<C.ChartReference>();
+        var rId = chartRef?.Id?.Value;
+        if (string.IsNullOrEmpty(rId)) return null;
+        if (!slidePart.TryGetPartById(rId, out var part) || part is not ChartPart chartPart) return null;
+
+        var chart = chartPart.ChartSpace?.GetFirstChild<C.Chart>();
+        var plotArea = chart?.PlotArea;
+        if (plotArea is null) return null;
+
+        var kind = SlideChartKind.Bar;
+        if (plotArea.GetFirstChild<C.DoughnutChart>() is not null) kind = SlideChartKind.Donut;
+        else if (plotArea.GetFirstChild<C.PieChart>() is not null) kind = SlideChartKind.Pie;
+        else if (plotArea.GetFirstChild<C.LineChart>() is not null) kind = SlideChartKind.Line;
+        else if (plotArea.GetFirstChild<C.BarChart>() is { } bc &&
+                 bc.GetFirstChild<C.BarGrouping>()?.Val?.Value == C.BarGroupingValues.Stacked)
+            kind = SlideChartKind.StackedBar;
+
+        var title = chart?.Title?.InnerText?.Trim() ?? "Chart";
+        string[] palette = ["#2DD4BF", "#4F8CFF", "#A78BFA", "#F59E0B", "#34D399", "#F87171"];
+
+        var categories = new List<string>();
+        var seriesList = new List<SlideChartSeries>();
+        var pointColors = new Dictionary<int, string>();
+
+        IEnumerable<OpenXmlElement> rawSeries = plotArea.ChildElements.SelectMany(c => c.ChildElements)
+            .Where(e => e is C.BarChartSeries or C.LineChartSeries or C.PieChartSeries);
+
+        var sIdx = 0;
+        foreach (var ser in rawSeries)
+        {
+            var name = ser.GetFirstChild<C.SeriesText>()?.InnerText?.Trim();
+            if (string.IsNullOrWhiteSpace(name)) name = $"Series {sIdx + 1}";
+
+            var sColor = ser.GetFirstChild<C.ChartShapeProperties>()?.GetFirstChild<A.SolidFill>()?.RgbColorModelHex?.Val?.Value
+                ?? ser.GetFirstChild<C.ChartShapeProperties>()?.GetFirstChild<A.Outline>()?.GetFirstChild<A.SolidFill>()?.RgbColorModelHex?.Val?.Value;
+            var hex = !string.IsNullOrWhiteSpace(sColor) && sColor.Length == 6 ? "#" + sColor.ToUpperInvariant() : palette[sIdx % palette.Length];
+
+            if (categories.Count == 0)
+            {
+                var catPts = ser.GetFirstChild<C.CategoryAxisData>()?.Descendants<C.StringPoint>()
+                    .OrderBy(p => p.Index?.Value ?? 0U)
+                    .Select(p => p.NumericValue?.Text ?? string.Empty)
+                    .ToList();
+                if (catPts is { Count: > 0 }) categories.AddRange(catPts);
+            }
+
+            var vals = ser.GetFirstChild<C.Values>()?.Descendants<C.NumericPoint>()
+                .OrderBy(p => p.Index?.Value ?? 0U)
+                .Select(p => double.TryParse(p.NumericValue?.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : 0.0)
+                .ToList() ?? [];
+
+            foreach (var dp in ser.Elements<C.DataPoint>())
+            {
+                var idx = (int)(dp.Index?.Val?.Value ?? 0U);
+                var dpRgb = dp.GetFirstChild<C.ChartShapeProperties>()?.GetFirstChild<A.SolidFill>()?.RgbColorModelHex?.Val?.Value;
+                if (!string.IsNullOrWhiteSpace(dpRgb) && dpRgb.Length == 6)
+                    pointColors[idx] = "#" + dpRgb.ToUpperInvariant();
+            }
+
+            seriesList.Add(new SlideChartSeries(name, hex, vals));
+            sIdx++;
+        }
+
+        var maxPts = Math.Max(categories.Count, seriesList.FirstOrDefault()?.Values.Count ?? 0);
+        var items = new List<SlideChartItem>();
+        for (var i = 0; i < maxPts; i++)
+        {
+            var lbl = i < categories.Count ? categories[i] : $"Item {i + 1}";
+            var val = seriesList.Count > 0 && i < seriesList[0].Values.Count ? seriesList[0].Values[i] : 0;
+            var col = pointColors.TryGetValue(i, out var pc) ? pc : palette[i % palette.Length];
+            items.Add(new SlideChartItem(lbl, val, col));
+        }
+
+        var xfrm = gf.Transform;
+        var x = (xfrm?.Offset?.X?.Value ?? 0L) / (double)sldW;
+        var y = (xfrm?.Offset?.Y?.Value ?? 0L) / (double)sldH;
+        var w = (xfrm?.Extents?.Cx?.Value ?? (long)(sldW * 0.7)) / (double)sldW;
+        var h = (xfrm?.Extents?.Cy?.Value ?? (long)(sldH * 0.5)) / (double)sldH;
+        var (metaOp, metaAnim) = ParseElementMeta(gf.NonVisualGraphicFrameProperties?.NonVisualDrawingProperties?.Description?.Value);
+
+        return new SlideElement
+        {
+            Kind = SlideElementKind.Chart,
+            ChartKind = kind,
+            X = Math.Clamp(x, 0, 0.95),
+            Y = Math.Clamp(y, 0, 0.95),
+            Width = Math.Clamp(w, 0.1, 1.0),
+            Height = Math.Clamp(h, 0.08, 1.0),
+            Text = title,
+            FontSize = 13,
+            Opacity = metaOp,
+            AnimationOrder = metaAnim,
+            TextColorHex = "#F8FAFC",
+            FillColorHex = "#1E293B",
+            StrokeColorHex = "#334155",
+            ChartData = items,
+            ChartSeries = seriesList.Count > 1 ? seriesList : []
+        };
     }
 
     private static P.Picture BuildPicture(SlidePart slidePart, SlideElement el, uint id)
@@ -548,7 +798,7 @@ public static class PptxSerializer
                 new A.PresetGeometry(new A.AdjustValueList()) { Preset = A.ShapeTypeValues.Rectangle }));
     }
 
-    private static SlideElement? ReadShape(P.Shape sp, long sldW, long sldH, Dictionary<string, string> schemeColors)
+    private static SlideElement? ReadShape(P.Shape sp, SlidePart slidePart, long sldW, long sldH, Dictionary<string, string> schemeColors)
     {
         var xfrm = sp.ShapeProperties?.Transform2D;
         var phType = sp.NonVisualShapeProperties?.ApplicationNonVisualDrawingProperties?.PlaceholderShape?.Type?.Value;
@@ -602,6 +852,8 @@ public static class PptxSerializer
         var align = SlideAlignment.Left;
         var rotation = xfrm?.Rotation?.Value is { } rot ? rot / 60000.0 : 0.0;
 
+        var parsedRichRuns = new List<SlideTextRun>();
+        var hasRichVariance = false;
         var paras = sp.TextBody?.Elements<A.Paragraph>().ToList();
         if (paras is { Count: > 0 })
         {
@@ -622,10 +874,48 @@ public static class PptxSerializer
                 if (!string.IsNullOrWhiteSpace(tc)) textHex = tc;
             }
 
+            var hyperlinkMap = slidePart.HyperlinkRelationships.ToDictionary(h => h.Id, h => h.Uri.ToString(), StringComparer.Ordinal);
             for (var i = 0; i < paras.Count; i++)
             {
-                if (i > 0) sb.Append('\n');
-                sb.Append(string.Concat(paras[i].Descendants<A.Text>().Select(t => t.Text)));
+                if (i > 0)
+                {
+                    sb.Append('\n');
+                    parsedRichRuns.Add(new SlideTextRun("\n", bold, italic, underline, textHex));
+                }
+                var hasBullet = paras[i].ParagraphProperties?.GetFirstChild<A.CharacterBullet>() is not null
+                    || paras[i].ParagraphProperties?.GetFirstChild<A.AutoNumberedBullet>() is not null;
+                var bulletPrefix = hasBullet ? "• " : string.Empty;
+                var paraRuns = paras[i].Elements<A.Run>().ToList();
+                if (paraRuns.Count == 0)
+                {
+                    var plain = bulletPrefix + string.Concat(paras[i].Descendants<A.Text>().Select(t => t.Text));
+                    sb.Append(plain);
+                    if (plain.Length > 0) parsedRichRuns.Add(new SlideTextRun(plain, bold, italic, underline, textHex));
+                }
+                else
+                {
+                    for (var rIdx = 0; rIdx < paraRuns.Count; rIdx++)
+                    {
+                        var r = paraRuns[rIdx];
+                        var rText = (rIdx == 0 ? bulletPrefix : string.Empty) + (r.Text?.Text ?? string.Empty);
+                        var rPr = r.RunProperties;
+                        var rBold = rPr?.Bold?.Value ?? bold;
+                        var rItalic = rPr?.Italic?.Value ?? italic;
+                        var rUnder = rPr?.Underline?.Value is { } ru ? ru != A.TextUnderlineValues.None : underline;
+                        var rCol = ResolveSolidFillHex(rPr?.GetFirstChild<A.SolidFill>(), schemeColors) ?? textHex;
+                        var hId = rPr?.GetFirstChild<A.HyperlinkOnClick>()?.Id?.Value;
+                        var hUrl = !string.IsNullOrEmpty(hId) && hyperlinkMap.TryGetValue(hId, out var uStr) ? uStr : null;
+
+                        if (rBold != bold || rItalic != italic || rUnder != underline ||
+                            !string.Equals(rCol, textHex, StringComparison.OrdinalIgnoreCase) || hUrl is not null)
+                        {
+                            hasRichVariance = true;
+                        }
+
+                        sb.Append(rText);
+                        parsedRichRuns.Add(new SlideTextRun(rText, rBold, rItalic, rUnder, rCol, hUrl));
+                    }
+                }
             }
         }
 
@@ -649,7 +939,8 @@ public static class PptxSerializer
             FillColorHex = fillHex,
             StrokeColorHex = strokeHex,
             CornerRadius = preset == A.ShapeTypeValues.RoundRectangle ? 10 : 0,
-            Alignment = align
+            Alignment = align,
+            RichRuns = hasRichVariance ? parsedRichRuns : []
         };
     }
 

@@ -611,7 +611,11 @@
                       CornerRadius="3" ClipToBounds="True" BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1">
                 <writerControls:WriterRulerControl PageWidth="{Binding PaperCanvasWidth}"
                                                    MarginPixels="{Binding PaperMarginPixels}"
-                                                   MarginPointsCommitted="OnRulerMarginCommitted" />
+                                                   FirstLineIndentPixels="{Binding ActiveFirstLineIndentPixels}"
+                                                   TabStopsPoints="{Binding ActiveTabStopsPoints}"
+                                                   MarginPointsCommitted="OnRulerMarginCommitted"
+                                                   FirstLineIndentPointsCommitted="OnRulerFirstLineIndentCommitted"
+                                                   TabStopsPointsCommitted="OnRulerTabStopsCommitted" />
               </Border>
               <Border Width="{Binding PaperCanvasWidth}"
                       MinHeight="1040"
@@ -715,11 +719,14 @@
                                     Runs="{Binding EffectivePreviewRuns}"
                                     RenderVersion="{Binding RunsVersion}"
                                     IsDarkPaper="{Binding IsDarkPaper}"
+                                    FirstLineIndentPixels="{Binding FirstLineIndentPixels}"
+                                    TabStopsPt="{Binding TabStopsPt}"
                                     FontFamily="{Binding AvaloniaFontFamily}"
                                     FontSize="{Binding DisplayFontSize}"
                                     LineHeight="{Binding DisplayLineHeight}"
                                     Foreground="{Binding AvaloniaForeground}"
                                     TextAlignment="{Binding AvaloniaTextAlignment}"
+                                    IsHitTestVisible="False"
                                     Padding="2,1" />
                                 <TextBox IsVisible="{Binding ShowPlainEditor}"
                                          Classes="writer-block"
@@ -731,7 +738,8 @@
                                          LineHeight="{Binding DisplayLineHeight}"
                                          FontWeight="{Binding AvaloniaFontWeight}"
                                          FontStyle="{Binding AvaloniaFontStyle}"
-                                         Foreground="{Binding AvaloniaForeground}"
+                                         Foreground="{Binding EditorForeground}"
+                                         SelectionBrush="#554F8CFF"
                                          CaretBrush="{Binding CaretBrush}"
                                          TextAlignment="{Binding AvaloniaTextAlignment}"
                                          GotFocus="OnBlockTextBoxGotFocus"

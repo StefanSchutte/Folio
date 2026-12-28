@@ -11,12 +11,12 @@ namespace Folio.Pdf.Core.Rendering;
 /// </summary>
 public interface IPdfPageRenderer
 {
-    RenderedPage RenderPage(string filePath, int sourcePageIndex, int dpi, int rotationDegrees);
+    RenderedPage RenderPage(string filePath, int sourcePageIndex, int dpi, int rotationDegrees, string? password = null);
 }
 
 public sealed class PdfiumPageRenderer : IPdfPageRenderer
 {
-    public RenderedPage RenderPage(string filePath, int sourcePageIndex, int dpi, int rotationDegrees)
+    public RenderedPage RenderPage(string filePath, int sourcePageIndex, int dpi, int rotationDegrees, string? password = null)
     {
         if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
             throw new PlatformNotSupportedException("PDFium rendering is only supported on Windows, Linux, and macOS.");
@@ -30,7 +30,7 @@ public sealed class PdfiumPageRenderer : IPdfPageRenderer
 
         // Guarded above for Windows/Linux/macOS; PDFtoImage's SupportedOSPlatform attributes target desktop + mobile runtimes.
 #pragma warning disable CA1416
-        using var bitmap = Conversion.ToImage(stream, page: (Index)sourcePageIndex, leaveOpen: true, options: options);
+        using var bitmap = Conversion.ToImage(stream, page: (Index)sourcePageIndex, leaveOpen: true, password: password, options: options);
 #pragma warning restore CA1416
 
         if (bitmap.ColorType == SKColorType.Bgra8888)

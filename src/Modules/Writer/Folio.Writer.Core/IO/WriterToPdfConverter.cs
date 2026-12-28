@@ -174,9 +174,34 @@ public sealed class WriterToPdfConverter : IDocumentConverter
                 return result;
             }
 
-            void DrawWrapped(string text, XFont font, XBrush brush, double x, double maxW, double lineH, WriterAlignment align, bool underline, bool strike, double firstLineIndent = 0, bool countLineNumbers = true)
+            string ExpandTabs(string s, IReadOnlyList<double>? tabStops)
             {
-                var paragraphs = (text ?? string.Empty).Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+                if (string.IsNullOrEmpty(s) || !s.Contains('\t')) return s;
+                var stops = tabStops is { Count: > 0 } ? tabStops.OrderBy(t => t).ToList() : null;
+                var sb = new System.Text.StringBuilder(s.Length + 16);
+                var colPt = 0.0;
+                foreach (var ch in s)
+                {
+                    if (ch == '\t')
+                    {
+                        var nextStop = stops?.FirstOrDefault(st => st > colPt + 4) ?? (Math.Floor(colPt / 36.0) + 1) * 36.0;
+                        if (nextStop <= colPt) nextStop = colPt + 36.0;
+                        var spaces = Math.Clamp((int)Math.Round((nextStop - colPt) / 4.2), 2, 24);
+                        sb.Append(' ', spaces);
+                        colPt = nextStop;
+                    }
+                    else
+                    {
+                        sb.Append(ch);
+                        colPt += 5.2;
+                    }
+                }
+                return sb.ToString();
+            }
+
+            void DrawWrapped(string text, XFont font, XBrush brush, double x, double maxW, double lineH, WriterAlignment align, bool underline, bool strike, double firstLineIndent = 0, bool countLineNumbers = true, IReadOnlyList<double>? tabStops = null)
+            {
+                var paragraphs = ExpandTabs(text ?? string.Empty, tabStops).Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
                 foreach (var para in paragraphs)
                 {
                     if (string.IsNullOrEmpty(para))
@@ -252,7 +277,7 @@ public sealed class WriterToPdfConverter : IDocumentConverter
                              : ir.ScriptMode == WriterScriptMode.Subscript ? baseSize * 0.25
                              : 0.0;
 
-                    var paraParts = ir.Text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+                    var paraParts = ExpandTabs(ir.Text, block.TabStopsPt).Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
                     for (var pIdx = 0; pIdx < paraParts.Length; pIdx++)
                     {
                         if (pIdx > 0)
@@ -291,11 +316,12 @@ public sealed class WriterToPdfConverter : IDocumentConverter
                     var extraSpace = block.Alignment == WriterAlignment.Justify && !isLastLine && ln.Count > 1 && lineWidth < maxW
                         ? Math.Min(12.0, (maxW - lineWidth) / (ln.Count - 1))
                         : 0.0;
+                    var flIndent = li == 0 ? Math.Max(0, block.FirstLineIndentPt) : 0.0;
                     var curX = block.Alignment switch
                     {
                         WriterAlignment.Center => x + Math.Max(0, (maxW - lineWidth) / 2.0),
                         WriterAlignment.Right => x + Math.Max(0, maxW - lineWidth),
-                        _ => x
+                        _ => x + flIndent
                     };
                     foreach (var t in ln)
                     {
@@ -586,7 +612,7 @@ public sealed class WriterToPdfConverter : IDocumentConverter
                         else if (block.HasRichRuns)
                             DrawRichRuns(block, ox + indentPx, contentW - indentPx, lineH);
                         else
-                            DrawWrapped(block.Text, font, brush, ox + indentPx, contentW - indentPx, lineH, block.Alignment, block.Underline, block.Strikethrough, block.FirstLineIndentPt);
+                            DrawWrapped(block.Text, font, brush, ox + indentPx, contentW - indentPx, lineH, block.Alignment, block.Underline, block.Strikethrough, block.FirstLineIndentPt, tabStops: block.TabStopsPt);
                         y += block.SpacingAfterPt ?? block.Kind switch
                         {
                             WriterBlockKind.Title => 4,

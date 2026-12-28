@@ -17,7 +17,7 @@ public sealed class PdfRenderSchedulerTests
         public int MaxConcurrent => Volatile.Read(ref _maxConcurrent);
         public int CallCount => Volatile.Read(ref _callCount);
 
-        public RenderedPage RenderPage(string filePath, int sourcePageIndex, int dpi, int rotationDegrees)
+        public RenderedPage RenderPage(string filePath, int sourcePageIndex, int dpi, int rotationDegrees, string? password = null)
         {
             var current = Interlocked.Increment(ref _inFlight);
             Interlocked.Increment(ref _callCount);

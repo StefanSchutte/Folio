@@ -78,6 +78,10 @@
           <Button Classes="toolbar" Classes.active="{Binding WordWrap}" Command="{Binding ToggleWordWrapCommand}" Content="Wrap" FontSize="10.5" MinHeight="24" Padding="6,2" ToolTip.Tip="Toggle Line Word Wrap" />
           <Button Classes="toolbar" Classes.active="{Binding ShowWhitespace}" Command="{Binding ToggleShowWhitespaceCommand}" Content="¶" FontSize="11" MinHeight="24" Padding="6,2" ToolTip.Tip="Show Whitespace Characters (· / →)" />
           <Button Classes="toolbar" Classes.active="{Binding CollapseUnchanged}" Command="{Binding ToggleCollapseUnchangedCommand}" Content="Context" FontSize="10.5" MinHeight="24" Padding="6,2" ToolTip.Tip="Collapse Unchanged Lines (±3 context)" />
+          <Button Classes="toolbar" Classes.active="{Binding IsInlineEditing}" Command="{Binding ToggleInlineEditingCommand}" Content="✎ Inline" FontSize="10.5" MinHeight="24" Padding="6,2" ToolTip.Tip="Edit Left &amp; Right lines directly inside the Side-by-Side Diff panes" />
+          <ComboBox ItemsSource="{Binding AvailableAlgorithms}" SelectedItem="{Binding SelectedAlgorithm}"
+                    FontSize="10.5" MinHeight="24" Height="24" Padding="6,1" MinWidth="74" VerticalAlignment="Center"
+                    ToolTip.Tip="Diff Algorithm: Auto (Myers + Patience/Histogram fallback on large files), Patience, or Myers" />
           <Button Classes="toolbar" Classes.active="{Binding IsFindOpen}" Command="{Binding OpenFindCommand}" Width="24" MinHeight="24" Padding="0" ToolTip.Tip="Find in Diff (Ctrl+F)">
             <uiControls:FolioIcon Data="{StaticResource IconSearch}" Size="12" />
           </Button>
@@ -139,17 +143,25 @@
     <!-- Row 2: Column Header Strip -->
     <Border Grid.Row="2" Background="{DynamicResource FolioSurfaceBg}">
       <Grid ColumnDefinitions="*,1,*">
-        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="14,0">
-          <Border Width="7" Height="7" CornerRadius="4" Background="{DynamicResource FolioBadgePdfFg}" Opacity="0.8" />
-          <TextBlock Text="{Binding LeftTitle}" FontSize="11.5" FontWeight="SemiBold"
-                     Foreground="{DynamicResource FolioTextPrimary}" TextTrimming="CharacterEllipsis" />
-        </StackPanel>
+        <Grid Grid.Column="0" ColumnDefinitions="*,Auto" Margin="14,0">
+          <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+            <Border Width="7" Height="7" CornerRadius="4" Background="{DynamicResource FolioBadgePdfFg}" Opacity="0.8" />
+            <TextBlock Text="{Binding LeftTitle}" FontSize="11.5" FontWeight="SemiBold"
+                       Foreground="{DynamicResource FolioTextPrimary}" TextTrimming="CharacterEllipsis" />
+          </StackPanel>
+          <Button Grid.Column="1" Classes="toolbar" Command="{Binding SaveLeftFileCommand}" Content="Save L"
+                  FontSize="10" MinHeight="20" Padding="6,1" VerticalAlignment="Center" ToolTip.Tip="Save Left Pane to Disk" />
+        </Grid>
         <Border Grid.Column="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
-        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="14,0">
-          <Border Width="7" Height="7" CornerRadius="4" Background="{DynamicResource FolioBadgeSheetsFg}" Opacity="0.8" />
-          <TextBlock Text="{Binding RightTitle}" FontSize="11.5" FontWeight="SemiBold"
-                     Foreground="{DynamicResource FolioTextPrimary}" TextTrimming="CharacterEllipsis" />
-        </StackPanel>
+        <Grid Grid.Column="2" ColumnDefinitions="*,Auto" Margin="14,0">
+          <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+            <Border Width="7" Height="7" CornerRadius="4" Background="{DynamicResource FolioBadgeSheetsFg}" Opacity="0.8" />
+            <TextBlock Text="{Binding RightTitle}" FontSize="11.5" FontWeight="SemiBold"
+                       Foreground="{DynamicResource FolioTextPrimary}" TextTrimming="CharacterEllipsis" />
+          </StackPanel>
+          <Button Grid.Column="1" Classes="toolbar" Command="{Binding SaveRightFileCommand}" Content="Save R"
+                  FontSize="10" MinHeight="20" Padding="6,1" VerticalAlignment="Center" ToolTip.Tip="Save Right Pane to Disk" />
+        </Grid>
       </Grid>
     </Border>
 
@@ -200,14 +212,28 @@
                 </Border>
                 <TextBlock Grid.Column="1" Text="{Binding LeftSign}" FontFamily="{StaticResource DiffMonoFont}" FontSize="12"
                            FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{Binding LeftSignFg}" />
-                <diffControls:DiffHighlightBlock Grid.Column="2"
-                                                 Spans="{Binding LeftSpans}"
-                                                 FallbackText="{Binding LeftText}"
-                                                 IsAddedSide="False"
-                                                 ShowWhitespace="{Binding #Root.((vm:DiffViewModel)DataContext).ShowWhitespace}"
-                                                 FontFamily="{StaticResource DiffMonoFont}" FontSize="12"
-                                                 VerticalAlignment="Center" Margin="2,2,8,2" Foreground="{DynamicResource FolioTextPrimary}"
-                                                 TextWrapping="{Binding #Root.((vm:DiffViewModel)DataContext).CodeWrapMode}" />
+                <Grid Grid.Column="2">
+                  <diffControls:DiffHighlightBlock IsVisible="{Binding #Root.((vm:DiffViewModel)DataContext).IsNotInlineEditing}"
+                                                   Spans="{Binding LeftSpans}"
+                                                   FallbackText="{Binding LeftText}"
+                                                   IsAddedSide="False"
+                                                   ShowWhitespace="{Binding #Root.((vm:DiffViewModel)DataContext).ShowWhitespace}"
+                                                   FontFamily="{StaticResource DiffMonoFont}" FontSize="12"
+                                                   VerticalAlignment="Center" Margin="2,2,8,2" Foreground="{DynamicResource FolioTextPrimary}"
+                                                   TextWrapping="{Binding #Root.((vm:DiffViewModel)DataContext).CodeWrapMode}" />
+                  <Grid IsVisible="{Binding #Root.((vm:DiffViewModel)DataContext).IsInlineEditing}">
+                    <TextBox IsVisible="{Binding CanEditLeft}"
+                             Text="{Binding LeftText, Mode=OneWay}"
+                             Tag="{Binding LeftLineNumber}"
+                             FontFamily="{StaticResource DiffMonoFont}" FontSize="12"
+                             Background="Transparent" BorderThickness="0" Padding="2,1,8,1" MinHeight="18"
+                             VerticalContentAlignment="Center" Foreground="{DynamicResource FolioTextPrimary}"
+                             LostFocus="OnInlineLeftLostFocus" KeyDown="OnInlineLeftKeyDown" />
+                    <TextBlock IsVisible="{Binding !CanEditLeft}" Text="{Binding LeftText}"
+                               FontFamily="{StaticResource DiffMonoFont}" FontSize="12" Opacity="0.5"
+                               VerticalAlignment="Center" Margin="2,2,8,2" Foreground="{DynamicResource FolioTextMuted}" />
+                  </Grid>
+                </Grid>
               </Grid>
 
               <!-- Center Inline Merge Gutter -->
@@ -228,14 +254,28 @@
                 </Border>
                 <TextBlock Grid.Column="1" Text="{Binding RightSign}" FontFamily="{StaticResource DiffMonoFont}" FontSize="12"
                            FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{Binding RightSignFg}" />
-                <diffControls:DiffHighlightBlock Grid.Column="2"
-                                                 Spans="{Binding RightSpans}"
-                                                 FallbackText="{Binding RightText}"
-                                                 IsAddedSide="True"
-                                                 ShowWhitespace="{Binding #Root.((vm:DiffViewModel)DataContext).ShowWhitespace}"
-                                                 FontFamily="{StaticResource DiffMonoFont}" FontSize="12"
-                                                 VerticalAlignment="Center" Margin="2,2,8,2" Foreground="{DynamicResource FolioTextPrimary}"
-                                                 TextWrapping="{Binding #Root.((vm:DiffViewModel)DataContext).CodeWrapMode}" />
+                <Grid Grid.Column="2">
+                  <diffControls:DiffHighlightBlock IsVisible="{Binding #Root.((vm:DiffViewModel)DataContext).IsNotInlineEditing}"
+                                                   Spans="{Binding RightSpans}"
+                                                   FallbackText="{Binding RightText}"
+                                                   IsAddedSide="True"
+                                                   ShowWhitespace="{Binding #Root.((vm:DiffViewModel)DataContext).ShowWhitespace}"
+                                                   FontFamily="{StaticResource DiffMonoFont}" FontSize="12"
+                                                   VerticalAlignment="Center" Margin="2,2,8,2" Foreground="{DynamicResource FolioTextPrimary}"
+                                                   TextWrapping="{Binding #Root.((vm:DiffViewModel)DataContext).CodeWrapMode}" />
+                  <Grid IsVisible="{Binding #Root.((vm:DiffViewModel)DataContext).IsInlineEditing}">
+                    <TextBox IsVisible="{Binding CanEditRight}"
+                             Text="{Binding RightText, Mode=OneWay}"
+                             Tag="{Binding RightLineNumber}"
+                             FontFamily="{StaticResource DiffMonoFont}" FontSize="12"
+                             Background="Transparent" BorderThickness="0" Padding="2,1,8,1" MinHeight="18"
+                             VerticalContentAlignment="Center" Foreground="{DynamicResource FolioTextPrimary}"
+                             LostFocus="OnInlineRightLostFocus" KeyDown="OnInlineRightKeyDown" />
+                    <TextBlock IsVisible="{Binding !CanEditRight}" Text="{Binding RightText}"
+                               FontFamily="{StaticResource DiffMonoFont}" FontSize="12" Opacity="0.5"
+                               VerticalAlignment="Center" Margin="2,2,8,2" Foreground="{DynamicResource FolioTextMuted}" />
+                  </Grid>
+                </Grid>
               </Grid>
             </Grid>
           </DataTemplate>
@@ -438,13 +478,28 @@
         </ListBox>
       </Grid>
 
-      <!-- Visual Image Pixel-Delta Heatmap View -->
-      <Grid IsVisible="{Binding IsVisualImageMode}" RowDefinitions="34,1,*">
+      <!-- Visual Image Pixel-Delta Heatmap & Slider-Wipe View -->
+      <Grid IsVisible="{Binding IsVisualImageMode}" RowDefinitions="38,1,*">
         <Border Grid.Row="0" Background="{DynamicResource FolioChromeBg}" Padding="14,0">
-          <TextBlock Text="{Binding ImageDiffSummary}" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextSecondary}" />
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBlock Grid.Column="0" Text="{Binding ImageDiffSummary}" FontSize="11.5" FontWeight="SemiBold"
+                       VerticalAlignment="Center" Foreground="{DynamicResource FolioTextSecondary}" TextTrimming="CharacterEllipsis" />
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+              <TextBlock Text="{Binding ImageColorTolerance, StringFormat='ΔRGB Tol: {0}'}" FontSize="10.5" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
+              <Slider Minimum="0" Maximum="64" Value="{Binding ImageColorTolerance}" Width="90" VerticalAlignment="Center"
+                      ToolTip.Tip="Color Tolerance (0 = exact pixel match, higher = ignore minor compression/anti-aliasing jitter)" />
+              <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" />
+              <Button Classes="toolbar" Classes.active="{Binding IsImageWipeMode}" Command="{Binding ToggleImageWipeModeCommand}"
+                      Content="↔ Slider Wipe" FontSize="10.5" MinHeight="24" Padding="8,2" ToolTip.Tip="Toggle between 3-Pane Pixel Heatmap and Interactive Slider-Wipe Overlay" />
+              <StackPanel IsVisible="{Binding IsImageWipeMode}" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                <Slider Minimum="0" Maximum="100" Value="{Binding ImageWipePercent}" Width="90" VerticalAlignment="Center" />
+                <TextBlock Text="{Binding ImageWipePercent, StringFormat='{}{0:0}%'}" FontSize="10.5" Width="32" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
+              </StackPanel>
+            </StackPanel>
+          </Grid>
         </Border>
         <Border Grid.Row="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
-        <Grid Grid.Row="2" ColumnDefinitions="*,1,*,1,*" Margin="12">
+        <Grid Grid.Row="2" IsVisible="{Binding IsImageSideBySideMode}" ColumnDefinitions="*,1,*,1,*" Margin="12">
           <Grid Grid.Column="0" RowDefinitions="24,*">
             <TextBlock Grid.Row="0" Text="LEFT IMAGE" FontSize="10" FontWeight="Bold" HorizontalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
             <Image Grid.Row="1" Source="{Binding LeftDiffBitmap}" Stretch="Uniform" Margin="6" />
@@ -460,6 +515,75 @@
             <Image Grid.Row="1" Source="{Binding RightDiffBitmap}" Stretch="Uniform" Margin="6" />
           </Grid>
         </Grid>
+        <Border Grid.Row="2" IsVisible="{Binding IsImageWipeMode}" Margin="16" CornerRadius="8"
+                Background="{DynamicResource FolioSurfaceBg}" BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1">
+          <diffControls:ImageWipeCompareControl LeftImage="{Binding LeftDiffBitmap}"
+                                                RightImage="{Binding RightDiffBitmap}"
+                                                WipePercent="{Binding ImageWipePercent, Mode=TwoWay}" />
+        </Border>
+      </Grid>
+
+      <!-- Fixed-Offset Full Binary Hex Grid View -->
+      <Grid IsVisible="{Binding IsBinaryHexMode}" RowDefinitions="38,1,26,1,*">
+        <Border Grid.Row="0" Background="{DynamicResource FolioChromeBg}" Padding="14,0">
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBlock Grid.Column="0" Text="{Binding HexDiffSummary}" FontSize="11.5" FontWeight="SemiBold"
+                       VerticalAlignment="Center" Foreground="{DynamicResource FolioTextSecondary}" TextTrimming="CharacterEllipsis" />
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+              <CheckBox IsChecked="{Binding HexDiffsOnly}" Content="Diffs only" FontSize="11" />
+              <TextBox Classes="compact" Width="96" Text="{Binding HexOffsetQuery}" Watermark="0x00000000"
+                       FontFamily="{StaticResource DiffMonoFont}" FontSize="11" HorizontalContentAlignment="Left" />
+              <Button Classes="toolbar" Content="Go" Command="{Binding JumpToHexOffsetCommand}" FontSize="10.5" Padding="7,3" />
+              <Button Classes="toolbar" Content="Prev Diff" Command="{Binding PrevHexDiffCommand}" FontSize="10.5" Padding="7,3" />
+              <Button Classes="toolbar" Content="Next Diff" Command="{Binding NextHexDiffCommand}" FontSize="10.5" Padding="7,3" />
+            </StackPanel>
+          </Grid>
+        </Border>
+        <Border Grid.Row="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
+        <Border Grid.Row="2" Background="{DynamicResource FolioSurfaceBg}" Padding="12,0">
+          <Grid ColumnDefinitions="88,12,*,150,16,*,150">
+            <TextBlock Grid.Column="0" Text="OFFSET" FontFamily="{StaticResource DiffMonoFont}" FontSize="10" FontWeight="Bold" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
+            <TextBlock Grid.Column="2" Text="LEFT HEX (16 BYTES)" FontFamily="{StaticResource DiffMonoFont}" FontSize="10" FontWeight="Bold" VerticalAlignment="Center" Foreground="{DynamicResource FolioBadgePdfFg}" />
+            <TextBlock Grid.Column="3" Text="LEFT ASCII" FontFamily="{StaticResource DiffMonoFont}" FontSize="10" FontWeight="Bold" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
+            <TextBlock Grid.Column="5" Text="RIGHT HEX (16 BYTES)" FontFamily="{StaticResource DiffMonoFont}" FontSize="10" FontWeight="Bold" VerticalAlignment="Center" Foreground="{DynamicResource FolioBadgeSheetsFg}" />
+            <TextBlock Grid.Column="6" Text="RIGHT ASCII" FontFamily="{StaticResource DiffMonoFont}" FontSize="10" FontWeight="Bold" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
+          </Grid>
+        </Border>
+        <Border Grid.Row="3" Background="{DynamicResource FolioBorderSubtleBrush}" />
+        <ListBox x:Name="HexDiffList" Grid.Row="4" ItemsSource="{Binding BinaryHexRows}" SelectedIndex="{Binding SelectedHexRowIndex}"
+                 Background="Transparent" BorderThickness="0" Padding="0">
+          <ListBox.Styles>
+            <Style Selector="ListBoxItem">
+              <Setter Property="Padding" Value="0" />
+              <Setter Property="Margin" Value="0" />
+              <Setter Property="MinHeight" Value="20" />
+              <Setter Property="CornerRadius" Value="0" />
+            </Style>
+          </ListBox.Styles>
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="models:BinaryHexDiffRow">
+              <Grid>
+                <Border Background="#1FF87171" IsVisible="{Binding HasDiff}" />
+                <Border Padding="12,2">
+                  <Grid ColumnDefinitions="88,12,*,150,16,*,150">
+                    <TextBlock Grid.Column="0" Text="{Binding OffsetHex}" FontFamily="{StaticResource DiffMonoFont}" FontSize="11.5"
+                               Foreground="{DynamicResource FolioAccentBrush}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    <Border Grid.Column="1" Width="6" Height="6" CornerRadius="3" Background="#EF4444" IsVisible="{Binding HasDiff}" VerticalAlignment="Center" HorizontalAlignment="Left" />
+                    <TextBlock Grid.Column="2" Text="{Binding LeftHex}" FontFamily="{StaticResource DiffMonoFont}" FontSize="11.5"
+                               Foreground="{DynamicResource FolioTextPrimary}" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="3" Text="{Binding LeftAscii}" FontFamily="{StaticResource DiffMonoFont}" FontSize="11.5"
+                               Foreground="{DynamicResource FolioTextMuted}" VerticalAlignment="Center" />
+                    <Border Grid.Column="4" Width="1" Background="{DynamicResource FolioBorderSubtleBrush}" HorizontalAlignment="Center" />
+                    <TextBlock Grid.Column="5" Text="{Binding RightHex}" FontFamily="{StaticResource DiffMonoFont}" FontSize="11.5"
+                               Foreground="{DynamicResource FolioTextPrimary}" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="6" Text="{Binding RightAscii}" FontFamily="{StaticResource DiffMonoFont}" FontSize="11.5"
+                               Foreground="{DynamicResource FolioTextMuted}" VerticalAlignment="Center" />
+                  </Grid>
+                </Border>
+              </Grid>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
       </Grid>
     </Grid>
 

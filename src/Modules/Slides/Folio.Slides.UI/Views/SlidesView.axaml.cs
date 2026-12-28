@@ -62,6 +62,13 @@ public partial class SlidesView : UserControl
             ViewModel?.SelectSlide(idx);
     }
 
+    private void OnSorterCardClicked(object? sender, RoutedEventArgs e)
+    {
+        CommitInlineText();
+        if (sender is Button { Tag: int idx })
+            ViewModel?.SelectSlideFromSorter(idx);
+    }
+
     private void OnInspectorTextLostFocus(object? sender, RoutedEventArgs e)
         => ViewModel?.CommitInspectorText();
 
@@ -188,7 +195,10 @@ public partial class SlidesView : UserControl
 
         if (e.Key == Key.F5)
         {
-            ViewModel.Present();
+            if (e.KeyModifiers.HasFlag(KeyModifiers.Shift))
+                ViewModel.PresentWithConsole();
+            else
+                ViewModel.Present();
             e.Handled = true;
         }
         else if (e.Key is Key.Delete or Key.Back && ViewModel.HasSelectedElement)
@@ -209,7 +219,7 @@ public partial class SlidesView : UserControl
         }
     }
 
-    private void OnPresentRequested(object? sender, EventArgs e)
+    private void OnPresentRequested(object? sender, bool openConsole)
     {
         if (ViewModel is null) return;
         var snapshot = new SlideDeckModel
@@ -224,7 +234,37 @@ public partial class SlidesView : UserControl
         var presenter = new PresenterWindow(snapshot, ViewModel.ActiveSlideIndex);
         var vmRef = ViewModel;
         presenter.RehearsalTimingsRecorded += timings => Dispatcher.UIThread.Post(() => vmRef.ApplyRehearsalTimings(timings));
-        presenter.Show();
+
+        // Detect secondary display for true dual-monitor presentation
+        var hostWin = TopLevel.GetTopLevel(this) as Window;
+        var screens = hostWin?.Screens?.All;
+        var secondary = screens?.FirstOrDefault(s => !s.IsPrimary);
+        var primary = screens?.FirstOrDefault(s => s.IsPrimary);
+
+        if (secondary is not null)
+        {
+            presenter.Position = secondary.Bounds.Position;
+            presenter.Show();
+            var console = new PresenterConsoleWindow(presenter);
+            if (primary is not null)
+                console.Position = new PixelPoint(primary.WorkingArea.X + 40, primary.WorkingArea.Y + 40);
+            console.Show();
+        }
+        else if (openConsole)
+        {
+            presenter.WindowState = WindowState.Normal;
+            presenter.SystemDecorations = SystemDecorations.Full;
+            presenter.Width = 960;
+            presenter.Height = 540;
+            presenter.Title = "Folio Slides — Audience Display";
+            presenter.Show();
+            var console = new PresenterConsoleWindow(presenter);
+            console.Show();
+        }
+        else
+        {
+            presenter.Show();
+        }
     }
 
     private void OnExportSlidesPngRequested(object? sender, string basePngPath)

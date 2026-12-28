@@ -239,8 +239,9 @@ public static partial class DiffTextLoader
         return sb.ToString();
     }
 
-    public static ImageDiffReport CompareImages(string leftPath, string rightPath)
+    public static ImageDiffReport CompareImages(string leftPath, string rightPath, int colorTolerance = 6)
     {
+        var tol = Math.Clamp(colorTolerance, 0, 128);
         using var bmpL = LoadBgra(leftPath);
         using var bmpR = LoadBgra(rightPath);
 
@@ -271,7 +272,7 @@ public static partial class DiffTextLoader
                 var da = Math.Abs(spanL[rowL + off + 3] - spanR[rowR + off + 3]);
                 var delta = Math.Max(Math.Max(dr, dg), Math.Max(db, da));
 
-                if (delta > 6)
+                if (delta > tol)
                 {
                     changed++;
                     spanH[rowH + off] = 48;
@@ -292,7 +293,7 @@ public static partial class DiffTextLoader
         }
 
         var pct = total > 0 ? changed * 100.0 / total : 0.0;
-        return new ImageDiffReport(w, h, changed, Math.Round(pct, 2), EncodePng(normL), EncodePng(normR), EncodePng(heat));
+        return new ImageDiffReport(w, h, changed, Math.Round(pct, 2), EncodePng(normL), EncodePng(normR), EncodePng(heat), tol);
     }
 
     private static SKBitmap LoadBgra(string path)

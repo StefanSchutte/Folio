@@ -214,8 +214,52 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
 
         _sprintTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _sprintTimer.Tick += OnSprintTick;
+        _session.BookReplaced += OnSessionBookReplaced;
+        _session.StateChanged += OnSessionStateChanged;
 
         LoadFromBook();
+    }
+
+    public bool CanUndo => _session.CommandHistory.CanUndo;
+    public bool CanRedo => _session.CommandHistory.CanRedo;
+
+    [RelayCommand]
+    public void Undo()
+    {
+        if (_session.Undo())
+            StatusMessage = "Undid last Author Studio change";
+    }
+
+    [RelayCommand]
+    public void Redo()
+    {
+        if (_session.Redo())
+            StatusMessage = "Redid Author Studio change";
+    }
+
+    private void ExecuteBookMutation(string description, Action mutate)
+    {
+        _session.Book = Book;
+        _session.ExecuteBookSnapshotCommand(description, mutate);
+        OnPropertyChanged(nameof(CanUndo));
+        OnPropertyChanged(nameof(CanRedo));
+        _onProjectMutated();
+    }
+
+    private void OnSessionStateChanged(object? sender, EventArgs e)
+    {
+        OnPropertyChanged(nameof(CanUndo));
+        OnPropertyChanged(nameof(CanRedo));
+    }
+
+    private void OnSessionBookReplaced(object? sender, EventArgs e)
+    {
+        if (_session.Book is null) return;
+        Book = _session.Book;
+        _lastTrackedWords = Book.TotalManuscriptWords;
+        LoadFromBook();
+        OnPropertyChanged(nameof(CanUndo));
+        OnPropertyChanged(nameof(CanRedo));
     }
 
     public ObservableCollection<BinderNodeRow> BinderRows { get; } = [];
@@ -899,11 +943,14 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
     public void ReplaceAllInManuscript()
     {
         if (string.IsNullOrEmpty(ManuscriptFindQuery)) return;
-        var count = Book.ReplaceAllInManuscript(ManuscriptFindQuery, ManuscriptReplaceQuery ?? string.Empty, ManuscriptFindMatchCase);
+        var count = 0;
+        ExecuteBookMutation("Replace All in Manuscript", () =>
+        {
+            count = Book.ReplaceAllInManuscript(ManuscriptFindQuery, ManuscriptReplaceQuery ?? string.Empty, ManuscriptFindMatchCase);
+        });
         SyncSelectedNodeToEditor();
         RefreshCollections();
         RefreshGoals();
-        NotifyBookChanged();
         RunManuscriptSearch();
         ManuscriptFindStatus = string.Create(CultureInfo.InvariantCulture, $"Replaced {count} occurrence{(count == 1 ? "" : "s")} across manuscript");
     }
@@ -993,92 +1040,103 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
     [RelayCommand]
     public void AddChapter()
     {
-        var num = Book.Nodes.Count(n => !n.IsTrashed && n.Kind == BookNodeKind.Chapter) + 1;
-        var ch = new BookSceneNode { Kind = BookNodeKind.Chapter, Title = string.Create(CultureInfo.InvariantCulture, $"Chapter {num}"), LabelColorHex = "#6366F1" };
-        var sc = new BookSceneNode { ParentId = ch.Id, Kind = BookNodeKind.Scene, Title = "New Scene", Synopsis = "Outline the conflict and turning point of this scene." };
-        Book.Nodes.Add(ch);
-        Book.Nodes.Add(sc);
+        BookSceneNode? sc = null;
+        ExecuteBookMutation("Add Chapter", () =>
+        {
+            var num = Book.Nodes.Count(n => !n.IsTrashed && n.Kind == BookNodeKind.Chapter) + 1;
+            var ch = new BookSceneNode { Kind = BookNodeKind.Chapter, Title = string.Create(CultureInfo.InvariantCulture, $"Chapter {num}"), LabelColorHex = "#6366F1" };
+            sc = new BookSceneNode { ParentId = ch.Id, Kind = BookNodeKind.Scene, Title = "New Scene", Synopsis = "Outline the conflict and turning point of this scene." };
+            Book.Nodes.Add(ch);
+            Book.Nodes.Add(sc);
+        });
         RefreshCollections();
         SelectedNode = sc;
-        NotifyBookChanged();
     }
 
     [RelayCommand]
     public void AddScene()
     {
-        var parentCh = Book.FindContainingChapter(SelectedNode);
-        var sc = new BookSceneNode { ParentId = parentCh?.Id, Kind = BookNodeKind.Scene, Title = $"Scene {AllActiveScenes.Count + 1}", Synopsis = "Scene summary..." };
-        // Insert right after the active chapter's last scene instead of always at the end
-        if (parentCh is not null)
+        BookSceneNode? sc = null;
+        var currentSelected = SelectedNode;
+        ExecuteBookMutation("Add Scene", () =>
         {
-            var lastIdx = Book.Nodes.IndexOf(parentCh);
-            for (var i = lastIdx + 1; i < Book.Nodes.Count; i++)
+            var parentCh = Book.FindContainingChapter(currentSelected);
+            sc = new BookSceneNode { ParentId = parentCh?.Id, Kind = BookNodeKind.Scene, Title = $"Scene {AllActiveScenes.Count + 1}", Synopsis = "Scene summary..." };
+            if (parentCh is not null)
             {
-                if (Book.Nodes[i].Kind == BookNodeKind.Chapter && !Book.Nodes[i].IsTrashed) break;
-                if (string.Equals(Book.Nodes[i].ParentId, parentCh.Id, StringComparison.Ordinal))
-                    lastIdx = i;
+                var lastIdx = Book.Nodes.IndexOf(parentCh);
+                for (var i = lastIdx + 1; i < Book.Nodes.Count; i++)
+                {
+                    if (Book.Nodes[i].Kind == BookNodeKind.Chapter && !Book.Nodes[i].IsTrashed) break;
+                    if (string.Equals(Book.Nodes[i].ParentId, parentCh.Id, StringComparison.Ordinal))
+                        lastIdx = i;
+                }
+                Book.Nodes.Insert(lastIdx + 1, sc);
             }
-            Book.Nodes.Insert(lastIdx + 1, sc);
-        }
-        else
-        {
-            Book.Nodes.Add(sc);
-        }
+            else
+            {
+                Book.Nodes.Add(sc);
+            }
+        });
         RefreshCollections();
         SelectedNode = sc;
-        NotifyBookChanged();
     }
 
     [RelayCommand]
     public void AddFrontMatter()
     {
-        var fm = new BookSceneNode { Kind = BookNodeKind.FrontMatter, Title = "Prologue / Foreword", LabelColorHex = "#A855F7", Synopsis = "Front matter section." };
-        Book.Nodes.Insert(0, fm);
+        BookSceneNode? fm = null;
+        ExecuteBookMutation("Add Front Matter", () =>
+        {
+            fm = new BookSceneNode { Kind = BookNodeKind.FrontMatter, Title = "Prologue / Foreword", LabelColorHex = "#A855F7", Synopsis = "Front matter section." };
+            Book.Nodes.Insert(0, fm);
+        });
         RefreshCollections();
         SelectedNode = fm;
-        NotifyBookChanged();
     }
 
     [RelayCommand]
     public void AddBackMatter()
     {
-        var bm = new BookSceneNode { Kind = BookNodeKind.BackMatter, Title = "Epilogue / Appendix", LabelColorHex = "#A855F7", Synopsis = "Back matter section." };
-        Book.Nodes.Add(bm);
+        BookSceneNode? bm = null;
+        ExecuteBookMutation("Add Back Matter", () =>
+        {
+            bm = new BookSceneNode { Kind = BookNodeKind.BackMatter, Title = "Epilogue / Appendix", LabelColorHex = "#A855F7", Synopsis = "Back matter section." };
+            Book.Nodes.Add(bm);
+        });
         RefreshCollections();
         SelectedNode = bm;
-        NotifyBookChanged();
     }
 
-    [RelayCommand] public void MoveSelectedNodeUp() { if (SelectedNode is not null && Book.MoveNode(SelectedNode.Id, true)) { RefreshCollections(); NotifyBookChanged(); } }
-    [RelayCommand] public void MoveSelectedNodeDown() { if (SelectedNode is not null && Book.MoveNode(SelectedNode.Id, false)) { RefreshCollections(); NotifyBookChanged(); } }
+    [RelayCommand] public void MoveSelectedNodeUp() { if (SelectedNode is { } n) { ExecuteBookMutation("Move Node Up", () => Book.MoveNode(n.Id, true)); RefreshCollections(); } }
+    [RelayCommand] public void MoveSelectedNodeDown() { if (SelectedNode is { } n) { ExecuteBookMutation("Move Node Down", () => Book.MoveNode(n.Id, false)); RefreshCollections(); } }
 
     [RelayCommand]
     public void TrashSelectedNode()
     {
         if (SelectedNode is null) return;
-        Book.TrashNode(SelectedNode.Id);
+        var id = SelectedNode.Id;
+        ExecuteBookMutation("Move to Trash", () => Book.TrashNode(id));
         RefreshCollections();
         SelectedNode = BinderRows.FirstOrDefault()?.Node;
-        NotifyBookChanged();
     }
 
     [RelayCommand]
     public void EmptyTrash()
     {
-        var removed = Book.EmptyTrash();
+        var removed = 0;
+        ExecuteBookMutation("Empty Trash", () => removed = Book.EmptyTrash());
         if (removed > 0)
         {
             RefreshCollections();
-            NotifyBookChanged();
             StatusMessage = $"Permanently deleted {removed} trashed item(s)";
         }
     }
 
     public void RestoreTrashedNode(string nodeId)
     {
-        Book.RestoreFromTrash(nodeId);
+        ExecuteBookMutation("Restore from Trash", () => Book.RestoreFromTrash(nodeId));
         RefreshCollections();
-        NotifyBookChanged();
     }
 
     public void OpenCardInDraft(BookSceneNode card)
@@ -1090,60 +1148,60 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
 
     public void CycleCardStatus(BookSceneNode card)
     {
-        card.Status = card.Status switch
+        ExecuteBookMutation("Cycle Scene Status", () =>
         {
-            SceneStatus.Outline => SceneStatus.FirstDraft,
-            SceneStatus.FirstDraft => SceneStatus.Revised,
-            SceneStatus.Revised => SceneStatus.Final,
-            _ => SceneStatus.Outline
-        };
+            card.Status = card.Status switch
+            {
+                SceneStatus.Outline => SceneStatus.FirstDraft,
+                SceneStatus.FirstDraft => SceneStatus.Revised,
+                SceneStatus.Revised => SceneStatus.Final,
+                _ => SceneStatus.Outline
+            };
+        });
         RefreshCollections();
-        NotifyBookChanged();
     }
 
     public void MoveCard(BookSceneNode card, bool moveUp)
     {
-        if (Book.MoveNode(card.Id, moveUp))
-        {
-            RefreshCollections();
-            NotifyBookChanged();
-        }
+        ExecuteBookMutation("Reorder Corkboard Card", () => Book.MoveNode(card.Id, moveUp));
+        RefreshCollections();
     }
 
     [RelayCommand]
     public void TakeSnapshot()
     {
         if (SelectedNode is null) return;
-        var snap = Book.TakeSnapshot(SelectedNode.Id);
+        var id = SelectedNode.Id;
+        BookSnapshot? snap = null;
+        ExecuteBookMutation("Take Snapshot", () => snap = Book.TakeSnapshot(id));
         if (snap is not null)
         {
             SyncSelectedNodeToEditor();
             StatusMessage = $"Saved '{snap.Title}' ({snap.WordCount} words)";
-            NotifyBookChanged();
         }
     }
 
     public void RestoreSnapshot(string snapshotId)
     {
         if (SelectedNode is null) return;
-        if (Book.RestoreSnapshot(SelectedNode.Id, snapshotId))
+        var id = SelectedNode.Id;
+        var ok = false;
+        ExecuteBookMutation("Restore Snapshot", () => ok = Book.RestoreSnapshot(id, snapshotId));
+        if (ok)
         {
             SyncSelectedNodeToEditor();
             RefreshBinderWordCounts();
             RefreshGoals();
             StatusMessage = "Restored snapshot (previous draft auto-backed up).";
-            NotifyBookChanged();
         }
     }
 
     public void DeleteSnapshot(string snapshotId)
     {
         if (SelectedNode is null) return;
-        if (Book.DeleteSnapshot(SelectedNode.Id, snapshotId))
-        {
-            SyncSelectedNodeToEditor();
-            NotifyBookChanged();
-        }
+        var id = SelectedNode.Id;
+        ExecuteBookMutation("Delete Snapshot", () => Book.DeleteSnapshot(id, snapshotId));
+        SyncSelectedNodeToEditor();
     }
 
     // --- Cross-Suite Research Binder Links ---
@@ -1192,23 +1250,24 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
             StoryEntityKind.ResearchSource => "#10B981",
             _ => "#2DD4BF"
         };
-        var ent = new StoryEntity { Kind = kind, Name = $"New {kind}", ColorHex = color };
-        Book.Entities.Add(ent);
+        StoryEntity? ent = null;
+        ExecuteBookMutation($"Add {kind}", () =>
+        {
+            ent = new StoryEntity { Kind = kind, Name = $"New {kind}", ColorHex = color };
+            Book.Entities.Add(ent);
+        });
         RefreshCollections();
         SelectedEntity = ent;
-        NotifyBookChanged();
     }
 
     [RelayCommand]
     public void DeleteSelectedEntity()
     {
         if (SelectedEntity is null) return;
-        if (Book.DeleteEntity(SelectedEntity.Id))
-        {
-            RefreshCollections();
-            SelectedEntity = Entities.FirstOrDefault();
-            NotifyBookChanged();
-        }
+        var id = SelectedEntity.Id;
+        ExecuteBookMutation("Delete Story Entity", () => Book.DeleteEntity(id));
+        RefreshCollections();
+        SelectedEntity = Entities.FirstOrDefault();
     }
 
     [RelayCommand]
@@ -1216,18 +1275,17 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
     {
         if (SelectedEntity is null || RelationTargetEntity is null || SelectedEntity.Id == RelationTargetEntity.Id) return;
         var label = string.IsNullOrWhiteSpace(NewRelationLabel) ? "Connected" : NewRelationLabel.Trim();
-        Book.Relations.Add(new StoryRelation(Guid.NewGuid().ToString("N")[..8], SelectedEntity.Id, RelationTargetEntity.Id, label));
+        var srcId = SelectedEntity.Id;
+        var dstId = RelationTargetEntity.Id;
+        ExecuteBookMutation("Add Relationship", () =>
+            Book.Relations.Add(new StoryRelation(Guid.NewGuid().ToString("N")[..8], srcId, dstId, label)));
         RefreshCollections();
-        NotifyBookChanged();
     }
 
     public void DeleteRelationship(string relationId)
     {
-        if (Book.DeleteRelation(relationId))
-        {
-            RefreshCollections();
-            NotifyBookChanged();
-        }
+        ExecuteBookMutation("Delete Relationship", () => Book.DeleteRelation(relationId));
+        RefreshCollections();
     }
 
     public void JumpToMentionScene(string sceneId) => JumpToSceneById(sceneId);
@@ -1235,10 +1293,9 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
     [RelayCommand]
     public void ApplyBeatTemplate()
     {
-        Book.ApplyBeatTemplate(SelectedBeatTemplate);
+        ExecuteBookMutation($"Apply {SelectedBeatTemplate}", () => Book.ApplyBeatTemplate(SelectedBeatTemplate));
         RefreshCollections();
         StatusMessage = $"Applied '{SelectedBeatTemplate}' plot structure.";
-        NotifyBookChanged();
     }
 
     [RelayCommand]
@@ -1246,7 +1303,7 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
     {
         if (string.IsNullOrWhiteSpace(NewBeatTitle)) return;
         var ch = int.TryParse(NewBeatChapterText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedCh) ? Math.Max(1, parsedCh) : 1;
-        Book.PlotBeats.Add(new PlotBeat
+        var beat = new PlotBeat
         {
             Plotline = string.IsNullOrWhiteSpace(NewBeatPlotline) ? "Main Plot" : NewBeatPlotline.Trim(),
             ChapterIndex = ch,
@@ -1254,20 +1311,17 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
             Description = NewBeatDesc?.Trim() ?? string.Empty,
             LinkedSceneId = NewBeatLinkedScene?.Id,
             ColorHex = "#6366F1"
-        });
+        };
+        ExecuteBookMutation("Add Plot Beat", () => Book.PlotBeats.Add(beat));
         NewBeatTitle = string.Empty;
         NewBeatDesc = string.Empty;
         RefreshCollections();
-        NotifyBookChanged();
     }
 
     public void DeletePlotBeat(string beatId)
     {
-        if (Book.DeletePlotBeat(beatId))
-        {
-            RefreshCollections();
-            NotifyBookChanged();
-        }
+        ExecuteBookMutation("Delete Plot Beat", () => Book.DeletePlotBeat(beatId));
+        RefreshCollections();
     }
 
     // --- Prose Diagnostics ---
@@ -1456,5 +1510,7 @@ public sealed partial class AuthorStudioViewModel : ObservableObject, IDisposabl
     {
         _sprintTimer.Stop();
         _sprintTimer.Tick -= OnSprintTick;
+        _session.BookReplaced -= OnSessionBookReplaced;
+        _session.StateChanged -= OnSessionStateChanged;
     }
 }

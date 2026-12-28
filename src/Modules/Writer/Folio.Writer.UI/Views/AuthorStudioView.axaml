@@ -47,6 +47,12 @@
             </StackPanel>
           </Border>
           <Border Width="1" Height="16" Background="{DynamicResource FolioBorderBrush}" Margin="5,0" />
+          <Button Classes="toolbar" Command="{Binding UndoCommand}" IsEnabled="{Binding CanUndo}" Width="24" MinHeight="24" Padding="0" ToolTip.Tip="Undo Author Studio Change (Ctrl+Z)">
+            <uiControls:FolioIcon Data="{StaticResource IconUndo}" Size="11" />
+          </Button>
+          <Button Classes="toolbar" Command="{Binding RedoCommand}" IsEnabled="{Binding CanRedo}" Width="24" MinHeight="24" Padding="0" ToolTip.Tip="Redo Author Studio Change (Ctrl+Y)">
+            <uiControls:FolioIcon Data="{StaticResource IconRedo}" Size="11" />
+          </Button>
           <Button Classes="toolbar" Classes.active="{Binding IsManuscriptFindOpen}" Command="{Binding OpenManuscriptFindCommand}" Content="Find" FontSize="10.5" MinHeight="24" Padding="7,2" ToolTip.Tip="Search &amp; Replace Across All Chapters &amp; Scenes (Ctrl+F)" />
           <Button Classes="toolbar" Classes.active="{Binding IsZenFocusMode}" Command="{Binding ToggleZenFocusCommand}" Content="Zen Focus" FontSize="10.5" MinHeight="24" Padding="7,2" ToolTip.Tip="Hide sidebars for distraction-free drafting" />
           <Button Classes="toolbar" Command="{Binding LoadSampleNovelCommand}" Content="Sample Book" FontSize="10.5" MinHeight="24" Padding="7,2" ToolTip.Tip="Load 'The Glass Meridian' demo manuscript" />

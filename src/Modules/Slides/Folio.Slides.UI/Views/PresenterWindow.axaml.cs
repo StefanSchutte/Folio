@@ -27,6 +27,25 @@ public partial class PresenterWindow : Window
     private Polyline? _activeInk;
 
     public event Action<double[]>? RehearsalTimingsRecorded;
+    public event EventHandler? PresenterStateChanged;
+
+    public SlideDeckModel Deck => _deck;
+    public int CurrentIndex => _index;
+    public int CurrentRevealStep => _revealStep;
+    public int MaxCurrentRevealStep => _index >= 0 && _index < _deck.Slides.Count ? MaxAnimationOrder(_deck.Slides[_index]) : 0;
+    public TimeSpan TotalElapsed => _elapsed.Elapsed;
+    public TimeSpan SlideElapsed => _slideStopwatch.Elapsed;
+
+    public void AdvanceNext() => Next();
+    public void GoPrevious() => Prev();
+    public void ToggleBlackout() => ToggleCurtain("#000000");
+    public void ToggleLaserMode()
+    {
+        _laserMode = !_laserMode;
+        if (_laserMode) _penMode = false;
+        LaserDot.IsVisible = _laserMode;
+        ShowCurrent(animate: false, resetReveal: false);
+    }
 
     public PresenterWindow() : this(new SlideDeckModel(), 0) { }
 
@@ -158,6 +177,7 @@ public partial class PresenterWindow : Window
         var stepTag = maxStep > 0 ? string.Create(CultureInfo.InvariantCulture, $" [Step {_revealStep}/{maxStep}]") : string.Empty;
         CounterText.Text = string.Create(CultureInfo.InvariantCulture, $"{_index + 1} / {_deck.Slides.Count}{stepTag}{modeTag}  ·  L Laser · P Pen · B/W Screen · N Notes · Esc");
         SlideProgress.Value = (_index + 1) * 100.0 / _deck.Slides.Count;
+        PresenterStateChanged?.Invoke(this, EventArgs.Empty);
     }
 
     private void Next()

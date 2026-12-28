@@ -52,6 +52,8 @@ public partial class DiffView : UserControl
                 SideBySideList.ScrollIntoView(index);
             else if (_vm.IsUnified && index < UnifiedList.ItemCount)
                 UnifiedList.ScrollIntoView(index);
+            else if (_vm.IsBinaryHexMode && index < HexDiffList.ItemCount)
+                HexDiffList.ScrollIntoView(index);
         }, DispatcherPriority.Loaded);
     }
 
@@ -65,6 +67,36 @@ public partial class DiffView : UserControl
     {
         if (_vm is not null && sender is Button { Tag: int hunkIdx })
             _vm.MergeSpecificHunk(hunkIdx, leftToRight: false);
+    }
+
+    private void OnInlineLeftLostFocus(object? sender, RoutedEventArgs e)
+    {
+        if (_vm is not null && sender is TextBox { Tag: int lineNo } tb)
+            _vm.CommitInlineLineEdit(isLeft: true, lineNo, tb.Text ?? string.Empty);
+    }
+
+    private void OnInlineRightLostFocus(object? sender, RoutedEventArgs e)
+    {
+        if (_vm is not null && sender is TextBox { Tag: int lineNo } tb)
+            _vm.CommitInlineLineEdit(isLeft: false, lineNo, tb.Text ?? string.Empty);
+    }
+
+    private void OnInlineLeftKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && _vm is not null && sender is TextBox { Tag: int lineNo } tb)
+        {
+            _vm.CommitInlineLineEdit(isLeft: true, lineNo, tb.Text ?? string.Empty);
+            e.Handled = true;
+        }
+    }
+
+    private void OnInlineRightKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && _vm is not null && sender is TextBox { Tag: int lineNo } tb)
+        {
+            _vm.CommitInlineLineEdit(isLeft: false, lineNo, tb.Text ?? string.Empty);
+            e.Handled = true;
+        }
     }
 
     private void OnResolveConflictLeft(object? sender, RoutedEventArgs e)

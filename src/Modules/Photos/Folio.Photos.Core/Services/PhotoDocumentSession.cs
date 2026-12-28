@@ -77,7 +77,7 @@ public sealed class PhotoDocumentSession : IDocumentSession
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            using var oriented = PhotoProcessor.ApplyPipeline(_source, _rotationDegrees, _flipH, _flipV, PhotoAdjustments.Identity);
+            using var oriented = PhotoProcessor.ApplyPipeline(_source, _rotationDegrees, _flipH, _flipV, PhotoAdjustments.Identity with { NonDestructiveCrop = _adjustments.NonDestructiveCrop });
             return PhotoProcessor.ToFrame(oriented);
         }
     }
@@ -192,44 +192,88 @@ public sealed class PhotoDocumentSession : IDocumentSession
     {
         if (!normalizedRect.IsValid) return;
 
-        SKBitmap prevSource;
-        SKBitmap nextSource;
-        int prevRot;
-        bool prevFH, prevFV;
-
-        lock (_gate)
+        // Non-destructive crop: composes with any existing NonDestructiveCrop in _adjustments
+        // so original _source pixels are NEVER discarded and crop can always be reset or undone!
+        var cur = _adjustments;
+        PhotoCropRect composed;
+        if (cur.NonDestructiveCrop is { IsValid: true } existing)
         {
-            prevSource = PhotoProcessor.CloneBitmap(_source);
-            prevRot = _rotationDegrees;
-            prevFH = _flipH;
-            prevFV = _flipV;
-            using var oriented = PhotoProcessor.ApplyPipeline(_source, _rotationDegrees, _flipH, _flipV, PhotoAdjustments.Identity);
-            nextSource = PhotoProcessor.Crop(oriented, normalizedRect);
-            _undoBitmaps.Add(prevSource);
-            _undoBitmaps.Add(nextSource);
+            composed = new PhotoCropRect(
+                existing.X + normalizedRect.X * existing.Width,
+                existing.Y + normalizedRect.Y * existing.Height,
+                normalizedRect.Width * existing.Width,
+                normalizedRect.Height * existing.Height);
+        }
+        else
+        {
+            composed = normalizedRect;
         }
 
-        ExecuteEdit(new DelegatePhotoCommand(
-            "Crop Image",
-            () =>
-            {
-                _source.Dispose();
-                _source = PhotoProcessor.CloneBitmap(nextSource);
-                _rotationDegrees = 0;
-                _flipH = false;
-                _flipV = false;
-                RebuildRendered();
-            },
-            () =>
-            {
-                _source.Dispose();
-                _source = PhotoProcessor.CloneBitmap(prevSource);
-                _rotationDegrees = prevRot;
-                _flipH = prevFH;
-                _flipV = prevFV;
-                RebuildRendered();
-            },
-            () => { prevSource.Dispose(); nextSource.Dispose(); }));
+        SetAdjustments(cur with { NonDestructiveCrop = composed }, recordUndo: true);
+    }
+
+    public void ClearNonDestructiveCrop()
+    {
+        if (_adjustments.NonDestructiveCrop is null) return;
+        SetAdjustments(_adjustments with { NonDestructiveCrop = null }, recordUndo: true);
+    }
+
+    public void AddSpotHeal(PhotoSpotHeal heal)
+    {
+        var list = _adjustments.SpotHeals is { Count: > 0 } existing ? existing.Concat([heal]).ToList() : [heal];
+        SetAdjustments(_adjustments with { SpotHeals = list }, recordUndo: true);
+    }
+
+    public void ClearSpotHeals()
+    {
+        if (_adjustments.SpotHeals is not { Count: > 0 }) return;
+        SetAdjustments(_adjustments with { SpotHeals = null }, recordUndo: true);
+    }
+
+    public void AddRadialMask(PhotoRadialMask mask)
+    {
+        var list = _adjustments.RadialMasks is { Count: > 0 } existing ? existing.Concat([mask]).ToList() : [mask];
+        SetAdjustments(_adjustments with { RadialMasks = list }, recordUndo: true);
+    }
+
+    public void ClearRadialMasks()
+    {
+        if (_adjustments.RadialMasks is not { Count: > 0 }) return;
+        SetAdjustments(_adjustments with { RadialMasks = null }, recordUndo: true);
+    }
+
+    public static Dictionary<string, int> LoadFolderRatings(string folderPath)
+    {
+        var map = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var path = Path.Combine(folderPath, ".folio-ratings.json");
+        if (!File.Exists(path)) return map;
+        try
+        {
+            var raw = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, int>>(File.ReadAllText(path));
+            if (raw is not null)
+                foreach (var (k, v) in raw) map[k] = Math.Clamp(v, 0, 5);
+        }
+        catch { /* ignore malformed ratings file */ }
+        return map;
+    }
+
+    private static readonly System.Text.Json.JsonSerializerOptions RatingsJsonOptions = new() { WriteIndented = true };
+
+    public static void SaveFolderRating(string imageFilePath, int rating)
+    {
+        var dir = Path.GetDirectoryName(imageFilePath);
+        if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) return;
+        var map = LoadFolderRatings(dir);
+        var name = Path.GetFileName(imageFilePath);
+        var clamped = Math.Clamp(rating, 0, 5);
+        if (clamped == 0) map.Remove(name);
+        else map[name] = clamped;
+        try
+        {
+            var json = System.Text.Json.JsonSerializer.Serialize(map, RatingsJsonOptions);
+            File.WriteAllText(Path.Combine(dir, ".folio-ratings.json"), json);
+        }
+        catch { /* best effort */ }
     }
 
     public void ApplyResize(int targetWidth, int targetHeight)
@@ -240,6 +284,7 @@ public sealed class PhotoDocumentSession : IDocumentSession
         SKBitmap nextSource;
         int prevRot;
         bool prevFH, prevFV;
+        PhotoAdjustments prevAdj;
 
         lock (_gate)
         {
@@ -247,7 +292,8 @@ public sealed class PhotoDocumentSession : IDocumentSession
             prevRot = _rotationDegrees;
             prevFH = _flipH;
             prevFV = _flipV;
-            using var oriented = PhotoProcessor.ApplyPipeline(_source, _rotationDegrees, _flipH, _flipV, PhotoAdjustments.Identity);
+            prevAdj = _adjustments;
+            using var oriented = PhotoProcessor.ApplyPipeline(_source, _rotationDegrees, _flipH, _flipV, PhotoAdjustments.Identity with { NonDestructiveCrop = _adjustments.NonDestructiveCrop });
             nextSource = PhotoProcessor.Resize(oriented, targetWidth, targetHeight);
             _undoBitmaps.Add(prevSource);
             _undoBitmaps.Add(nextSource);
@@ -262,6 +308,7 @@ public sealed class PhotoDocumentSession : IDocumentSession
                 _rotationDegrees = 0;
                 _flipH = false;
                 _flipV = false;
+                _adjustments = _adjustments with { NonDestructiveCrop = null };
                 RebuildRendered();
             },
             () =>
@@ -271,6 +318,7 @@ public sealed class PhotoDocumentSession : IDocumentSession
                 _rotationDegrees = prevRot;
                 _flipH = prevFH;
                 _flipV = prevFV;
+                _adjustments = prevAdj;
                 RebuildRendered();
             },
             () => { prevSource.Dispose(); nextSource.Dispose(); }));
@@ -295,6 +343,7 @@ public sealed class PhotoDocumentSession : IDocumentSession
         SKBitmap nextSource;
         int prevRot;
         bool prevFH, prevFV;
+        PhotoAdjustments prevAdj;
 
         lock (_gate)
         {
@@ -302,7 +351,8 @@ public sealed class PhotoDocumentSession : IDocumentSession
             prevRot = _rotationDegrees;
             prevFH = _flipH;
             prevFV = _flipV;
-            using var oriented = PhotoProcessor.ApplyPipeline(_source, _rotationDegrees, _flipH, _flipV, PhotoAdjustments.Identity);
+            prevAdj = _adjustments;
+            using var oriented = PhotoProcessor.ApplyPipeline(_source, _rotationDegrees, _flipH, _flipV, PhotoAdjustments.Identity with { NonDestructiveCrop = _adjustments.NonDestructiveCrop });
             nextSource = PhotoProcessor.ApplyPrivacyBlurRect(oriented, normalizedRect);
             _undoBitmaps.Add(prevSource);
             _undoBitmaps.Add(nextSource);
@@ -317,6 +367,7 @@ public sealed class PhotoDocumentSession : IDocumentSession
                 _rotationDegrees = 0;
                 _flipH = false;
                 _flipV = false;
+                _adjustments = _adjustments with { NonDestructiveCrop = null };
                 RebuildRendered();
             },
             () =>
@@ -326,6 +377,7 @@ public sealed class PhotoDocumentSession : IDocumentSession
                 _rotationDegrees = prevRot;
                 _flipH = prevFH;
                 _flipV = prevFV;
+                _adjustments = prevAdj;
                 RebuildRendered();
             },
             () => { prevSource.Dispose(); nextSource.Dispose(); }));

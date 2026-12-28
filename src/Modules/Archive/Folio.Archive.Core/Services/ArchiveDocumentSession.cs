@@ -31,7 +31,9 @@ public sealed class ArchiveDocumentSession : IDocumentSession
     string? IDocumentSession.FilePath => _deleteSourceOnDispose ? null : FilePath;
     public string Title { get; }
     public ArchiveKind Kind { get; }
-    public bool CanModify => Kind == ArchiveKind.Zip;
+    public bool IsPasswordProtectedZip => Kind == ArchiveKind.Zip && EncryptedZipCodec.IsEncryptedZip(FilePath);
+    public string? ZipPassword { get; set; }
+    public bool CanModify => Kind == ArchiveKind.Zip && !IsPasswordProtectedZip;
     public bool IsDirty => false;
     public bool CanSave => false;
     public bool CanPrint => false;
@@ -52,10 +54,10 @@ public sealed class ArchiveDocumentSession : IDocumentSession
     }
 
     public Task<int> ExtractAllAsync(string destinationFolder, ExtractConflictPolicy policy = ExtractConflictPolicy.Overwrite, CancellationToken ct = default)
-        => Task.Run(() => ArchiveService.ExtractAll(FilePath, destinationFolder, policy), ct);
+        => Task.Run(() => ArchiveService.ExtractAll(FilePath, destinationFolder, policy, ZipPassword), ct);
 
     public Task ExtractEntryAsync(ArchiveEntryInfo entry, string destinationFile, CancellationToken ct = default)
-        => Task.Run(() => ArchiveService.ExtractEntryToFile(FilePath, entry.FullName, destinationFile), ct);
+        => Task.Run(() => ArchiveService.ExtractEntryToFile(FilePath, entry.FullName, destinationFile, ZipPassword), ct);
 
     public Task<int> ExtractEntriesAsync(IReadOnlyList<ArchiveEntryInfo> entries, string destinationFolder, ExtractConflictPolicy policy = ExtractConflictPolicy.Overwrite, CancellationToken ct = default)
         => Task.Run(() => ArchiveService.ExtractEntries(FilePath, entries, destinationFolder, policy), ct);
@@ -70,7 +72,7 @@ public sealed class ArchiveDocumentSession : IDocumentSession
             var safeName = Path.GetFileName(entry.Name);
             var subDir = Path.Combine(_tempPreviewDir, Guid.NewGuid().ToString("N")[..8]);
             var dest = Path.Combine(subDir, safeName);
-            ArchiveService.ExtractEntryToFile(FilePath, entry.FullName, dest);
+            ArchiveService.ExtractEntryToFile(FilePath, entry.FullName, dest, ZipPassword);
             if (CanModify)
                 WatchForAutoRepack(subDir, safeName, entry.FullName);
             return dest;
@@ -181,7 +183,7 @@ public sealed class ArchiveDocumentSession : IDocumentSession
         => Task.Run(() => ArchiveService.VerifyIntegrity(FilePath, ct), ct);
 
     public Task<byte[]> ReadEntryPreviewAsync(ArchiveEntryInfo entry, int maxBytes = 65536, CancellationToken ct = default)
-        => Task.Run(() => ArchiveService.ReadEntryPreviewBytes(FilePath, entry.FullName, maxBytes), ct);
+        => Task.Run(() => ArchiveService.ReadEntryPreviewBytes(FilePath, entry.FullName, maxBytes, ZipPassword), ct);
 
     public Task SaveAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
     public Task SaveAsAsync(string destinationPath, CancellationToken cancellationToken = default) => Task.CompletedTask;
@@ -211,7 +213,7 @@ public sealed class ArchiveDocumentSession : IDocumentSession
 public sealed class ArchiveDocumentModule : IDocumentModule
 {
     public const string Id = "folio.archive";
-    private static readonly string[] Extensions = [".zip", ".tar", ".tgz", ".gz", ".fvault"];
+    private static readonly string[] Extensions = [".zip", ".tar", ".tgz", ".gz", ".fvault", ".7z", ".rar", ".zst"];
 
     public string ModuleId => Id;
     public string DisplayName => "Archive";

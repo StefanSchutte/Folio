@@ -126,6 +126,7 @@
             <Button Classes="toolbar" Command="{Binding SetCropRatioCommand}" CommandParameter="4:3" Content="4:3" FontSize="10" MinHeight="22" Padding="5,2" />
             <Button Classes="toolbar" Command="{Binding SetCropRatioCommand}" CommandParameter="16:9" Content="16:9" FontSize="10" MinHeight="22" Padding="5,2" />
             <Button Classes="primary" Command="{Binding ApplyCropCommand}" Padding="8,2" MinHeight="22" FontSize="10.5" Content="Crop" Margin="3,0,0,0" />
+            <Button Classes="toolbar" IsVisible="{Binding HasNonDestructiveCrop}" Command="{Binding ClearNonDestructiveCropCommand}" Padding="7,2" MinHeight="22" FontSize="10.5" Content="Uncrop" ToolTip.Tip="Restore original uncropped frame" />
             <Button Classes="toolbar" Command="{Binding ApplyCensorBlurCommand}" Padding="7,2" MinHeight="22" FontSize="10.5" Content="Censor" ToolTip.Tip="Pixelate / Blur Selected Region for Privacy" />
             <Button Classes="toolbar" Command="{Binding CancelCropCommand}" Padding="6,2" MinHeight="22" FontSize="10.5" Content="Cancel" />
           </StackPanel>
@@ -244,25 +245,49 @@
           </Border>
         </Panel>
 
-        <!-- Bottom Folder Filmstrip -->
+        <!-- Bottom Folder Thumbnail Filmstrip & Star Ratings -->
         <Border Grid.Row="1" IsVisible="{Binding CanNavigateSiblings}"
                 Background="{DynamicResource FolioSurfaceBg}"
                 BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="0,1,0,0" Padding="8,5">
-          <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
-            <ItemsControl ItemsSource="{Binding FilmstripItems}">
-              <ItemsControl.ItemsPanel>
-                <ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="6" /></ItemsPanelTemplate>
-              </ItemsControl.ItemsPanel>
-              <ItemsControl.ItemTemplate>
-                <DataTemplate x:DataType="vm:PhotoFilmstripItem">
-                  <Button Classes="toolbar" Classes.active="{Binding IsCurrent}" Padding="8,4" MinHeight="26"
-                          Click="OnFilmstripClicked" Tag="{Binding}">
-                    <TextBlock Text="{Binding FileName}" FontSize="11" MaxWidth="130" TextTrimming="CharacterEllipsis" />
-                  </Button>
-                </DataTemplate>
-              </ItemsControl.ItemTemplate>
-            </ItemsControl>
-          </ScrollViewer>
+          <StackPanel Spacing="5">
+            <Grid ColumnDefinitions="Auto,*,Auto">
+              <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                <TextBlock Text="RATE:" FontSize="9" FontWeight="Bold" Foreground="{DynamicResource FolioTextMuted}" VerticalAlignment="Center" Margin="0,0,4,0" />
+                <Button Classes="toolbar" Command="{Binding SetRatingCommand}" CommandParameter="1" Content="★1" FontSize="10" MinHeight="20" Padding="4,1" />
+                <Button Classes="toolbar" Command="{Binding SetRatingCommand}" CommandParameter="2" Content="★2" FontSize="10" MinHeight="20" Padding="4,1" />
+                <Button Classes="toolbar" Command="{Binding SetRatingCommand}" CommandParameter="3" Content="★3" FontSize="10" MinHeight="20" Padding="4,1" />
+                <Button Classes="toolbar" Command="{Binding SetRatingCommand}" CommandParameter="4" Content="★4" FontSize="10" MinHeight="20" Padding="4,1" />
+                <Button Classes="toolbar" Command="{Binding SetRatingCommand}" CommandParameter="5" Content="★5" FontSize="10" MinHeight="20" Padding="4,1" />
+              </StackPanel>
+              <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                <TextBlock Text="FILTER:" FontSize="9" FontWeight="Bold" Foreground="{DynamicResource FolioTextMuted}" VerticalAlignment="Center" Margin="0,0,4,0" />
+                <Button Classes="toolbar" Command="{Binding SetMinRatingFilterCommand}" CommandParameter="0" Content="All" FontSize="9.5" MinHeight="20" Padding="5,1" />
+                <Button Classes="toolbar" Command="{Binding SetMinRatingFilterCommand}" CommandParameter="3" Content="3★+" FontSize="9.5" MinHeight="20" Padding="5,1" />
+                <Button Classes="toolbar" Command="{Binding SetMinRatingFilterCommand}" CommandParameter="4" Content="4★+" FontSize="9.5" MinHeight="20" Padding="5,1" />
+                <Button Classes="toolbar" Command="{Binding SetMinRatingFilterCommand}" CommandParameter="5" Content="5★" FontSize="9.5" MinHeight="20" Padding="5,1" />
+              </StackPanel>
+            </Grid>
+            <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+              <ItemsControl ItemsSource="{Binding FilmstripItems}">
+                <ItemsControl.ItemsPanel>
+                  <ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="6" /></ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:PhotoFilmstripItem">
+                    <Button Classes="toolbar" Classes.active="{Binding IsCurrent}" Padding="4" Click="OnFilmstripClicked" Tag="{Binding}">
+                      <StackPanel Spacing="2" Width="74">
+                        <Border Height="44" CornerRadius="4" ClipToBounds="True" Background="#12151C">
+                          <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" />
+                        </Border>
+                        <TextBlock Text="{Binding FileName}" FontSize="9.5" TextTrimming="CharacterEllipsis" HorizontalAlignment="Center" />
+                        <TextBlock IsVisible="{Binding HasRating}" Text="{Binding RatingLabel}" FontSize="9" Foreground="#F59E0B" HorizontalAlignment="Center" />
+                      </StackPanel>
+                    </Button>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </ScrollViewer>
+          </StackPanel>
         </Border>
       </Grid>
 
@@ -339,6 +364,22 @@
 
                 <StackPanel Spacing="1">
                   <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Text="Whites" FontSize="11.5" Foreground="{DynamicResource FolioTextSecondary}" />
+                    <TextBlock Grid.Column="1" Text="{Binding Whites, StringFormat='{}{0:0}'}" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" />
+                  </Grid>
+                  <Slider Minimum="-100" Maximum="100" Value="{Binding Whites}" />
+                </StackPanel>
+
+                <StackPanel Spacing="1">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Text="Blacks" FontSize="11.5" Foreground="{DynamicResource FolioTextSecondary}" />
+                    <TextBlock Grid.Column="1" Text="{Binding Blacks, StringFormat='{}{0:0}'}" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" />
+                  </Grid>
+                  <Slider Minimum="-100" Maximum="100" Value="{Binding Blacks}" />
+                </StackPanel>
+
+                <StackPanel Spacing="1">
+                  <Grid ColumnDefinitions="*,Auto">
                     <TextBlock Text="Brightness" FontSize="11.5" Foreground="{DynamicResource FolioTextSecondary}" />
                     <TextBlock Grid.Column="1" Text="{Binding Brightness, StringFormat='{}{0:0}'}" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" />
                   </Grid>
@@ -359,6 +400,14 @@
                     <TextBlock Grid.Column="1" Text="{Binding Saturation, StringFormat='{}{0:0}'}" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" />
                   </Grid>
                   <Slider Minimum="-100" Maximum="100" Value="{Binding Saturation}" />
+                </StackPanel>
+
+                <StackPanel Spacing="1">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Text="Vibrance" FontSize="11.5" Foreground="{DynamicResource FolioTextSecondary}" />
+                    <TextBlock Grid.Column="1" Text="{Binding Vibrance, StringFormat='{}{0:0}'}" FontSize="11" Foreground="{DynamicResource FolioTextMuted}" />
+                  </Grid>
+                  <Slider Minimum="-100" Maximum="100" Value="{Binding Vibrance}" />
                 </StackPanel>
 
                 <StackPanel Spacing="1">
@@ -428,20 +477,45 @@
 
               <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
 
-              <!-- Tone Curve, Clarity & Split Toning -->
+              <!-- Interactive Visual Spline Tone Curve, Detail & Local Masks -->
               <StackPanel Spacing="6">
-                <TextBlock Text="TONE CURVE &amp; CLARITY" FontSize="9.5" FontWeight="SemiBold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
-                <Grid ColumnDefinitions="56,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto" ColumnSpacing="6">
-                  <TextBlock Grid.Row="0" Grid.Column="0" Text="Shadows" FontSize="10.5" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
-                  <Slider Grid.Row="0" Grid.Column="1" Minimum="-40" Maximum="40" Value="{Binding CurveShadows}" />
-                  <TextBlock Grid.Row="1" Grid.Column="0" Text="Midtones" FontSize="10.5" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
-                  <Slider Grid.Row="1" Grid.Column="1" Minimum="-40" Maximum="40" Value="{Binding CurveMidtones}" />
-                  <TextBlock Grid.Row="2" Grid.Column="0" Text="Highlights" FontSize="10.5" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
-                  <Slider Grid.Row="2" Grid.Column="1" Minimum="-40" Maximum="40" Value="{Binding CurveHighlights}" />
-                  <TextBlock Grid.Row="3" Grid.Column="0" Text="Clarity" FontSize="10.5" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
-                  <Slider Grid.Row="3" Grid.Column="1" Minimum="-100" Maximum="100" Value="{Binding Clarity}" />
-                  <TextBlock Grid.Row="4" Grid.Column="0" Text="Split Tone" FontSize="10.5" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
-                  <Slider Grid.Row="4" Grid.Column="1" Minimum="0" Maximum="100" Value="{Binding SplitToneStrength}" />
+                <TextBlock Text="TONE CURVE (DRAG POINTS · DBL-CLICK RESET)" FontSize="9" FontWeight="SemiBold" LetterSpacing="0.6" Foreground="{DynamicResource FolioTextMuted}" />
+                <Border CornerRadius="6" ClipToBounds="True" BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1">
+                  <photoControls:ToneCurveControl x:Name="ToneCurveEditor"
+                                                  Height="110"
+                                                  Histogram="{Binding Histogram}"
+                                                  CurveShadows="{Binding CurveShadows, Mode=TwoWay}"
+                                                  CurveMidtones="{Binding CurveMidtones, Mode=TwoWay}"
+                                                  CurveHighlights="{Binding CurveHighlights, Mode=TwoWay}" />
+                </Border>
+                <Grid ColumnDefinitions="64,*" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="6">
+                  <TextBlock Grid.Row="0" Grid.Column="0" Text="Clarity" FontSize="10.5" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
+                  <Slider Grid.Row="0" Grid.Column="1" Minimum="-100" Maximum="100" Value="{Binding Clarity}" />
+                  <TextBlock Grid.Row="1" Grid.Column="0" Text="Denoise" FontSize="10.5" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
+                  <Slider Grid.Row="1" Grid.Column="1" Minimum="0" Maximum="100" Value="{Binding NoiseReduction}" />
+                  <TextBlock Grid.Row="2" Grid.Column="0" Text="Film Grain" FontSize="10.5" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
+                  <Slider Grid.Row="2" Grid.Column="1" Minimum="0" Maximum="100" Value="{Binding FilmGrain}" />
+                  <TextBlock Grid.Row="3" Grid.Column="0" Text="Split Tone" FontSize="10.5" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
+                  <Slider Grid.Row="3" Grid.Column="1" Minimum="0" Maximum="100" Value="{Binding SplitToneStrength}" />
+                </Grid>
+              </StackPanel>
+
+              <!-- Local Retouch: Spot Healing & Radial Masks -->
+              <StackPanel Spacing="6">
+                <TextBlock Text="LOCAL RETOUCH &amp; MASKS" FontSize="9.5" FontWeight="SemiBold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+                <UniformGrid Columns="2">
+                  <Button Classes="toolbar" Command="{Binding SetMarkupToolCommand}" CommandParameter="SpotHeal" Content="🩹 Spot Heal" FontSize="10.5" Margin="0,0,2,0" ToolTip.Tip="Drag from blemish to clean patch to heal" />
+                  <Button Classes="toolbar" Command="{Binding SetMarkupToolCommand}" CommandParameter="RadialMask" Content="◎ Radial Mask" FontSize="10.5" Margin="2,0,0,0" ToolTip.Tip="Drag ellipse on photo for local exposure mask" />
+                </UniformGrid>
+                <Grid ColumnDefinitions="64,*" ColumnSpacing="6">
+                  <TextBlock Grid.Column="0" Text="Mask EV" FontSize="10.5" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
+                  <Slider Grid.Column="1" Minimum="-2" Maximum="2" Value="{Binding RadialMaskExposure}" />
+                </Grid>
+                <CheckBox IsChecked="{Binding RadialMaskInvert}" Content="Invert radial mask (affect outside)" FontSize="10.5" />
+                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
+                  <TextBlock Grid.Column="0" Text="{Binding LocalRetouchSummary}" FontSize="10" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
+                  <Button Grid.Column="1" Classes="toolbar" IsVisible="{Binding HasSpotHeals}" Command="{Binding ClearSpotHealsCommand}" Content="Clr Heal" FontSize="9.5" Padding="5,2" />
+                  <Button Grid.Column="2" Classes="toolbar" IsVisible="{Binding HasRadialMasks}" Command="{Binding ClearRadialMasksCommand}" Content="Clr Mask" FontSize="9.5" Padding="5,2" />
                 </Grid>
               </StackPanel>
 

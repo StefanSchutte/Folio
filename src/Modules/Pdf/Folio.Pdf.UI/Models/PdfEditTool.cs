@@ -14,5 +14,7 @@ public enum PdfEditTool
     Stamp,
     Redact,
     TextSelect,
-    Measure
+    Measure,
+    StickyNote,
+    FormField
 }

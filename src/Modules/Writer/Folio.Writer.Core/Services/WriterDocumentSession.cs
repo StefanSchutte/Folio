@@ -92,9 +92,49 @@ public sealed class WriterDocumentSession : IDocumentSession
 
     public event EventHandler? StateChanged;
     public event EventHandler? BlocksReplaced;
+    public event EventHandler? BookReplaced;
 
     public void MarkDirty()
     {
+        _mutationVersion++;
+        StateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void ExecuteBookSnapshotCommand(string description, Action mutate)
+    {
+        if (Book is null)
+        {
+            mutate();
+            MarkDirty();
+            return;
+        }
+
+        var beforeJson = System.Text.Json.JsonSerializer.Serialize(Book);
+        mutate();
+        var afterJson = System.Text.Json.JsonSerializer.Serialize(Book);
+        if (string.Equals(beforeJson, afterJson, StringComparison.Ordinal))
+            return;
+
+        void RestoreBook(string json)
+        {
+            var restored = System.Text.Json.JsonSerializer.Deserialize<BookProject>(json);
+            if (restored is not null)
+                Book = restored;
+        }
+
+        CommandHistory.Execute(new DelegateWriterCommand(
+            description,
+            () =>
+            {
+                RestoreBook(afterJson);
+                _mutationVersion++;
+            },
+            () =>
+            {
+                RestoreBook(beforeJson);
+                _mutationVersion--;
+            },
+            skipFirstExecute: true));
         _mutationVersion++;
         StateChanged?.Invoke(this, EventArgs.Empty);
     }
@@ -155,7 +195,10 @@ public sealed class WriterDocumentSession : IDocumentSession
     public bool Undo()
     {
         if (!CommandHistory.Undo()) return false;
-        BlocksReplaced?.Invoke(this, EventArgs.Empty);
+        if (IsInAuthorStudioMode)
+            BookReplaced?.Invoke(this, EventArgs.Empty);
+        else
+            BlocksReplaced?.Invoke(this, EventArgs.Empty);
         StateChanged?.Invoke(this, EventArgs.Empty);
         return true;
     }
@@ -163,7 +206,10 @@ public sealed class WriterDocumentSession : IDocumentSession
     public bool Redo()
     {
         if (!CommandHistory.Redo()) return false;
-        BlocksReplaced?.Invoke(this, EventArgs.Empty);
+        if (IsInAuthorStudioMode)
+            BookReplaced?.Invoke(this, EventArgs.Empty);
+        else
+            BlocksReplaced?.Invoke(this, EventArgs.Empty);
         StateChanged?.Invoke(this, EventArgs.Empty);
         return true;
     }

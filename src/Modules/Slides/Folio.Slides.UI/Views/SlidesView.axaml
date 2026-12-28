@@ -95,8 +95,11 @@
                     ToolTip.Tip="Presenter Slide Transition" />
         </StackPanel>
 
-        <!-- Right: Find, Present, Export PDF, Telemetry -->
+        <!-- Right: Sorter, Find, Present, Console, Export PDF, Telemetry -->
         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+          <Button Classes="toolbar" Classes.active="{Binding IsSlideSorterOpen}" Command="{Binding ToggleSlideSorterCommand}" Padding="7,4" ToolTip.Tip="Slide Sorter Grid Overview">
+            <TextBlock Text="Sorter" FontSize="11" FontWeight="SemiBold" />
+          </Button>
           <Button Classes="toolbar" Classes.active="{Binding IsFindOpen}" Command="{Binding OpenFindCommand}" Width="26" Padding="0" ToolTip.Tip="Find &amp; Replace (Ctrl+F)">
             <uiControls:FolioIcon Data="{StaticResource IconSearch}" Size="13" />
           </Button>
@@ -105,6 +108,9 @@
               <uiControls:FolioIcon Data="{StaticResource IconPlay}" Size="12" Stroke="White" />
               <TextBlock Text="Present" FontSize="11.5" FontWeight="SemiBold" />
             </StackPanel>
+          </Button>
+          <Button Classes="toolbar" Command="{Binding PresentWithConsoleCommand}" Padding="7,4" ToolTip.Tip="Dual-Monitor Presenter Console (Shift+F5)">
+            <TextBlock Text="Console" FontSize="11" FontWeight="SemiBold" />
           </Button>
           <Button Classes="toolbar" Padding="8,4" ToolTip.Tip="Export PDF, Handouts, or 1920×1080 PNGs">
             <StackPanel Orientation="Horizontal" Spacing="4">
@@ -251,6 +257,60 @@
               </Button>
             </StackPanel>
           </Border>
+
+          <!-- Slide Sorter Full Grid Overlay -->
+          <Border IsVisible="{Binding IsSlideSorterOpen}" Background="{DynamicResource FolioCanvasBg}" Padding="20">
+            <Grid RowDefinitions="Auto,*">
+              <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,14">
+                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                  <TextBlock Text="SLIDE SORTER" FontSize="11" FontWeight="Bold" LetterSpacing="1.0" Foreground="{DynamicResource FolioAccentBrush}" VerticalAlignment="Center" />
+                  <TextBlock Text="Click a card to edit · Reorder, duplicate, or delete slides" FontSize="11.5" Foreground="{DynamicResource FolioTextMuted}" VerticalAlignment="Center" />
+                </StackPanel>
+                <Button Grid.Column="1" Classes="primary" Content="Back to Stage" Command="{Binding ToggleSlideSorterCommand}" Padding="10,5" FontSize="11.5" />
+              </Grid>
+              <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                <ItemsControl ItemsSource="{Binding Thumbnails}">
+                  <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                      <WrapPanel Orientation="Horizontal" ItemWidth="252" />
+                    </ItemsPanelTemplate>
+                  </ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:SlideThumbnailItem">
+                      <Border Margin="0,0,14,14" Padding="8" CornerRadius="8"
+                              Background="{DynamicResource FolioSurfaceBg}"
+                              BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1">
+                        <StackPanel Spacing="6">
+                          <Button Classes="toolbar" Padding="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                  Click="OnSorterCardClicked" Tag="{Binding Index}">
+                            <Border Height="128" CornerRadius="4" ClipToBounds="True" BorderBrush="{DynamicResource FolioBorderSubtleBrush}" BorderThickness="1">
+                              <slideControls:SlideCanvasControl Slide="{Binding Slide}" RenderVersion="{Binding Version}" IsInteractive="False" />
+                            </Border>
+                          </Button>
+                          <Grid ColumnDefinitions="Auto,*,Auto">
+                            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                              <TextBlock Text="{Binding NumberLabel}" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource FolioTextPrimary}" />
+                              <TextBlock IsVisible="{Binding HasRehearsedLabel}" Text="{Binding RehearsedLabel}" FontSize="10" Foreground="{DynamicResource FolioAccentBrush}" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2">
+                              <Button Classes="toolbar" Padding="5,2" MinHeight="20" FontSize="10" Content="←" ToolTip.Tip="Move Left"
+                                      Command="{Binding $parent[UserControl].((vm:SlidesViewModel)DataContext).MoveSlideAtLeftCommand}" CommandParameter="{Binding Index}" />
+                              <Button Classes="toolbar" Padding="5,2" MinHeight="20" FontSize="10" Content="→" ToolTip.Tip="Move Right"
+                                      Command="{Binding $parent[UserControl].((vm:SlidesViewModel)DataContext).MoveSlideAtRightCommand}" CommandParameter="{Binding Index}" />
+                              <Button Classes="toolbar" Padding="5,2" MinHeight="20" FontSize="10" Content="⧉" ToolTip.Tip="Duplicate"
+                                      Command="{Binding $parent[UserControl].((vm:SlidesViewModel)DataContext).DuplicateSlideAtCommand}" CommandParameter="{Binding Index}" />
+                              <Button Classes="toolbar danger" Padding="5,2" MinHeight="20" FontSize="10" Content="×" ToolTip.Tip="Delete"
+                                      Command="{Binding $parent[UserControl].((vm:SlidesViewModel)DataContext).DeleteSlideAtCommand}" CommandParameter="{Binding Index}" />
+                            </StackPanel>
+                          </Grid>
+                        </StackPanel>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
+            </Grid>
+          </Border>
         </Grid>
 
         <Border Grid.Row="1" Background="{DynamicResource FolioBorderBrush}" />
@@ -342,6 +402,13 @@
                   <Button Classes="toolbar" Classes.active="{Binding IsSelectedUnderline}" Command="{Binding ToggleUnderlineCommand}" Content="U" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Margin="1,0" />
                   <Button Classes="toolbar" Command="{Binding ToggleBulletsCommand}" Content="• List" FontSize="10.5" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Margin="2,0,0,0" ToolTip.Tip="Toggle Bullet List" />
                 </UniformGrid>
+                <TextBlock Text="INLINE RICH SPANS" FontSize="9" FontWeight="SemiBold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+                <UniformGrid Columns="4">
+                  <Button Classes="toolbar" Command="{Binding InsertInlineSpanCommand}" CommandParameter="Bold" Content="**B**" FontSize="9.5" Padding="2,2" Margin="0,0,2,0" ToolTip.Tip="Insert inline bold span" />
+                  <Button Classes="toolbar" Command="{Binding InsertInlineSpanCommand}" CommandParameter="Italic" Content="*I*" FontSize="9.5" Padding="2,2" Margin="1,0" ToolTip.Tip="Insert inline italic span" />
+                  <Button Classes="toolbar" Command="{Binding InsertInlineSpanCommand}" CommandParameter="Accent" Content="Color" FontSize="9.5" Padding="2,2" Margin="1,0" ToolTip.Tip="Insert colored inline span" />
+                  <Button Classes="toolbar" Command="{Binding InsertInlineSpanCommand}" CommandParameter="Link" Content="Link" FontSize="9.5" Padding="2,2" Margin="2,0,0,0" ToolTip.Tip="Insert hyperlink span" />
+                </UniformGrid>
                 <UniformGrid Columns="3">
                   <Button Classes="toolbar" Command="{Binding SetAlignmentCommand}" CommandParameter="Left" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Margin="0,0,2,0">
                     <uiControls:FolioIcon Data="{StaticResource IconAlignLeft}" Size="12" />
@@ -378,9 +445,13 @@
 
               <!-- Chart Data Editor Section -->
               <StackPanel IsVisible="{Binding IsSelectedChart}" Spacing="6">
-                <TextBlock Text="CHART TITLE &amp; DATA (LABEL, VALUE)" FontSize="9.5" FontWeight="SemiBold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+                <TextBlock Text="CHART TYPE, TITLE &amp; DATA" FontSize="9.5" FontWeight="SemiBold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+                <ComboBox ItemsSource="{x:Static vm:SlidesViewModel.ChartKindOptions}"
+                          SelectedItem="{Binding SelectedChartKind}"
+                          HorizontalAlignment="Stretch" MinHeight="25" Padding="7,2" FontSize="11" ToolTip.Tip="Chart Type (Bar, StackedBar, Line, Pie, Donut)" />
                 <TextBox Classes="compact" Text="{Binding SelectedElementText}" HorizontalContentAlignment="Left" Watermark="Chart title..." LostFocus="OnInspectorTextLostFocus" />
-                <TextBox Text="{Binding SelectedChartDataText}" AcceptsReturn="True" MinHeight="72" MaxHeight="120" FontSize="11" FontFamily="Cascadia Code, Consolas, monospace" />
+                <TextBox Text="{Binding SelectedChartDataText}" AcceptsReturn="True" MinHeight="72" MaxHeight="120" FontSize="11" FontFamily="Cascadia Code, Consolas, monospace"
+                         ToolTip.Tip="Single series: Q1, 42  |  Multi-series: Category, Rev, Cost" />
                 <Button Classes="primary" Content="Apply Chart Data" Command="{Binding ApplyChartDataCommand}" FontSize="11" Padding="8,4" HorizontalAlignment="Right" />
               </StackPanel>
 

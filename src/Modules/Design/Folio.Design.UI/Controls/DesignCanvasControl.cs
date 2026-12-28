@@ -19,31 +19,48 @@ public enum DesignTool
     Diamond,
     Text,
     Connector,
+    Pen,
     Pencil,
+    Eyedropper,
     Sticky,
     Comment
 }
 
 public sealed class DesignCanvasControl : Control
 {
-    private enum InteractionMode { None, Pan, Move, Resize, Rotate, DrawShape, DrawConnector, DragConnectorStart, DragConnectorEnd, DrawPencil, Marquee }
+    private const double RulerSize = 20.0;
+
+    private enum InteractionMode
+    {
+        None, Pan, Move, Resize, Rotate, DrawShape, DrawConnector, DragConnectorStart, DragConnectorEnd,
+        DrawPencil, DrawPenHandle, DragBezierAnchor, DragBezierInHandle, DragBezierOutHandle,
+        DragVGuide, DragHGuide, Marquee
+    }
 
     private readonly Dictionary<string, Bitmap> _imageCache = new(StringComparer.Ordinal);
     private readonly List<SnapGuide> _activeGuides = [];
     private readonly List<DesignPoint> _pencilPoints = [];
+    private readonly List<BezierAnchor> _penAnchors = [];
 
     private InteractionMode _mode = InteractionMode.None;
     private Point _dragStartScreen;
     private Point _dragStartWorld;
     private Point _currentWorld;
+    private Point _currentScreen;
     private double _panStartX;
     private double _panStartY;
     private string? _resizeHandle;
-    private Dictionary<string, (double X, double Y, double W, double H, double Rot, List<DesignPoint>? Pts)> _initialBounds = new(StringComparer.Ordinal);
+    private Dictionary<string, (double X, double Y, double W, double H, double Rot, List<DesignPoint>? Pts, List<BezierAnchor>? Anchors)> _initialBounds = new(StringComparer.Ordinal);
     private string? _hoveredNodeId;
+    private bool _altHeld;
     private (string NodeId, AnchorSide Side)? _connectorStart;
     private string? _draggingConnectorId;
     private (double X, double Y, double EndX, double EndY, string? SrcId, AnchorSide SrcSide, string? DstId, AnchorSide DstSide)? _initialConnectorState;
+    private string? _editingBezierNodeId;
+    private int _editingBezierIndex = -1;
+    private List<BezierAnchor>? _initialBezierAnchors;
+    private int _draggingGuideIndex = -1;
+    private double _draggingGuideValue;
     private bool _spacePan;
 
     public DesignCanvasControl()
@@ -60,6 +77,7 @@ public sealed class DesignCanvasControl : Control
     public double PanY { get; set; } = 28;
     public bool ShowGrid { get; set; } = true;
     public bool SnapToGrid { get; set; } = true;
+    public bool ShowRulers { get; set; } = true;
 
     public event Action? SelectionChanged;
     public event Action<string, Action<DesignDocumentModel>>? CommitMutation;
@@ -68,6 +86,7 @@ public sealed class DesignCanvasControl : Control
     public event Action<DesignTool>? ToolChanged;
     public event Action<Point>? CommentPinPlaced;
     public event Action<string>? CommentPinClicked;
+    public event Action<string>? ColorSampled;
 
     public Point ScreenToWorld(Point p) => new((p.X - PanX) / Zoom, (p.Y - PanY) / Zoom);
     public Point WorldToScreen(Point p) => new(p.X * Zoom + PanX, p.Y * Zoom + PanY);
@@ -140,13 +159,45 @@ public sealed class DesignCanvasControl : Control
 
         using (ctx.PushTransform(Matrix.CreateScale(Zoom, Zoom) * Matrix.CreateTranslation(PanX, PanY)))
         {
-            // Draw Frames first, then Shapes, then Connectors on top
+            // Draw Frames first, then Shapes (respecting Frame ClipContent), then Connectors on top
             foreach (var node in page.Nodes.Where(n => n.IsVisible && n.IsFrame))
                 DrawNode(ctx, page, node);
             foreach (var node in page.Nodes.Where(n => n.IsVisible && !n.IsFrame && !n.IsConnector))
-                DrawNode(ctx, page, node);
+            {
+                DesignNode? clipFrame = !string.IsNullOrEmpty(node.ParentId)
+                    ? page.Nodes.FirstOrDefault(f => f.IsFrame && f.IsVisible && f.ClipContent && string.Equals(f.Id, node.ParentId, StringComparison.Ordinal))
+                    : null;
+                if (clipFrame is not null)
+                {
+                    using (ctx.PushClip(new RoundedRect(new Rect(clipFrame.X, clipFrame.Y, Math.Max(4, clipFrame.Width), Math.Max(4, clipFrame.Height)), clipFrame.CornerRadius)))
+                        DrawNode(ctx, page, node);
+                }
+                else
+                {
+                    DrawNode(ctx, page, node);
+                }
+            }
             foreach (var node in page.Nodes.Where(n => n.IsVisible && n.IsConnector))
                 DrawConnector(ctx, page, node);
+
+            // Draggable Ruler Guides (cyan)
+            if (ShowRulers)
+            {
+                var rulerGuidePen = new Pen(new SolidColorBrush(Color.FromRgb(56, 189, 248)), 1.0 / Zoom, DashStyle.Dash);
+                var minWx = ScreenToWorld(new Point(0, 0)).X;
+                var maxWx = ScreenToWorld(new Point(Bounds.Width, 0)).X;
+                var minWy = ScreenToWorld(new Point(0, 0)).Y;
+                var maxWy = ScreenToWorld(new Point(0, Bounds.Height)).Y;
+                foreach (var vg in page.VerticalGuides)
+                    ctx.DrawLine(rulerGuidePen, new Point(vg, minWy), new Point(vg, maxWy));
+                foreach (var hg in page.HorizontalGuides)
+                    ctx.DrawLine(rulerGuidePen, new Point(minWx, hg), new Point(maxWx, hg));
+
+                if (_mode == InteractionMode.DragVGuide)
+                    ctx.DrawLine(new Pen(new SolidColorBrush(Color.FromRgb(34, 211, 238)), 1.5 / Zoom), new Point(_draggingGuideValue, minWy), new Point(_draggingGuideValue, maxWy));
+                else if (_mode == InteractionMode.DragHGuide)
+                    ctx.DrawLine(new Pen(new SolidColorBrush(Color.FromRgb(34, 211, 238)), 1.5 / Zoom), new Point(minWx, _draggingGuideValue), new Point(maxWx, _draggingGuideValue));
+            }
 
             // Smart Snap Guides (Figma pink)
             var guidePen = new Pen(new SolidColorBrush(Color.FromRgb(244, 63, 94)), 1.0 / Zoom);
@@ -156,6 +207,60 @@ public sealed class DesignCanvasControl : Control
                     ctx.DrawLine(guidePen, new Point(g.Position, g.Start), new Point(g.Position, g.End));
                 else
                     ctx.DrawLine(guidePen, new Point(g.Start, g.Position), new Point(g.End, g.Position));
+            }
+
+            // Alt-Hover Distance Redlines (Figma red measurements)
+            if (_altHeld && SelectedIds.Count == 1 && _hoveredNodeId is not null &&
+                FindNode(SelectedIds.First()) is { IsConnector: false } selNode &&
+                FindNode(_hoveredNodeId) is { IsConnector: false } hoverNode &&
+                !string.Equals(selNode.Id, hoverNode.Id, StringComparison.Ordinal))
+            {
+                var redlines = DesignLayoutEngine.ComputeAltDistanceRedlines(selNode, hoverNode);
+                var redBrush = new SolidColorBrush(Color.FromRgb(244, 63, 94));
+                var redPen = new Pen(redBrush, 1.25 / Zoom);
+                foreach (var rl in redlines)
+                {
+                    ctx.DrawLine(redPen, new Point(rl.X1, rl.Y1), new Point(rl.X2, rl.Y2));
+                    var midX = (rl.X1 + rl.X2) / 2.0;
+                    var midY = (rl.Y1 + rl.Y2) / 2.0;
+                    var lbl = rl.DistancePx.ToString("0", CultureInfo.InvariantCulture);
+                    var ft = new FormattedText(lbl, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+                        new Typeface("Inter", FontStyle.Normal, FontWeight.SemiBold), Math.Max(8, 10.5 / Zoom), Brushes.White);
+                    var padX = 4.0 / Zoom;
+                    var padY = 1.5 / Zoom;
+                    var pill = new Rect(midX - ft.Width / 2 - padX, midY - ft.Height / 2 - padY, ft.Width + padX * 2, ft.Height + padY * 2);
+                    ctx.DrawRectangle(redBrush, null, new RoundedRect(pill, 3.0 / Zoom));
+                    ctx.DrawText(ft, new Point(midX - ft.Width / 2, midY - ft.Height / 2));
+                }
+            }
+
+            // Live Pen Tool preview
+            if (_penAnchors.Count > 0)
+            {
+                var penBrush = new SolidColorBrush(Color.FromRgb(79, 140, 255));
+                var penStroke = new Pen(penBrush, 2.0 / Zoom);
+                if (_penAnchors.Count >= 2)
+                {
+                    var geo = BuildBezierStreamGeometry(0, 0, _penAnchors, false);
+                    ctx.DrawGeometry(null, penStroke, geo);
+                }
+                var lastA = _penAnchors[^1];
+                ctx.DrawLine(new Pen(new SolidColorBrush(Color.FromArgb(140, 79, 140, 255)), 1.2 / Zoom, DashStyle.Dash),
+                    new Point(lastA.X, lastA.Y), _currentWorld);
+                var hs = 6.0 / Zoom;
+                foreach (var a in _penAnchors)
+                {
+                    ctx.DrawRectangle(Brushes.White, penStroke, new Rect(a.X - hs / 2, a.Y - hs / 2, hs, hs));
+                    if (Math.Abs(a.OutDx) > 0.5 || Math.Abs(a.OutDy) > 0.5)
+                    {
+                        var hIn = new Point(a.X + a.InDx, a.Y + a.InDy);
+                        var hOut = new Point(a.X + a.OutDx, a.Y + a.OutDy);
+                        var hPen = new Pen(new SolidColorBrush(Color.FromRgb(56, 189, 248)), 1.0 / Zoom);
+                        ctx.DrawLine(hPen, hIn, hOut);
+                        ctx.DrawEllipse(Brushes.White, hPen, hIn, 3.5 / Zoom, 3.5 / Zoom);
+                        ctx.DrawEllipse(Brushes.White, hPen, hOut, 3.5 / Zoom, 3.5 / Zoom);
+                    }
+                }
             }
 
             // Live Drag Previews
@@ -215,6 +320,74 @@ public sealed class DesignCanvasControl : Control
                 commentIdx++;
             }
         }
+
+        if (ShowRulers)
+            DrawRulers(ctx);
+    }
+
+    private void DrawRulers(DrawingContext ctx)
+    {
+        var bg = new SolidColorBrush(Color.FromRgb(20, 24, 32));
+        var border = new Pen(new SolidColorBrush(Color.FromRgb(45, 53, 68)), 1);
+        var tickPen = new Pen(new SolidColorBrush(Color.FromRgb(100, 116, 139)), 1);
+        var textBrush = new SolidColorBrush(Color.FromRgb(148, 163, 184));
+        var tf = new Typeface("Inter", FontStyle.Normal, FontWeight.Normal);
+
+        // Top horizontal ruler
+        ctx.FillRectangle(bg, new Rect(RulerSize, 0, Math.Max(0, Bounds.Width - RulerSize), RulerSize));
+        ctx.DrawLine(border, new Point(RulerSize, RulerSize), new Point(Bounds.Width, RulerSize));
+
+        // Left vertical ruler
+        ctx.FillRectangle(bg, new Rect(0, RulerSize, RulerSize, Math.Max(0, Bounds.Height - RulerSize)));
+        ctx.DrawLine(border, new Point(RulerSize, RulerSize), new Point(RulerSize, Bounds.Height));
+
+        // Corner square
+        ctx.FillRectangle(new SolidColorBrush(Color.FromRgb(28, 33, 44)), new Rect(0, 0, RulerSize, RulerSize));
+        ctx.DrawLine(border, new Point(0, RulerSize), new Point(RulerSize, RulerSize));
+        ctx.DrawLine(border, new Point(RulerSize, 0), new Point(RulerSize, RulerSize));
+
+        // Choose nice world tick spacing
+        double[] candidates = [10, 20, 50, 100, 200, 500, 1000];
+        var majorStep = candidates.FirstOrDefault(c => c * Zoom >= 48);
+        if (majorStep <= 0) majorStep = 1000;
+        var minorStep = majorStep / 5.0;
+
+        var startWx = Math.Floor(ScreenToWorld(new Point(RulerSize, 0)).X / minorStep) * minorStep;
+        var endWx = ScreenToWorld(new Point(Bounds.Width, 0)).X;
+        for (var wx = startWx; wx <= endWx; wx += minorStep)
+        {
+            var sx = wx * Zoom + PanX;
+            if (sx < RulerSize || sx > Bounds.Width) continue;
+            var isMajor = Math.Abs(wx % majorStep) < 0.01 || Math.Abs(Math.Abs(wx % majorStep) - majorStep) < 0.01;
+            ctx.DrawLine(tickPen, new Point(sx, isMajor ? 2 : 13), new Point(sx, RulerSize));
+            if (isMajor)
+            {
+                var ft = new FormattedText(Math.Round(wx).ToString("0", CultureInfo.InvariantCulture), CultureInfo.CurrentCulture, FlowDirection.LeftToRight, tf, 9, textBrush);
+                ctx.DrawText(ft, new Point(sx + 2, 1));
+            }
+        }
+
+        var startWy = Math.Floor(ScreenToWorld(new Point(0, RulerSize)).Y / minorStep) * minorStep;
+        var endWy = ScreenToWorld(new Point(0, Bounds.Height)).Y;
+        for (var wy = startWy; wy <= endWy; wy += minorStep)
+        {
+            var sy = wy * Zoom + PanY;
+            if (sy < RulerSize || sy > Bounds.Height) continue;
+            var isMajor = Math.Abs(wy % majorStep) < 0.01 || Math.Abs(Math.Abs(wy % majorStep) - majorStep) < 0.01;
+            ctx.DrawLine(tickPen, new Point(isMajor ? 2 : 13, sy), new Point(RulerSize, sy));
+            if (isMajor)
+            {
+                var ft = new FormattedText(Math.Round(wy).ToString("0", CultureInfo.InvariantCulture), CultureInfo.CurrentCulture, FlowDirection.LeftToRight, tf, 8.5, textBrush);
+                ctx.DrawText(ft, new Point(1, sy + 1));
+            }
+        }
+
+        // Live cursor indicator ticks on rulers
+        var curPen = new Pen(new SolidColorBrush(Color.FromRgb(79, 140, 255)), 1.5);
+        if (_currentScreen.X >= RulerSize && _currentScreen.X <= Bounds.Width)
+            ctx.DrawLine(curPen, new Point(_currentScreen.X, 0), new Point(_currentScreen.X, RulerSize));
+        if (_currentScreen.Y >= RulerSize && _currentScreen.Y <= Bounds.Height)
+            ctx.DrawLine(curPen, new Point(0, _currentScreen.Y), new Point(RulerSize, _currentScreen.Y));
     }
 
     private void DrawDotGrid(DrawingContext ctx)
@@ -250,17 +423,31 @@ public sealed class DesignCanvasControl : Control
             if (!string.IsNullOrWhiteSpace(n.GradientEndHex))
             {
                 var c2 = ParseColor(n.GradientEndHex, c1);
-                var rad = n.GradientAngle * Math.PI / 180.0;
-                var sx = 0.5 - Math.Cos(rad) * 0.5;
-                var sy = 0.5 - Math.Sin(rad) * 0.5;
-                var ex = 0.5 + Math.Cos(rad) * 0.5;
-                var ey = 0.5 + Math.Sin(rad) * 0.5;
-                fillBrush = new LinearGradientBrush
+                if (n.GradientKind == DesignGradientKind.Radial)
                 {
-                    StartPoint = new RelativePoint(sx, sy, RelativeUnit.Relative),
-                    EndPoint = new RelativePoint(ex, ey, RelativeUnit.Relative),
-                    GradientStops = [new GradientStop(c1, 0), new GradientStop(c2, 1)]
-                };
+                    fillBrush = new RadialGradientBrush
+                    {
+                        Center = new RelativePoint(0.5, 0.5, RelativeUnit.Relative),
+                        GradientOrigin = new RelativePoint(0.5, 0.5, RelativeUnit.Relative),
+                        RadiusX = new RelativeScalar(0.55, RelativeUnit.Relative),
+                        RadiusY = new RelativeScalar(0.55, RelativeUnit.Relative),
+                        GradientStops = [new GradientStop(c1, 0), new GradientStop(c2, 1)]
+                    };
+                }
+                else
+                {
+                    var rad = n.GradientAngle * Math.PI / 180.0;
+                    var sx = 0.5 - Math.Cos(rad) * 0.5;
+                    var sy = 0.5 - Math.Sin(rad) * 0.5;
+                    var ex = 0.5 + Math.Cos(rad) * 0.5;
+                    var ey = 0.5 + Math.Sin(rad) * 0.5;
+                    fillBrush = new LinearGradientBrush
+                    {
+                        StartPoint = new RelativePoint(sx, sy, RelativeUnit.Relative),
+                        EndPoint = new RelativePoint(ex, ey, RelativeUnit.Relative),
+                        GradientStops = [new GradientStop(c1, 0), new GradientStop(c2, 1)]
+                    };
+                }
             }
             else
             {
@@ -280,14 +467,82 @@ public sealed class DesignCanvasControl : Control
             strokePen = new Pen(new SolidColorBrush(ParseColor(n.StrokeHex, Color.FromRgb(79, 140, 255))), n.StrokeWidth, dash, PenLineCap.Round, PenLineJoin.Round);
         }
 
-        // Soft drop shadow offset
-        if (n.HasShadow && fillBrush is not null && n.Kind is DesignNodeKind.Rectangle or DesignNodeKind.Pill or DesignNodeKind.StickyNote or DesignNodeKind.Frame)
+        // Multi-pass soft blurred drop shadow on ALL shapes
+        if (n.HasShadow && fillBrush is not null && n.Kind != DesignNodeKind.Text)
         {
-            var shRect = new Rect(rect.X, rect.Y + n.ShadowOffsetY, rect.Width, rect.Height);
-            var shRad = n.Kind == DesignNodeKind.Pill ? rect.Height / 2 : n.CornerRadius;
-            ctx.DrawRectangle(new SolidColorBrush(Color.FromArgb(60, 0, 0, 0)), null, new RoundedRect(shRect, shRad));
+            var shBase = ParseColor(n.ShadowColorHex, Color.FromArgb(95, 0, 0, 0));
+            var blur = Math.Clamp(n.ShadowBlur, 0, 48);
+            var passes = blur > 1 ? 3 : 1;
+            for (var pIdx = passes; pIdx >= 1; pIdx--)
+            {
+                var spread = blur * (pIdx / (double)passes) * 0.35;
+                var passAlpha = (byte)Math.Clamp(shBase.A / (passes + 0.4), 8, 220);
+                var shBrush = new SolidColorBrush(Color.FromArgb(passAlpha, shBase.R, shBase.G, shBase.B));
+                using (ctx.PushTransform(Matrix.CreateTranslation(n.ShadowOffsetX, n.ShadowOffsetY)))
+                {
+                    DrawNodeShapeGeometry(ctx, n, rect.Inflate(spread), shBrush, null);
+                }
+            }
         }
 
+        DrawNodeShapeGeometry(ctx, n, rect, fillBrush, strokePen);
+
+        if (n.Kind == DesignNodeKind.Frame)
+        {
+            var badge = n.AutoLayout != AutoLayoutDirection.None ? $"{n.Name}  ·  Auto-Layout ({n.AutoLayout})" : n.Name;
+            var ft = new FormattedText(badge, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+                new Typeface(n.FontFamily, FontStyle.Normal, FontWeight.SemiBold), 12,
+                new SolidColorBrush(Color.FromRgb(148, 163, 184)));
+            ctx.DrawText(ft, new Point(rect.Left + 2, rect.Top - 20));
+        }
+        else if (n.Kind == DesignNodeKind.StickyNote)
+        {
+            const double fold = 14;
+            var foldGeo = new StreamGeometry();
+            using (var gc = foldGeo.Open())
+            {
+                gc.BeginFigure(new Point(rect.Right - fold, rect.Bottom), true);
+                gc.LineTo(new Point(rect.Right, rect.Bottom - fold));
+                gc.LineTo(new Point(rect.Right - fold, rect.Bottom - fold));
+                gc.EndFigure(true);
+            }
+            ctx.DrawGeometry(new SolidColorBrush(Color.FromArgb(55, 0, 0, 0)), null, foldGeo);
+        }
+
+        // Draw node text
+        if (!string.IsNullOrWhiteSpace(n.Text) && n.Kind != DesignNodeKind.Frame)
+        {
+            var tf = new Typeface(n.FontFamily, n.Italic ? FontStyle.Italic : FontStyle.Normal, n.Bold ? FontWeight.Bold : FontWeight.Normal);
+            var ft = new FormattedText(n.Text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, tf, Math.Max(8, n.FontSize),
+                new SolidColorBrush(ParseColor(n.TextColorHex, Colors.White)))
+            {
+                MaxTextWidth = Math.Max(20, rect.Width - 18),
+                TextAlignment = n.TextAlign switch
+                {
+                    "Left" => TextAlignment.Left,
+                    "Right" => TextAlignment.Right,
+                    _ => TextAlignment.Center
+                }
+            };
+            var ty = rect.Center.Y - ft.Height / 2.0 + (n.Kind == DesignNodeKind.Cylinder ? 6 : 0);
+            var tx = rect.Left + 9;
+            ctx.DrawText(ft, new Point(tx, ty));
+        }
+
+        if (n.IsComponentMaster || !string.IsNullOrEmpty(n.MasterComponentId))
+        {
+            var badgeText = n.IsComponentMaster ? "❖ " + n.Name : "◇ " + n.Name;
+            var ftBadge = new FormattedText(badgeText, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+                new Typeface("Inter", FontStyle.Normal, FontWeight.SemiBold), 10.5,
+                new SolidColorBrush(Color.FromRgb(167, 139, 250)));
+            ctx.DrawText(ftBadge, new Point(rect.Left + 2, rect.Top - (n.IsFrame ? 34 : 16)));
+        }
+
+        _ = page;
+    }
+
+    private void DrawNodeShapeGeometry(DrawingContext ctx, DesignNode n, Rect rect, IBrush? fillBrush, Pen? strokePen)
+    {
         switch (n.Kind)
         {
             case DesignNodeKind.Ellipse:
@@ -372,26 +627,39 @@ public sealed class DesignCanvasControl : Control
                 }
                 break;
             }
+            case DesignNodeKind.Path when n.BezierAnchors.Count >= 2:
+            {
+                var geo = BuildBezierStreamGeometry(rect.X, rect.Y, n.BezierAnchors, n.IsClosedPath);
+                ctx.DrawGeometry(n.IsClosedPath ? fillBrush : null, strokePen ?? (fillBrush is null ? new Pen(Brushes.CornflowerBlue, 2) : null), geo);
+                break;
+            }
             case DesignNodeKind.Path when n.Points.Count >= 2:
             {
                 var geo = new StreamGeometry();
                 using (var gc = geo.Open())
                 {
-                    gc.BeginFigure(new Point(n.X + n.Points[0].X, n.Y + n.Points[0].Y), n.IsClosedPath);
+                    gc.BeginFigure(new Point(rect.X + n.Points[0].X, rect.Y + n.Points[0].Y), n.IsClosedPath);
                     for (var i = 1; i < n.Points.Count; i++)
-                        gc.LineTo(new Point(n.X + n.Points[i].X, n.Y + n.Points[i].Y));
+                        gc.LineTo(new Point(rect.X + n.Points[i].X, rect.Y + n.Points[i].Y));
                     gc.EndFigure(n.IsClosedPath);
                 }
-                ctx.DrawGeometry(n.IsClosedPath ? fillBrush : null, strokePen ?? new Pen(Brushes.CornflowerBlue, 2), geo);
+                ctx.DrawGeometry(n.IsClosedPath ? fillBrush : null, strokePen ?? (fillBrush is null ? new Pen(Brushes.CornflowerBlue, 2) : null), geo);
                 break;
             }
             case DesignNodeKind.Image when !string.IsNullOrEmpty(n.ImageBase64):
             {
-                var bmp = GetOrDecodeImage(n.Id, n.ImageBase64);
-                if (bmp is not null)
-                    ctx.DrawImage(bmp, rect);
-                if (strokePen is not null)
-                    ctx.DrawRectangle(null, strokePen, rect);
+                if (strokePen is null && fillBrush is not null)
+                {
+                    ctx.DrawRectangle(fillBrush, null, rect);
+                }
+                else
+                {
+                    var bmp = GetOrDecodeImage(n.Id, n.ImageBase64);
+                    if (bmp is not null)
+                        ctx.DrawImage(bmp, rect);
+                    if (strokePen is not null)
+                        ctx.DrawRectangle(null, strokePen, rect);
+                }
                 break;
             }
             case DesignNodeKind.Text:
@@ -400,62 +668,41 @@ public sealed class DesignCanvasControl : Control
             {
                 var radius = n.Kind == DesignNodeKind.Pill ? rect.Height / 2 : (n.Kind == DesignNodeKind.Cloud ? 24 : n.CornerRadius);
                 ctx.DrawRectangle(fillBrush, strokePen, new RoundedRect(rect, radius));
-                if (n.Kind == DesignNodeKind.Frame)
-                {
-                    var badge = n.AutoLayout != AutoLayoutDirection.None ? $"{n.Name}  ·  Auto-Layout ({n.AutoLayout})" : n.Name;
-                    var ft = new FormattedText(badge, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
-                        new Typeface(n.FontFamily, FontStyle.Normal, FontWeight.SemiBold), 12,
-                        new SolidColorBrush(Color.FromRgb(148, 163, 184)));
-                    ctx.DrawText(ft, new Point(rect.Left + 2, rect.Top - 20));
-                }
-                else if (n.Kind == DesignNodeKind.StickyNote)
-                {
-                    // Subtle dog-ear corner fold
-                    const double fold = 14;
-                    var foldGeo = new StreamGeometry();
-                    using (var gc = foldGeo.Open())
-                    {
-                        gc.BeginFigure(new Point(rect.Right - fold, rect.Bottom), true);
-                        gc.LineTo(new Point(rect.Right, rect.Bottom - fold));
-                        gc.LineTo(new Point(rect.Right - fold, rect.Bottom - fold));
-                        gc.EndFigure(true);
-                    }
-                    ctx.DrawGeometry(new SolidColorBrush(Color.FromArgb(55, 0, 0, 0)), null, foldGeo);
-                }
                 break;
             }
         }
+    }
 
-        // Draw node text
-        if (!string.IsNullOrWhiteSpace(n.Text) && n.Kind != DesignNodeKind.Frame)
+    private static StreamGeometry BuildBezierStreamGeometry(double originX, double originY, List<BezierAnchor> anchors, bool closed)
+    {
+        var geo = new StreamGeometry();
+        if (anchors.Count < 2) return geo;
+        using var gc = geo.Open();
+        gc.BeginFigure(new Point(originX + anchors[0].X, originY + anchors[0].Y), closed);
+        for (var i = 1; i < anchors.Count; i++)
         {
-            var tf = new Typeface(n.FontFamily, n.Italic ? FontStyle.Italic : FontStyle.Normal, n.Bold ? FontWeight.Bold : FontWeight.Normal);
-            var ft = new FormattedText(n.Text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, tf, Math.Max(8, n.FontSize),
-                new SolidColorBrush(ParseColor(n.TextColorHex, Colors.White)))
-            {
-                MaxTextWidth = Math.Max(20, rect.Width - 18),
-                TextAlignment = n.TextAlign switch
-                {
-                    "Left" => TextAlignment.Left,
-                    "Right" => TextAlignment.Right,
-                    _ => TextAlignment.Center
-                }
-            };
-            var ty = rect.Center.Y - ft.Height / 2.0 + (n.Kind == DesignNodeKind.Cylinder ? 6 : 0);
-            var tx = rect.Left + 9;
-            ctx.DrawText(ft, new Point(tx, ty));
+            var prev = anchors[i - 1];
+            var cur = anchors[i];
+            if (DesignVectorEngine.IsStraightSegment(prev, cur))
+                gc.LineTo(new Point(originX + cur.X, originY + cur.Y));
+            else
+                gc.CubicBezierTo(
+                    new Point(originX + prev.X + prev.OutDx, originY + prev.Y + prev.OutDy),
+                    new Point(originX + cur.X + cur.InDx, originY + cur.Y + cur.InDy),
+                    new Point(originX + cur.X, originY + cur.Y));
         }
-
-        if (n.IsComponentMaster || !string.IsNullOrEmpty(n.MasterComponentId))
+        if (closed)
         {
-            var badgeText = n.IsComponentMaster ? "❖ " + n.Name : "◇ " + n.Name;
-            var ftBadge = new FormattedText(badgeText, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
-                new Typeface("Inter", FontStyle.Normal, FontWeight.SemiBold), 10.5,
-                new SolidColorBrush(Color.FromRgb(167, 139, 250)));
-            ctx.DrawText(ftBadge, new Point(rect.Left + 2, rect.Top - (n.IsFrame ? 34 : 16)));
+            var last = anchors[^1];
+            var first = anchors[0];
+            if (!DesignVectorEngine.IsStraightSegment(last, first))
+                gc.CubicBezierTo(
+                    new Point(originX + last.X + last.OutDx, originY + last.Y + last.OutDy),
+                    new Point(originX + first.X + first.InDx, originY + first.Y + first.InDy),
+                    new Point(originX + first.X, originY + first.Y));
         }
-
-        _ = page;
+        gc.EndFigure(closed);
+        return geo;
     }
 
     private static void DrawConnector(DrawingContext ctx, DesignPage page, DesignNode n)
@@ -577,6 +824,30 @@ public sealed class DesignCanvasControl : Control
             var rotPt = new Point(rect.Center.X, rect.Top - 22 / Zoom);
             ctx.DrawLine(pen, new Point(rect.Center.X, rect.Top), rotPt);
             ctx.DrawEllipse(Brushes.White, pen, rotPt, 4.5 / Zoom, 4.5 / Zoom);
+
+            // Live Bézier Anchor & Handle Editing Overlay for Vector Paths
+            if (n.Kind == DesignNodeKind.Path && n.BezierAnchors.Count >= 2)
+            {
+                var hPen = new Pen(new SolidColorBrush(Color.FromRgb(56, 189, 248)), 1.0 / Zoom);
+                var aSize = 6.5 / Zoom;
+                foreach (var a in n.BezierAnchors)
+                {
+                    var ap = new Point(n.X + a.X, n.Y + a.Y);
+                    if (Math.Abs(a.InDx) > 0.5 || Math.Abs(a.InDy) > 0.5)
+                    {
+                        var hip = new Point(ap.X + a.InDx, ap.Y + a.InDy);
+                        ctx.DrawLine(hPen, ap, hip);
+                        ctx.DrawEllipse(Brushes.White, hPen, hip, 3.5 / Zoom, 3.5 / Zoom);
+                    }
+                    if (Math.Abs(a.OutDx) > 0.5 || Math.Abs(a.OutDy) > 0.5)
+                    {
+                        var hop = new Point(ap.X + a.OutDx, ap.Y + a.OutDy);
+                        ctx.DrawLine(hPen, ap, hop);
+                        ctx.DrawEllipse(Brushes.White, hPen, hop, 3.5 / Zoom, 3.5 / Zoom);
+                    }
+                    ctx.DrawRectangle(new SolidColorBrush(Color.FromRgb(255, 255, 255)), pen, new Rect(ap.X - aSize / 2, ap.Y - aSize / 2, aSize, aSize));
+                }
+            }
         }
     }
 
@@ -647,6 +918,58 @@ public sealed class DesignCanvasControl : Control
         }
 
         if (!props.IsLeftButtonPressed) return;
+
+        // Drag from Top or Left Ruler to create a new Ruler Guide!
+        if (ShowRulers && screen.Y <= RulerSize && screen.X > RulerSize)
+        {
+            _mode = InteractionMode.DragHGuide;
+            _draggingGuideIndex = -1;
+            _draggingGuideValue = Math.Round(world.Y);
+            e.Pointer.Capture(this);
+            InvalidateVisual();
+            e.Handled = true;
+            return;
+        }
+        if (ShowRulers && screen.X <= RulerSize && screen.Y > RulerSize)
+        {
+            _mode = InteractionMode.DragVGuide;
+            _draggingGuideIndex = -1;
+            _draggingGuideValue = Math.Round(world.X);
+            e.Pointer.Capture(this);
+            InvalidateVisual();
+            e.Handled = true;
+            return;
+        }
+
+        // Eyedropper Tool (I): sample fill color from clicked node or canvas background
+        if (ActiveTool == DesignTool.Eyedropper)
+        {
+            var sampledNode = HitTestNode(world);
+            var hex = sampledNode is not null && !string.IsNullOrWhiteSpace(sampledNode.FillHex) && !string.Equals(sampledNode.FillHex, "transparent", StringComparison.OrdinalIgnoreCase)
+                ? sampledNode.FillHex
+                : Page.BackgroundHex;
+            ColorSampled?.Invoke(hex);
+            SetToolAndNotify(DesignTool.Select);
+            e.Handled = true;
+            return;
+        }
+
+        // True Vector Pen Tool (Bézier anchor placement & handle pull)
+        if (ActiveTool == DesignTool.Pen)
+        {
+            if (_penAnchors.Count >= 3 && Distance(world, new Point(_penAnchors[0].X, _penAnchors[0].Y)) <= 10.0 / Zoom)
+            {
+                CommitPenPath(closed: true);
+                e.Handled = true;
+                return;
+            }
+            _penAnchors.Add(new BezierAnchor(Math.Round(world.X, 1), Math.Round(world.Y, 1)));
+            _mode = InteractionMode.DrawPenHandle;
+            e.Pointer.Capture(this);
+            InvalidateVisual();
+            e.Handled = true;
+            return;
+        }
 
         // Double-click -> Inline text edit
         if (e.ClickCount == 2)
@@ -749,9 +1072,52 @@ public sealed class DesignCanvasControl : Control
             }
         }
 
-        // Check Resize / Rotate handles of single selected node
+        // Check Resize / Rotate / Bézier Anchor handles of single selected node
         if (SelectedIds.Count == 1 && FindNode(SelectedIds.First()) is { IsConnector: false, IsLocked: false } sel)
         {
+            if (sel.Kind == DesignNodeKind.Path && sel.BezierAnchors.Count >= 2)
+            {
+                var hTol = 8.0 / Zoom;
+                for (var i = 0; i < sel.BezierAnchors.Count; i++)
+                {
+                    var a = sel.BezierAnchors[i];
+                    var ap = new Point(sel.X + a.X, sel.Y + a.Y);
+                    var hip = new Point(ap.X + a.InDx, ap.Y + a.InDy);
+                    var hop = new Point(ap.X + a.OutDx, ap.Y + a.OutDy);
+
+                    if ((Math.Abs(a.InDx) > 0.5 || Math.Abs(a.InDy) > 0.5) && Distance(world, hip) <= hTol)
+                    {
+                        _mode = InteractionMode.DragBezierInHandle;
+                        _editingBezierNodeId = sel.Id;
+                        _editingBezierIndex = i;
+                        _initialBezierAnchors = sel.BezierAnchors.ToList();
+                        e.Pointer.Capture(this);
+                        e.Handled = true;
+                        return;
+                    }
+                    if ((Math.Abs(a.OutDx) > 0.5 || Math.Abs(a.OutDy) > 0.5) && Distance(world, hop) <= hTol)
+                    {
+                        _mode = InteractionMode.DragBezierOutHandle;
+                        _editingBezierNodeId = sel.Id;
+                        _editingBezierIndex = i;
+                        _initialBezierAnchors = sel.BezierAnchors.ToList();
+                        e.Pointer.Capture(this);
+                        e.Handled = true;
+                        return;
+                    }
+                    if (Distance(world, ap) <= hTol)
+                    {
+                        _mode = InteractionMode.DragBezierAnchor;
+                        _editingBezierNodeId = sel.Id;
+                        _editingBezierIndex = i;
+                        _initialBezierAnchors = sel.BezierAnchors.ToList();
+                        e.Pointer.Capture(this);
+                        e.Handled = true;
+                        return;
+                    }
+                }
+            }
+
             var rect = new Rect(sel.X, sel.Y, sel.Width, sel.Height);
             var rotPt = new Point(rect.Center.X, rect.Top - 22 / Zoom);
             if (Distance(world, rotPt) <= 10 / Zoom)
@@ -830,6 +1196,36 @@ public sealed class DesignCanvasControl : Control
             return;
         }
 
+        // Hit-test existing Ruler Guides to reposition or drag off to delete
+        if (ShowRulers && ActiveTool == DesignTool.Select)
+        {
+            var gTol = 5.0 / Zoom;
+            for (var i = 0; i < Page.VerticalGuides.Count; i++)
+            {
+                if (Math.Abs(world.X - Page.VerticalGuides[i]) <= gTol)
+                {
+                    _mode = InteractionMode.DragVGuide;
+                    _draggingGuideIndex = i;
+                    _draggingGuideValue = Page.VerticalGuides[i];
+                    e.Pointer.Capture(this);
+                    e.Handled = true;
+                    return;
+                }
+            }
+            for (var i = 0; i < Page.HorizontalGuides.Count; i++)
+            {
+                if (Math.Abs(world.Y - Page.HorizontalGuides[i]) <= gTol)
+                {
+                    _mode = InteractionMode.DragHGuide;
+                    _draggingGuideIndex = i;
+                    _draggingGuideValue = Page.HorizontalGuides[i];
+                    e.Pointer.Capture(this);
+                    e.Handled = true;
+                    return;
+                }
+            }
+        }
+
         // Empty canvas click -> Marquee selection
         if (!shift)
         {
@@ -849,17 +1245,61 @@ public sealed class DesignCanvasControl : Control
 
         var screen = e.GetPosition(this);
         var world = ScreenToWorld(screen);
+        _currentScreen = screen;
         _currentWorld = world;
+        _altHeld = e.KeyModifiers.HasFlag(KeyModifiers.Alt);
 
         if (_mode == InteractionMode.None)
         {
             var hovered = HitTestNode(world);
-            var nextHover = hovered is { IsConnector: false, IsFrame: false } ? hovered.Id : null;
-            if (!string.Equals(_hoveredNodeId, nextHover, StringComparison.Ordinal))
+            var nextHover = hovered is { IsConnector: false } ? hovered.Id : null;
+            if (!string.Equals(_hoveredNodeId, nextHover, StringComparison.Ordinal) || ShowRulers || _altHeld || _penAnchors.Count > 0)
             {
                 _hoveredNodeId = nextHover;
                 InvalidateVisual();
             }
+            return;
+        }
+
+        if (_mode == InteractionMode.DragVGuide)
+        {
+            _draggingGuideValue = Math.Round(world.X);
+            InvalidateVisual();
+            return;
+        }
+        if (_mode == InteractionMode.DragHGuide)
+        {
+            _draggingGuideValue = Math.Round(world.Y);
+            InvalidateVisual();
+            return;
+        }
+
+        if (_mode == InteractionMode.DrawPenHandle && _penAnchors.Count > 0)
+        {
+            var idx = _penAnchors.Count - 1;
+            var a = _penAnchors[idx];
+            var dx = world.X - a.X;
+            var dy = world.Y - a.Y;
+            if (Math.Sqrt(dx * dx + dy * dy) >= 3 / Zoom)
+                _penAnchors[idx] = a with { OutDx = dx, OutDy = dy, InDx = -dx, InDy = -dy };
+            InvalidateVisual();
+            return;
+        }
+
+        if (_mode is InteractionMode.DragBezierAnchor or InteractionMode.DragBezierInHandle or InteractionMode.DragBezierOutHandle &&
+            _editingBezierNodeId is not null && FindNode(_editingBezierNodeId) is { } bNode &&
+            _editingBezierIndex >= 0 && _editingBezierIndex < bNode.BezierAnchors.Count)
+        {
+            var cur = bNode.BezierAnchors[_editingBezierIndex];
+            var rx = world.X - bNode.X;
+            var ry = world.Y - bNode.Y;
+            if (_mode == InteractionMode.DragBezierAnchor)
+                bNode.BezierAnchors[_editingBezierIndex] = cur with { X = Math.Round(rx, 1), Y = Math.Round(ry, 1) };
+            else if (_mode == InteractionMode.DragBezierInHandle)
+                bNode.BezierAnchors[_editingBezierIndex] = cur with { InDx = Math.Round(rx - cur.X, 1), InDy = Math.Round(ry - cur.Y, 1) };
+            else
+                bNode.BezierAnchors[_editingBezierIndex] = cur with { OutDx = Math.Round(rx - cur.X, 1), OutDy = Math.Round(ry - cur.Y, 1) };
+            InvalidateVisual();
             return;
         }
 
@@ -951,11 +1391,14 @@ public sealed class DesignCanvasControl : Control
                 n.Y = Math.Round(y);
                 n.Width = Math.Round(w);
                 n.Height = Math.Round(h);
-                if (n.Kind == DesignNodeKind.Path && init.Pts is { Count: >= 2 } origPts && init.W > 1 && init.H > 1)
+                if (n.Kind == DesignNodeKind.Path && init.W > 1 && init.H > 1)
                 {
                     var sx = n.Width / init.W;
                     var sy = n.Height / init.H;
-                    n.Points = origPts.Select(pt => new DesignPoint(pt.X * sx, pt.Y * sy)).ToList();
+                    if (init.Pts is { Count: >= 2 } origPts)
+                        n.Points = origPts.Select(pt => new DesignPoint(pt.X * sx, pt.Y * sy)).ToList();
+                    if (init.Anchors is { Count: >= 2 } origAnchors)
+                        n.BezierAnchors = origAnchors.Select(a => new BezierAnchor(a.X * sx, a.Y * sy, a.InDx * sx, a.InDy * sy, a.OutDx * sx, a.OutDy * sy)).ToList();
                 }
                 if (n.IsFrame && n.AutoLayout != AutoLayoutDirection.None)
                     DesignLayoutEngine.ApplyAutoLayout(Page, n);
@@ -1001,6 +1444,65 @@ public sealed class DesignCanvasControl : Control
         _activeGuides.Clear();
         e.Pointer.Capture(null);
 
+        if (finishedMode is InteractionMode.DragVGuide or InteractionMode.DragHGuide)
+        {
+            var releaseScreen = e.GetPosition(this);
+            var remove = finishedMode == InteractionMode.DragVGuide ? releaseScreen.X <= RulerSize : releaseScreen.Y <= RulerSize;
+            var gIdx = _draggingGuideIndex;
+            var gVal = _draggingGuideValue;
+            var pageId = Page.Id;
+            CommitMutation?.Invoke(remove ? "Remove Guide" : (gIdx < 0 ? "Add Ruler Guide" : "Move Ruler Guide"), doc =>
+            {
+                var p = doc.Pages.FirstOrDefault(x => x.Id == pageId);
+                if (p is null) return;
+                var list = finishedMode == InteractionMode.DragVGuide ? p.VerticalGuides : p.HorizontalGuides;
+                if (remove)
+                {
+                    if (gIdx >= 0 && gIdx < list.Count) list.RemoveAt(gIdx);
+                }
+                else if (gIdx >= 0 && gIdx < list.Count)
+                {
+                    list[gIdx] = gVal;
+                }
+                else
+                {
+                    list.Add(gVal);
+                }
+            });
+            _draggingGuideIndex = -1;
+            InvalidateVisual();
+            return;
+        }
+
+        if (finishedMode == InteractionMode.DrawPenHandle)
+        {
+            InvalidateVisual();
+            return;
+        }
+
+        if (finishedMode is InteractionMode.DragBezierAnchor or InteractionMode.DragBezierInHandle or InteractionMode.DragBezierOutHandle &&
+            _editingBezierNodeId is { } bNodeId && _initialBezierAnchors is { } initAnchors)
+        {
+            if (FindNode(bNodeId) is { } bNode)
+            {
+                var finalAnchors = bNode.BezierAnchors.ToList();
+                bNode.BezierAnchors = initAnchors.ToList();
+                var pageId = Page.Id;
+                CommitMutation?.Invoke("Edit Vector Path", doc =>
+                {
+                    var target = doc.Pages.FirstOrDefault(p => p.Id == pageId)?.Nodes.FirstOrDefault(n => n.Id == bNodeId);
+                    if (target is null) return;
+                    target.BezierAnchors = finalAnchors.ToList();
+                    target.Points = finalAnchors.Select(a => new DesignPoint(a.X, a.Y)).ToList();
+                });
+            }
+            _editingBezierNodeId = null;
+            _editingBezierIndex = -1;
+            _initialBezierAnchors = null;
+            InvalidateVisual();
+            return;
+        }
+
         if (finishedMode is InteractionMode.DragConnectorStart or InteractionMode.DragConnectorEnd &&
             _draggingConnectorId is { } connId && _initialConnectorState is { } initConn)
         {
@@ -1036,7 +1538,10 @@ public sealed class DesignCanvasControl : Control
             var capturedFinal = _initialBounds.Keys
                 .Select(FindNode)
                 .Where(n => n is not null)
-                .ToDictionary(n => n!.Id, n => (n!.X, n.Y, n.Width, n.Height, n.Rotation, Pts: n.Kind == DesignNodeKind.Path ? n.Points.ToList() : null), StringComparer.Ordinal);
+                .ToDictionary(n => n!.Id, n => (
+                    n!.X, n.Y, n.Width, n.Height, n.Rotation,
+                    Pts: n.Kind == DesignNodeKind.Path ? n.Points.ToList() : null,
+                    Anchors: n.Kind == DesignNodeKind.Path ? n.BezierAnchors.ToList() : null), StringComparer.Ordinal);
 
             // Restore initial before calling CommitMutation so Before snapshot is accurate!
             var moved = false;
@@ -1052,6 +1557,7 @@ public sealed class DesignCanvasControl : Control
                     }
                     n.X = init.X; n.Y = init.Y; n.Width = init.W; n.Height = init.H; n.Rotation = init.Rot;
                     if (init.Pts is not null) n.Points = init.Pts.ToList();
+                    if (init.Anchors is not null) n.BezierAnchors = init.Anchors.ToList();
                 }
             }
 
@@ -1068,6 +1574,7 @@ public sealed class DesignCanvasControl : Control
                         if (node is null) continue;
                         node.X = fin.X; node.Y = fin.Y; node.Width = fin.Width; node.Height = fin.Height; node.Rotation = fin.Rotation;
                         if (fin.Pts is not null) node.Points = fin.Pts.ToList();
+                        if (fin.Anchors is not null) node.BezierAnchors = fin.Anchors.ToList();
                         if (node.IsFrame && node.AutoLayout != AutoLayoutDirection.None)
                             DesignLayoutEngine.ApplyAutoLayout(p, node);
                     }
@@ -1197,6 +1704,56 @@ public sealed class DesignCanvasControl : Control
 
     public void SetSpacePan(bool active) => _spacePan = active;
 
+    public void SetAltMeasure(bool active)
+    {
+        if (_altHeld == active) return;
+        _altHeld = active;
+        InvalidateVisual();
+    }
+
+    public bool HasActivePenPath => _penAnchors.Count > 0;
+
+    public void CommitPenPath(bool closed)
+    {
+        if (Page is null || _penAnchors.Count < 2)
+        {
+            _penAnchors.Clear();
+            InvalidateVisual();
+            return;
+        }
+        var minX = _penAnchors.Min(a => a.X);
+        var minY = _penAnchors.Min(a => a.Y);
+        var maxX = _penAnchors.Max(a => a.X);
+        var maxY = _penAnchors.Max(a => a.Y);
+        var normalized = _penAnchors.Select(a => a with { X = a.X - minX, Y = a.Y - minY }).ToList();
+        var pathNode = new DesignNode
+        {
+            Name = "Bézier Vector",
+            Kind = DesignNodeKind.Path,
+            X = Math.Round(minX, 1),
+            Y = Math.Round(minY, 1),
+            Width = Math.Max(16, Math.Round(maxX - minX, 1)),
+            Height = Math.Max(16, Math.Round(maxY - minY, 1)),
+            FillHex = closed ? "#1E293B" : "transparent",
+            StrokeHex = "#4F8CFF",
+            StrokeWidth = 2.25,
+            IsClosedPath = closed,
+            BezierAnchors = normalized,
+            Points = normalized.Select(a => new DesignPoint(a.X, a.Y)).ToList()
+        };
+        var pageId = Page.Id;
+        _penAnchors.Clear();
+        CommitMutation?.Invoke("Draw Vector Path", doc =>
+        {
+            doc.Pages.FirstOrDefault(p => p.Id == pageId)?.Nodes.Add(pathNode.Clone());
+        });
+        SelectedIds.Clear();
+        SelectedIds.Add(pathNode.Id);
+        SetToolAndNotify(DesignTool.Select);
+        SelectionChanged?.Invoke();
+        InvalidateVisual();
+    }
+
     private static DesignNode CreateNodeForTool(DesignTool tool, double x, double y, double w, double h) => tool switch
     {
         DesignTool.Frame => new DesignNode { Name = "Frame", Kind = DesignNodeKind.Frame, X = x, Y = y, Width = w, Height = h, FillHex = "#131924", StrokeHex = "#334155", StrokeWidth = 1.5, CornerRadius = 12 },
@@ -1215,7 +1772,10 @@ public sealed class DesignCanvasControl : Control
 
     private void CaptureInitialBounds(IEnumerable<DesignNode> nodes)
     {
-        _initialBounds = nodes.ToDictionary(n => n.Id, n => (n.X, n.Y, n.Width, n.Height, n.Rotation, n.Kind == DesignNodeKind.Path ? n.Points.ToList() : null), StringComparer.Ordinal);
+        _initialBounds = nodes.ToDictionary(n => n.Id, n => (
+            n.X, n.Y, n.Width, n.Height, n.Rotation,
+            n.Kind == DesignNodeKind.Path ? n.Points.ToList() : null,
+            n.Kind == DesignNodeKind.Path ? n.BezierAnchors.ToList() : null), StringComparer.Ordinal);
     }
 
     private DesignNode? FindNode(string id) => Page?.Nodes.FirstOrDefault(n => string.Equals(n.Id, id, StringComparison.Ordinal));

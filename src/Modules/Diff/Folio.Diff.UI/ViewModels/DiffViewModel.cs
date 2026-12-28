@@ -23,7 +23,8 @@ public enum DiffViewMode
     ThreeWay,
     Folders,
     Spreadsheet,
-    VisualImage
+    VisualImage,
+    BinaryHex
 }
 
 public static class DiffBrushes
@@ -88,9 +89,13 @@ public sealed record SideBySideRowItem(
     IBrush RightSignFg,
     IReadOnlyList<InlineDiffSpan>? RightSpans,
     int? HunkIndex = null,
-    bool IsCollapseDivider = false)
+    bool IsCollapseDivider = false,
+    int? LeftLineNumber = null,
+    int? RightLineNumber = null)
 {
     public bool IsHunkStart => HunkIndex.HasValue;
+    public bool CanEditLeft => !IsCollapseDivider && LeftLineNumber.HasValue;
+    public bool CanEditRight => !IsCollapseDivider && RightLineNumber.HasValue;
 
     public static SideBySideRowItem CollapseDivider(int hiddenCount)
     {
@@ -115,7 +120,10 @@ public sealed record SideBySideRowItem(
         DiffBrushes.GutterFor(row.RightKind),
         DiffBrushes.SignBrushFor(row.RightKind),
         row.RightSpans,
-        hunkIndex);
+        hunkIndex,
+        IsCollapseDivider: false,
+        LeftLineNumber: row.LeftLine,
+        RightLineNumber: row.RightLine);
 }
 
 public sealed record UnifiedLineItem(
@@ -155,8 +163,11 @@ public sealed partial class DiffViewModel : ObservableObject, ISessionCommandCon
     private readonly IFileDialogService _fileDialogService;
     private readonly Func<string, Task>? _openFileInShell;
     private readonly List<FolderDiffEntry> _allFolderEntries = [];
+    private readonly List<BinaryHexDiffRow> _allHexRows = [];
     private string? _lastLeftFolder;
     private string? _lastRightFolder;
+    private string? _lastLeftImagePath;
+    private string? _lastRightImagePath;
     private bool _syncing;
     private int _currentHunkIndex = -1;
 
@@ -189,7 +200,44 @@ public sealed partial class DiffViewModel : ObservableObject, ISessionCommandCon
     [NotifyPropertyChangedFor(nameof(IsFoldersMode))]
     [NotifyPropertyChangedFor(nameof(IsSpreadsheetMode))]
     [NotifyPropertyChangedFor(nameof(IsVisualImageMode))]
+    [NotifyPropertyChangedFor(nameof(IsBinaryHexMode))]
     private DiffViewMode _viewMode = DiffViewMode.SideBySide;
+
+    [ObservableProperty]
+    private DiffAlgorithm _selectedAlgorithm = DiffAlgorithm.Auto;
+
+    public IReadOnlyList<DiffAlgorithm> AvailableAlgorithms { get; } =
+    [
+        DiffAlgorithm.Auto,
+        DiffAlgorithm.Patience,
+        DiffAlgorithm.Myers
+    ];
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsNotInlineEditing))]
+    private bool _isInlineEditing;
+
+    [ObservableProperty]
+    private string _hexDiffSummary = "Compare two binary files byte-by-byte at fixed 16-byte offsets.";
+
+    [ObservableProperty]
+    private bool _hexDiffsOnly;
+
+    [ObservableProperty]
+    private string _hexOffsetQuery = string.Empty;
+
+    [ObservableProperty]
+    private int _selectedHexRowIndex = -1;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsImageSideBySideMode))]
+    private bool _isImageWipeMode;
+
+    [ObservableProperty]
+    private double _imageWipePercent = 50.0;
+
+    [ObservableProperty]
+    private int _imageColorTolerance = 6;
 
     [ObservableProperty]
     private FolderDiffEntry? _selectedFolderEntry;
@@ -295,6 +343,7 @@ public sealed partial class DiffViewModel : ObservableObject, ISessionCommandCon
     public ObservableCollection<UnifiedLineItem> UnifiedLines { get; } = [];
     public ObservableCollection<FolderDiffEntry> FolderEntries { get; } = [];
     public ObservableCollection<SpreadsheetCellDiff> SheetDiffRows { get; } = [];
+    public ObservableCollection<BinaryHexDiffRow> BinaryHexRows { get; } = [];
 
     public bool IsSideBySide => ViewMode == DiffViewMode.SideBySide;
     public bool IsUnified => ViewMode == DiffViewMode.Unified;
@@ -303,6 +352,9 @@ public sealed partial class DiffViewModel : ObservableObject, ISessionCommandCon
     public bool IsFoldersMode => ViewMode == DiffViewMode.Folders;
     public bool IsSpreadsheetMode => ViewMode == DiffViewMode.Spreadsheet;
     public bool IsVisualImageMode => ViewMode == DiffViewMode.VisualImage;
+    public bool IsBinaryHexMode => ViewMode == DiffViewMode.BinaryHex;
+    public bool IsNotInlineEditing => !IsInlineEditing;
+    public bool IsImageSideBySideMode => !IsImageWipeMode;
     public bool HasHunks => _session.Result.HunkRowIndices.Count > 0;
     public bool CanUndo => _session.CommandHistory.CanUndo;
     public bool CanRedo => _session.CommandHistory.CanRedo;
@@ -346,6 +398,21 @@ public sealed partial class DiffViewModel : ObservableObject, ISessionCommandCon
         _session.SetOptions(_session.Options with { IgnoreRegexPattern = string.IsNullOrWhiteSpace(value) ? null : value });
     }
 
+    partial void OnSelectedAlgorithmChanged(DiffAlgorithm value)
+    {
+        if (_syncing) return;
+        _session.SetOptions(_session.Options with { Algorithm = value });
+        StatusNote = $"Diff algorithm set to {value}.";
+    }
+
+    partial void OnHexDiffsOnlyChanged(bool value) => RebuildHexRows();
+
+    partial void OnImageColorToleranceChanged(int value)
+    {
+        if (_syncing || _lastLeftImagePath is null || _lastRightImagePath is null) return;
+        _ = RecomputeImageDiffAsync();
+    }
+
     partial void OnCollapseUnchangedChanged(bool value) => RebuildVisibleRows();
     partial void OnFolderDiffsOnlyChanged(bool value) => RebuildFolderEntries();
 
@@ -362,6 +429,7 @@ public sealed partial class DiffViewModel : ObservableObject, ISessionCommandCon
             IgnoreCase = _session.Options.IgnoreCase;
             IgnoreBlankLines = _session.Options.IgnoreBlankLines;
             IgnoreRegexPattern = _session.Options.IgnoreRegexPattern ?? string.Empty;
+            SelectedAlgorithm = _session.Options.Algorithm;
         }
         finally
         {
@@ -496,8 +564,27 @@ public sealed partial class DiffViewModel : ObservableObject, ISessionCommandCon
     [RelayCommand] private void ToggleWordWrap() => WordWrap = !WordWrap;
     [RelayCommand] private void ToggleShowWhitespace() => ShowWhitespace = !ShowWhitespace;
     [RelayCommand] private void ToggleCollapseUnchanged() => CollapseUnchanged = !CollapseUnchanged;
+    [RelayCommand] private void ToggleInlineEditing()
+    {
+        IsInlineEditing = !IsInlineEditing;
+        if (IsInlineEditing && !IsSideBySide) ViewMode = DiffViewMode.SideBySide;
+        StatusNote = IsInlineEditing
+            ? "Inline Side-by-Side Editing ON — click any line to edit live (Enter/blur commits with Ctrl+Z undo)."
+            : "Inline Side-by-Side Editing OFF.";
+    }
+    [RelayCommand] private void ToggleImageWipeMode() => IsImageWipeMode = !IsImageWipeMode;
     [RelayCommand] public void Undo() => _session.Undo();
     [RelayCommand] public void Redo() => _session.Redo();
+
+    public void CommitInlineLineEdit(bool isLeft, int? lineNumber, string newText)
+    {
+        if (!lineNumber.HasValue) return;
+        if (_session.EditSideLine(isLeft, lineNumber.Value, newText))
+        {
+            StatusNote = string.Create(CultureInfo.InvariantCulture,
+                $"Edited {(isLeft ? "Left" : "Right")} line {lineNumber.Value} (Ctrl+Z to undo).");
+        }
+    }
 
     [RelayCommand]
     public void MergeAllLeftToRight()
@@ -723,14 +810,73 @@ public sealed partial class DiffViewModel : ObservableObject, ISessionCommandCon
         if (string.IsNullOrWhiteSpace(right)) return;
         try
         {
-            var hex = await Task.Run(() => DiffProExporter.CompareBinaryHex(left, right));
-            _session.SetLeft(Path.GetFileName(left) + " (Hex)", hex.LeftHex, markDirty: false, sourcePath: left);
-            _session.SetRight(Path.GetFileName(right) + " (Hex)", hex.RightHex, markDirty: false, sourcePath: right);
-            ViewMode = DiffViewMode.SideBySide;
-            StatusNote = string.Create(CultureInfo.InvariantCulture,
-                $"Binary Hex Diff: {hex.ChangedBytes:N0} / {hex.ComparedBytes:N0} byte(s) differ");
+            var grid = await Task.Run(() => DiffProExporter.CompareBinaryHexGrid(left, right));
+            _allHexRows.Clear();
+            _allHexRows.AddRange(grid.Rows);
+            RebuildHexRows();
+            HexDiffSummary = string.Create(CultureInfo.InvariantCulture,
+                $"{Path.GetFileName(left)} ↔ {Path.GetFileName(right)}  ·  {grid.ChangedBytes:N0} / {grid.TotalBytes:N0} byte(s) differ  ·  {grid.Rows.Count:N0} rows (16 B/row)");
+            ViewMode = DiffViewMode.BinaryHex;
+            StatusNote = HexDiffSummary;
         }
         catch (Exception ex) { StatusNote = $"Hex diff failed: {ex.Message}"; }
+    }
+
+    private void RebuildHexRows()
+    {
+        BinaryHexRows.Clear();
+        foreach (var row in _allHexRows)
+        {
+            if (HexDiffsOnly && !row.HasDiff) continue;
+            BinaryHexRows.Add(row);
+        }
+        SelectedHexRowIndex = BinaryHexRows.Count > 0 ? 0 : -1;
+    }
+
+    [RelayCommand]
+    public void JumpToHexOffset()
+    {
+        if (BinaryHexRows.Count == 0 || string.IsNullOrWhiteSpace(HexOffsetQuery)) return;
+        var raw = HexOffsetQuery.Trim();
+        if (raw.StartsWith("0x", StringComparison.OrdinalIgnoreCase)) raw = raw[2..];
+        if (!long.TryParse(raw, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var targetOffset))
+        {
+            StatusNote = $"Invalid hex offset '{HexOffsetQuery}' (example: 0x0010 or 1A0).";
+            return;
+        }
+        var aligned = targetOffset - (targetOffset % 16);
+        var idx = -1;
+        for (var i = 0; i < BinaryHexRows.Count; i++)
+        {
+            if (BinaryHexRows[i].Offset >= aligned) { idx = i; break; }
+        }
+        if (idx < 0) idx = BinaryHexRows.Count - 1;
+        SelectedHexRowIndex = idx;
+        ScrollToRowRequested?.Invoke(this, idx);
+        StatusNote = string.Create(CultureInfo.InvariantCulture, $"Jumped to offset 0x{BinaryHexRows[idx].Offset:X8}");
+    }
+
+    [RelayCommand]
+    public void NextHexDiff() => JumpHexDiff(forward: true);
+
+    [RelayCommand]
+    public void PrevHexDiff() => JumpHexDiff(forward: false);
+
+    private void JumpHexDiff(bool forward)
+    {
+        if (BinaryHexRows.Count == 0) return;
+        var diffIndices = new List<int>();
+        for (var i = 0; i < BinaryHexRows.Count; i++)
+            if (BinaryHexRows[i].HasDiff) diffIndices.Add(i);
+        if (diffIndices.Count == 0) { StatusNote = "Binary files are identical in displayed range."; return; }
+        var cur = SelectedHexRowIndex;
+        var next = forward
+            ? (diffIndices.FindIndex(x => x > cur) is >= 0 and var f ? diffIndices[f] : diffIndices[0])
+            : (diffIndices.FindLastIndex(x => x < cur) is >= 0 and var b ? diffIndices[b] : diffIndices[^1]);
+        SelectedHexRowIndex = next;
+        ScrollToRowRequested?.Invoke(this, next);
+        StatusNote = string.Create(CultureInfo.InvariantCulture,
+            $"Hex diff at 0x{BinaryHexRows[next].Offset:X8} ({BinaryHexRows[next].DiffByteCount} changed byte(s) in row)");
     }
 
     [RelayCommand] private void ToggleIgnoreBlankLines() => IgnoreBlankLines = !IgnoreBlankLines;
@@ -762,15 +908,26 @@ public sealed partial class DiffViewModel : ObservableObject, ISessionCommandCon
         if (string.IsNullOrWhiteSpace(left)) return;
         var right = await _fileDialogService.ShowOpenFileAsync([".png", ".jpg", ".jpeg", ".webp", ".bmp"]);
         if (string.IsNullOrWhiteSpace(right)) return;
+        _lastLeftImagePath = left;
+        _lastRightImagePath = right;
+        await RecomputeImageDiffAsync();
+    }
+
+    private async Task RecomputeImageDiffAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_lastLeftImagePath) || string.IsNullOrWhiteSpace(_lastRightImagePath)) return;
+        var left = _lastLeftImagePath;
+        var right = _lastRightImagePath;
+        var tol = Math.Clamp(ImageColorTolerance, 0, 255);
         try
         {
-            var report = await Task.Run(() => DiffTextLoader.CompareImages(left, right));
+            var report = await Task.Run(() => DiffTextLoader.CompareImages(left, right, tol));
             DisposeImageBitmaps();
             using (var msL = new MemoryStream(report.LeftPngBytes)) LeftDiffBitmap = new Bitmap(msL);
             using (var msR = new MemoryStream(report.RightPngBytes)) RightDiffBitmap = new Bitmap(msR);
             using (var msH = new MemoryStream(report.HeatmapPngBytes)) HeatmapDiffBitmap = new Bitmap(msH);
             ImageDiffSummary = string.Create(CultureInfo.InvariantCulture,
-                $"{Path.GetFileName(left)} ↔ {Path.GetFileName(right)}  ·  {report.Width}×{report.Height} px  ·  {report.ChangedPixels:N0} changed px ({report.ChangedPercent:0.##}%)");
+                $"{Path.GetFileName(left)} ↔ {Path.GetFileName(right)}  ·  {report.Width}×{report.Height} px  ·  ΔRGB>{report.Tolerance}: {report.ChangedPixels:N0} px ({report.ChangedPercent:0.##}%)");
             ViewMode = DiffViewMode.VisualImage;
             StatusNote = ImageDiffSummary;
         }

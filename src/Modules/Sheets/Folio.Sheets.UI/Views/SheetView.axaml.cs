@@ -13,6 +13,11 @@ public partial class SheetView : UserControl
 {
     private CellAddress _editingCell;
     private bool _isInlineEditing;
+    private bool _syncingScrollBars;
+    private EmbeddedChartOverlayViewModel? _draggingChart;
+    private EmbeddedChartOverlayViewModel? _resizingChart;
+    private Point _chartDragOrigin;
+    private (double X, double Y, double W, double H) _chartInitialGeom;
     private SheetViewModel? _wiredVm;
 
     public SheetView()
@@ -166,6 +171,106 @@ public partial class SheetView : UserControl
     {
         if (ViewModel is not null && sender is Button { Tag: int idx })
             ViewModel.SelectSheetTab(idx);
+    }
+
+    private void OnGridScrollMetricsChanged(object? sender, EventArgs e)
+    {
+        if (_syncingScrollBars) return;
+        _syncingScrollBars = true;
+        try
+        {
+            GridVScroll.Maximum = Math.Max(1, GridControl.MaxScrollY);
+            GridVScroll.ViewportSize = GridControl.ViewportHeight;
+            GridVScroll.Value = Math.Clamp(GridControl.ScrollY, 0, GridVScroll.Maximum);
+
+            GridHScroll.Maximum = Math.Max(1, GridControl.MaxScrollX);
+            GridHScroll.ViewportSize = GridControl.ViewportWidth;
+            GridHScroll.Value = Math.Clamp(GridControl.ScrollX, 0, GridHScroll.Maximum);
+        }
+        finally
+        {
+            _syncingScrollBars = false;
+        }
+    }
+
+    private void OnGridScrollBarValueChanged(object? sender, Avalonia.Controls.Primitives.RangeBaseValueChangedEventArgs e)
+    {
+        if (_syncingScrollBars) return;
+        _syncingScrollBars = true;
+        try
+        {
+            GridControl.SetScrollOffset(GridHScroll.Value, GridVScroll.Value);
+        }
+        finally
+        {
+            _syncingScrollBars = false;
+        }
+    }
+
+    private void OnRemoveEmbeddedChartClicked(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not null && sender is Button { Tag: string id })
+            ViewModel.RemoveEmbeddedChart(id);
+    }
+
+    private void OnEmbeddedChartDragStart(object? sender, PointerPressedEventArgs e)
+    {
+        if (sender is Control { Tag: EmbeddedChartOverlayViewModel ch } ctrl && e.GetCurrentPoint(ctrl).Properties.IsLeftButtonPressed)
+        {
+            _draggingChart = ch;
+            _chartDragOrigin = e.GetPosition(this);
+            _chartInitialGeom = (ch.X, ch.Y, ch.Width, ch.Height);
+            e.Pointer.Capture(ctrl);
+            e.Handled = true;
+        }
+    }
+
+    private void OnEmbeddedChartDragMove(object? sender, PointerEventArgs e)
+    {
+        if (_draggingChart is null) return;
+        var cur = e.GetPosition(this);
+        _draggingChart.X = Math.Max(0, _chartInitialGeom.X + (cur.X - _chartDragOrigin.X));
+        _draggingChart.Y = Math.Max(0, _chartInitialGeom.Y + (cur.Y - _chartDragOrigin.Y));
+        e.Handled = true;
+    }
+
+    private void OnEmbeddedChartDragEnd(object? sender, PointerReleasedEventArgs e)
+    {
+        if (_draggingChart is null) return;
+        _draggingChart.CommitGeometry();
+        _draggingChart = null;
+        e.Pointer.Capture(null);
+        e.Handled = true;
+    }
+
+    private void OnEmbeddedChartResizeStart(object? sender, PointerPressedEventArgs e)
+    {
+        if (sender is Control { Tag: EmbeddedChartOverlayViewModel ch } ctrl && e.GetCurrentPoint(ctrl).Properties.IsLeftButtonPressed)
+        {
+            _resizingChart = ch;
+            _chartDragOrigin = e.GetPosition(this);
+            _chartInitialGeom = (ch.X, ch.Y, ch.Width, ch.Height);
+            e.Pointer.Capture(ctrl);
+            e.Handled = true;
+        }
+    }
+
+    private void OnEmbeddedChartResizeMove(object? sender, PointerEventArgs e)
+    {
+        if (_resizingChart is null) return;
+        var cur = e.GetPosition(this);
+        _resizingChart.Width = Math.Clamp(_chartInitialGeom.W + (cur.X - _chartDragOrigin.X), 200, 820);
+        _resizingChart.Height = Math.Clamp(_chartInitialGeom.H + (cur.Y - _chartDragOrigin.Y), 150, 560);
+        e.Handled = true;
+    }
+
+    private void OnEmbeddedChartResizeEnd(object? sender, PointerReleasedEventArgs e)
+    {
+        if (_resizingChart is null) return;
+        _resizingChart.CommitGeometry();
+        _resizingChart = null;
+        e.Pointer.Capture(null);
+        e.Handled = true;
     }
 
     private void OnDataMenuClicked(object? sender, RoutedEventArgs e)

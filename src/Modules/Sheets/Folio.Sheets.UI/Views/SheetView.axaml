@@ -114,6 +114,15 @@
                   <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding ApplyConditionalRuleCommand}" CommandParameter="lt0" Content="Highlight &lt; 0 (Red)" FontSize="11.5" />
                   <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding ApplyConditionalRuleCommand}" CommandParameter="gt1000" Content="Highlight &gt; 1,000 (Green)" FontSize="11.5" />
                   <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding ApplyConditionalRuleCommand}" CommandParameter="heatmap" Content="Heatmap Color Scale" FontSize="11.5" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding ApplyConditionalRuleCommand}" CommandParameter="databar" Content="In-Cell Data Bars" FontSize="11.5" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding ApplyConditionalRuleCommand}" CommandParameter="iconset" Content="In-Cell Icon Sets (▲ ▶ ▼)" FontSize="11.5" />
+                  <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
+                  <TextBlock Text="IN-CELL SPARKLINES" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+                  <UniformGrid Columns="3">
+                    <Button Classes="toolbar" Content="Line" FontSize="10.5" Command="{Binding InsertSparklineCommand}" CommandParameter="Line" />
+                    <Button Classes="toolbar" Content="Column" FontSize="10.5" Command="{Binding InsertSparklineCommand}" CommandParameter="Column" />
+                    <Button Classes="toolbar" Content="Win/Loss" FontSize="10.5" Command="{Binding InsertSparklineCommand}" CommandParameter="WinLoss" />
+                  </UniformGrid>
                   <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
                   <TextBlock Text="CUSTOM THRESHOLD" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
                   <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
@@ -137,11 +146,14 @@
               <Flyout Placement="BottomEdgeAlignedLeft" FlyoutPresenterClasses="folio-popover">
                 <ScrollViewer MaxHeight="520" VerticalScrollBarVisibility="Auto">
                 <StackPanel Width="254" Spacing="8">
-                  <TextBlock Text="BORDERS &amp; LAYOUT" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+                  <TextBlock Text="PER-EDGE BORDERS &amp; LAYOUT" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
                   <UniformGrid Columns="4">
                     <Button Classes="toolbar" Content="Box" FontSize="10.5" Command="{Binding SetBorderCommand}" CommandParameter="box" />
+                    <Button Classes="toolbar" Content="Top" FontSize="10.5" Command="{Binding SetBorderCommand}" CommandParameter="top" />
                     <Button Classes="toolbar" Content="Bottom" FontSize="10.5" Command="{Binding SetBorderCommand}" CommandParameter="bottom" />
                     <Button Classes="toolbar" Content="Double" FontSize="10.5" Command="{Binding SetBorderCommand}" CommandParameter="double" />
+                    <Button Classes="toolbar" Content="Left" FontSize="10.5" Command="{Binding SetBorderCommand}" CommandParameter="left" />
+                    <Button Classes="toolbar" Content="Right" FontSize="10.5" Command="{Binding SetBorderCommand}" CommandParameter="right" />
                     <Button Classes="toolbar" Content="None" FontSize="10.5" Command="{Binding SetBorderCommand}" CommandParameter="clear" />
                   </UniformGrid>
                   <UniformGrid Columns="2">
@@ -286,9 +298,10 @@
 
     <!-- Row 4: Virtualized Spreadsheet Grid + Optional Live Chart Sidebar -->
     <Grid Grid.Row="4" ColumnDefinitions="*,Auto">
-      <Grid Grid.Column="0">
+      <Grid Grid.Column="0" RowDefinitions="*,Auto" ColumnDefinitions="*,Auto">
         <sheetControls:SheetGridControl
           x:Name="GridControl"
+          Grid.Row="0" Grid.Column="0"
           Model="{Binding Model}"
           SelectedCell="{Binding SelectedCell}"
           SelectionEnd="{Binding SelectionEnd}"
@@ -310,6 +323,7 @@
           ClearRangeRequested="OnGridClearRangeRequested"
           AutoFillRequested="OnGridAutoFillRequested"
           FormulaReferenceClicked="OnGridFormulaReferenceClicked"
+          ScrollMetricsChanged="OnGridScrollMetricsChanged"
           KeyDown="OnGridKeyDown">
           <sheetControls:SheetGridControl.ContextMenu>
             <ContextMenu>
@@ -329,6 +343,38 @@
             </ContextMenu>
           </sheetControls:SheetGridControl.ContextMenu>
         </sheetControls:SheetGridControl>
+
+        <!-- Native Vertical & Horizontal ScrollBars synced to virtualized SheetGridControl -->
+        <ScrollBar x:Name="GridVScroll" Grid.Row="0" Grid.Column="1" Orientation="Vertical" Minimum="0" Maximum="1000" ViewportSize="400" AllowAutoHide="False" ValueChanged="OnGridScrollBarValueChanged" />
+        <ScrollBar x:Name="GridHScroll" Grid.Row="1" Grid.Column="0" Orientation="Horizontal" Minimum="0" Maximum="1000" ViewportSize="400" AllowAutoHide="False" ValueChanged="OnGridScrollBarValueChanged" />
+
+        <!-- Floating Embedded Resizable Charts Canvas -->
+        <ItemsControl Grid.Row="0" Grid.Column="0" ItemsSource="{Binding EmbeddedCharts}">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate><Canvas /></ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:EmbeddedChartOverlayViewModel">
+              <Border Canvas.Left="{Binding X}" Canvas.Top="{Binding Y}" Width="{Binding Width}" Height="{Binding Height}"
+                      Background="{DynamicResource FolioChromeBg}" BorderBrush="{DynamicResource FolioAccentBrush}"
+                      BorderThickness="1" CornerRadius="8" BoxShadow="0 10 28 0 #55000000">
+                <Grid RowDefinitions="26,*">
+                  <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Background="{DynamicResource FolioSurfaceBg}"
+                        PointerPressed="OnEmbeddedChartDragStart" PointerMoved="OnEmbeddedChartDragMove" PointerReleased="OnEmbeddedChartDragEnd" Tag="{Binding}">
+                    <TextBlock Grid.Column="0" Text="{Binding Title}" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" Margin="8,0" Foreground="{DynamicResource FolioTextPrimary}" />
+                    <Button Grid.Column="1" Classes="toolbar" Content="×" FontSize="10" Width="22" MinHeight="22" Padding="0" Click="OnRemoveEmbeddedChartClicked" Tag="{Binding Id}" />
+                  </Grid>
+                  <Grid Grid.Row="1">
+                    <sheetControls:SheetChartControl Margin="6" Data="{Binding Data}" ChartKind="{Binding ChartKind}"
+                                                     TextBrush="{DynamicResource FolioTextPrimary}" MutedBrush="{DynamicResource FolioTextMuted}" GridBrush="{DynamicResource FolioBorderSubtleBrush}" />
+                    <Border Width="14" Height="14" HorizontalAlignment="Right" VerticalAlignment="Bottom" Background="{DynamicResource FolioAccentBrush}" CornerRadius="2" Cursor="BottomRightCorner"
+                            PointerPressed="OnEmbeddedChartResizeStart" PointerMoved="OnEmbeddedChartResizeMove" PointerReleased="OnEmbeddedChartResizeEnd" Tag="{Binding}" />
+                  </Grid>
+                </Grid>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
 
         <Canvas IsHitTestVisible="{Binding #InlineEditor.IsVisible}">
           <TextBox x:Name="InlineEditor" IsVisible="False"
@@ -413,12 +459,15 @@
               Background="{DynamicResource FolioSurfaceBg}"
               BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1,0,0,0">
         <Grid RowDefinitions="34,1,*">
-          <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="12,0">
-            <TextBlock Text="LIVE CHART" FontSize="9.5" FontWeight="SemiBold" LetterSpacing="0.8" VerticalAlignment="Center" Foreground="{DynamicResource FolioTextMuted}" />
-            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
-              <Button Classes="toolbar" Classes.active="{Binding IsBarChart}" Command="{Binding SetChartKindCommand}" CommandParameter="Bar" Content="Bar" FontSize="10.5" MinHeight="22" Padding="7,2" />
-              <Button Classes="toolbar" Classes.active="{Binding IsLineChart}" Command="{Binding SetChartKindCommand}" CommandParameter="Line" Content="Line" FontSize="10.5" MinHeight="22" Padding="7,2" />
-              <Button Classes="toolbar" Classes.active="{Binding IsPieChart}" Command="{Binding SetChartKindCommand}" CommandParameter="Pie" Content="Pie" FontSize="10.5" MinHeight="22" Padding="7,2" />
+          <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="8,0">
+            <Button Grid.Column="0" Classes="toolbar" Command="{Binding PinChartToSheetCommand}" Content="+ Pin" FontSize="10" MinHeight="22" Padding="6,2" HorizontalAlignment="Left" ToolTip.Tip="Embed Resizable Chart onto Sheet (.xlsx &lt;c:chart&gt;)" />
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="1" VerticalAlignment="Center">
+              <Button Classes="toolbar" Classes.active="{Binding IsBarChart}" Command="{Binding SetChartKindCommand}" CommandParameter="Bar" Content="Bar" FontSize="9.5" MinHeight="22" Padding="5,2" />
+              <Button Classes="toolbar" Classes.active="{Binding IsStackedChart}" Command="{Binding SetChartKindCommand}" CommandParameter="StackedBar" Content="Stk" FontSize="9.5" MinHeight="22" Padding="5,2" />
+              <Button Classes="toolbar" Classes.active="{Binding IsLineChart}" Command="{Binding SetChartKindCommand}" CommandParameter="Line" Content="Line" FontSize="9.5" MinHeight="22" Padding="5,2" />
+              <Button Classes="toolbar" Classes.active="{Binding IsAreaChart}" Command="{Binding SetChartKindCommand}" CommandParameter="Area" Content="Area" FontSize="9.5" MinHeight="22" Padding="5,2" />
+              <Button Classes="toolbar" Classes.active="{Binding IsScatterChart}" Command="{Binding SetChartKindCommand}" CommandParameter="Scatter" Content="XY" FontSize="9.5" MinHeight="22" Padding="5,2" />
+              <Button Classes="toolbar" Classes.active="{Binding IsPieChart}" Command="{Binding SetChartKindCommand}" CommandParameter="Pie" Content="Pie" FontSize="9.5" MinHeight="22" Padding="5,2" />
             </StackPanel>
           </Grid>
           <Border Grid.Row="1" Background="{DynamicResource FolioBorderSubtleBrush}" />
@@ -447,8 +496,10 @@
             </ItemsControl.ItemsPanel>
             <ItemsControl.ItemTemplate>
               <DataTemplate x:DataType="vm:SheetTabItem">
-                <Button Classes="toolbar" Classes.active="{Binding IsActive}" Content="{Binding Name}"
-                        FontSize="11" MinHeight="22" Padding="10,2" Click="OnSheetTabClicked" Tag="{Binding Index}" />
+                <Border BorderBrush="{Binding TabAccentBrush}" BorderThickness="0,0,0,2.5" CornerRadius="3">
+                  <Button Classes="toolbar" Classes.active="{Binding IsActive}" Content="{Binding Name}"
+                          FontSize="11" MinHeight="22" Padding="10,2" Click="OnSheetTabClicked" Tag="{Binding Index}" />
+                </Border>
               </DataTemplate>
             </ItemsControl.ItemTemplate>
           </ItemsControl>
@@ -461,6 +512,15 @@
                     <TextBox Grid.Column="0" Classes="compact" Text="{Binding RenameSheetInput}" Watermark="Sheet name" />
                     <Button Grid.Column="1" Classes="toolbar" Content="Rename" FontSize="11" Command="{Binding RenameActiveSheetCommand}" />
                   </Grid>
+                  <TextBlock Text="TAB COLOR" FontSize="9" FontWeight="Bold" Foreground="{DynamicResource FolioTextMuted}" />
+                  <StackPanel Orientation="Horizontal" Spacing="4">
+                    <Button Classes="toolbar" Width="20" Height="20" MinHeight="20" Padding="0" Content="×" FontSize="10" Command="{Binding SetSheetTabColorCommand}" CommandParameter="clear" />
+                    <Button Classes="toolbar" Width="20" Height="20" MinHeight="20" Padding="0" Command="{Binding SetSheetTabColorCommand}" CommandParameter="#4F8CFF"><Ellipse Width="10" Height="10" Fill="#4F8CFF" /></Button>
+                    <Button Classes="toolbar" Width="20" Height="20" MinHeight="20" Padding="0" Command="{Binding SetSheetTabColorCommand}" CommandParameter="#10B981"><Ellipse Width="10" Height="10" Fill="#10B981" /></Button>
+                    <Button Classes="toolbar" Width="20" Height="20" MinHeight="20" Padding="0" Command="{Binding SetSheetTabColorCommand}" CommandParameter="#F59E0B"><Ellipse Width="10" Height="10" Fill="#F59E0B" /></Button>
+                    <Button Classes="toolbar" Width="20" Height="20" MinHeight="20" Padding="0" Command="{Binding SetSheetTabColorCommand}" CommandParameter="#EF4444"><Ellipse Width="10" Height="10" Fill="#EF4444" /></Button>
+                    <Button Classes="toolbar" Width="20" Height="20" MinHeight="20" Padding="0" Command="{Binding SetSheetTabColorCommand}" CommandParameter="#A78BFA"><Ellipse Width="10" Height="10" Fill="#A78BFA" /></Button>
+                  </StackPanel>
                   <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Command="{Binding DuplicateActiveSheetCommand}" Content="Duplicate Sheet" FontSize="11.5" />
                   <UniformGrid Columns="2">
                     <Button Classes="toolbar" Content="← Move Left" FontSize="11" Command="{Binding MoveSheetLeftCommand}" />

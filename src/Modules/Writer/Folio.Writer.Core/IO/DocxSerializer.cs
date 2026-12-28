@@ -622,6 +622,16 @@ public static class DocxSerializer
         if (int.TryParse(pPr?.Indentation?.FirstLine?.Value, out var flTwips) && flTwips > 0)
             block.FirstLineIndentPt = Math.Round(flTwips / 20.0, 1);
 
+        if (pPr?.Tabs is { } tabsElem)
+        {
+            foreach (var tab in tabsElem.Elements<TabStop>())
+            {
+                if (tab.Position?.HasValue == true && tab.Position.Value > 0)
+                    block.TabStopsPt.Add(Math.Round(tab.Position.Value / 20.0, 1));
+            }
+            block.TabStopsPt.Sort();
+        }
+
         var jc = pPr?.Justification?.Val?.Value;
         if (jc == JustificationValues.Center) block.Alignment = WriterAlignment.Center;
         else if (jc == JustificationValues.Right) block.Alignment = WriterAlignment.Right;
@@ -915,6 +925,21 @@ public static class DocxSerializer
             if (clampedIndent > 0) ind.Left = (clampedIndent * 540).ToString(CultureInfo.InvariantCulture);
             if (block.FirstLineIndentPt > 0.5) ind.FirstLine = ((int)Math.Round(block.FirstLineIndentPt * 20)).ToString(CultureInfo.InvariantCulture);
             pPr.AppendChild(ind);
+        }
+
+        if (block.TabStopsPt.Count > 0)
+        {
+            var tabs = new Tabs();
+            foreach (var stopPt in block.TabStopsPt.OrderBy(t => t).Where(t => t > 0))
+            {
+                tabs.AppendChild(new TabStop
+                {
+                    Val = TabStopValues.Left,
+                    Position = (int)Math.Round(stopPt * 20.0)
+                });
+            }
+            if (tabs.HasChildren)
+                pPr.AppendChild(tabs);
         }
 
         if (block.DropCap)

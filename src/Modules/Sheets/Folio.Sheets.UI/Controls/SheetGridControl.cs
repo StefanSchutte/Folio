@@ -70,6 +70,7 @@ public sealed class SheetGridControl : Control, ICustomHitTest
 
     private readonly List<double> _colWidths = [];
     private readonly Dictionary<int, double> _rowHeights = [];
+    private readonly Dictionary<int, double> _autoRowHeights = [];
     private int _totalRows = 1000;
     private int _totalColumns = 52; // A..AZ default, auto-expands dynamically
 
@@ -123,6 +124,24 @@ public sealed class SheetGridControl : Control, ICustomHitTest
     public event EventHandler<CellRange>? ClearRangeRequested;
     public event EventHandler<(CellRange Source, CellRange Target)>? AutoFillRequested;
     public event EventHandler<CellAddress>? FormulaReferenceClicked;
+    public event EventHandler? ScrollMetricsChanged;
+
+    public double ScrollX => _scrollX;
+    public double ScrollY => _scrollY;
+    public double MaxScrollX => Math.Max(0, TotalContentWidth - Math.Max(100, Bounds.Width - RowHeaderWidth) + 40);
+    public double MaxScrollY => Math.Max(0, TotalContentHeight - Math.Max(100, Bounds.Height - ColHeaderHeight) + 40);
+    public double ViewportWidth => Math.Max(60, Bounds.Width - RowHeaderWidth);
+    public double ViewportHeight => Math.Max(60, Bounds.Height - ColHeaderHeight);
+
+    public void SetScrollOffset(double x, double y)
+    {
+        var nx = Math.Clamp(x, 0, MaxScrollX);
+        var ny = Math.Clamp(y, 0, MaxScrollY);
+        if (Math.Abs(nx - _scrollX) < 0.25 && Math.Abs(ny - _scrollY) < 0.25) return;
+        _scrollX = nx;
+        _scrollY = ny;
+        InvalidateVisual();
+    }
 
     public bool IsFormulaReferencePickMode { get; set; }
 
@@ -161,7 +180,34 @@ public sealed class SheetGridControl : Control, ICustomHitTest
     }
 
     public double GetColumnWidth(int col) => col >= 0 && col < _colWidths.Count ? _colWidths[col] : DefaultColWidth;
-    public double GetRowHeight(int row) => _rowHeights.TryGetValue(row, out var h) ? h : DefaultRowHeight;
+    public double GetRowHeight(int row)
+    {
+        if (_rowHeights.TryGetValue(row, out var manual)) return manual;
+        if (_autoRowHeights.TryGetValue(row, out var auto)) return auto;
+        return DefaultRowHeight;
+    }
+
+    private void RecomputeAutoWrapRowHeights()
+    {
+        _autoRowHeights.Clear();
+        var model = Model;
+        if (model is null) return;
+        var tf = new Typeface(FontFamily.Default);
+        foreach (var (addr, st) in model.GetAllStyles())
+        {
+            if (!st.WrapText || _rowHeights.ContainsKey(addr.Row)) continue;
+            var txt = model.GetFormattedValue(addr);
+            if (string.IsNullOrEmpty(txt)) continue;
+            var cw = Math.Max(28, GetColumnWidth(addr.Column) - 16);
+            var ft = new FormattedText(txt, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, tf, 12.5, Brushes.White)
+            {
+                MaxTextWidth = cw
+            };
+            var needed = Math.Clamp(Math.Ceiling(ft.Height) + 10, DefaultRowHeight, 160);
+            if (needed > DefaultRowHeight && (!_autoRowHeights.TryGetValue(addr.Row, out var cur) || needed > cur))
+                _autoRowHeights[addr.Row] = needed;
+        }
+    }
 
     private bool IsRowHidden(int row) => HiddenRows is { Count: > 0 } h && h.Contains(row);
 
@@ -175,7 +221,7 @@ public sealed class SheetGridControl : Control, ICustomHitTest
 
     private double GetRowTop(int row)
     {
-        if (HiddenRows is null or { Count: 0 } && _rowHeights.Count == 0)
+        if (HiddenRows is null or { Count: 0 } && _rowHeights.Count == 0 && _autoRowHeights.Count == 0)
             return row * DefaultRowHeight;
 
         double y = 0;
@@ -707,17 +753,44 @@ public sealed class SheetGridControl : Control, ICustomHitTest
         }
     }
 
+    private bool _scrollMetricsPostPending;
+    private double _lastMaxX = -1, _lastMaxY = -1, _lastVw = -1, _lastVh = -1, _lastSx = -1, _lastSy = -1;
+
+    private void NotifyScrollMetricsDeferred()
+    {
+        var maxX = MaxScrollX;
+        var maxY = MaxScrollY;
+        var vw = ViewportWidth;
+        var vh = ViewportHeight;
+        if (Math.Abs(maxX - _lastMaxX) < 0.5 && Math.Abs(maxY - _lastMaxY) < 0.5 &&
+            Math.Abs(vw - _lastVw) < 0.5 && Math.Abs(vh - _lastVh) < 0.5 &&
+            Math.Abs(_scrollX - _lastSx) < 0.5 && Math.Abs(_scrollY - _lastSy) < 0.5)
+            return;
+
+        _lastMaxX = maxX; _lastMaxY = maxY; _lastVw = vw; _lastVh = vh; _lastSx = _scrollX; _lastSy = _scrollY;
+        if (_scrollMetricsPostPending) return;
+        _scrollMetricsPostPending = true;
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            _scrollMetricsPostPending = false;
+            ScrollMetricsChanged?.Invoke(this, EventArgs.Empty);
+        }, Avalonia.Threading.DispatcherPriority.Background);
+    }
+
     private void ClampScroll()
     {
         var maxX = Math.Max(0, TotalContentWidth - (Bounds.Width - RowHeaderWidth) + 40);
         var maxY = Math.Max(0, TotalContentHeight - (Bounds.Height - ColHeaderHeight) + 40);
         _scrollX = Math.Clamp(_scrollX, 0, maxX);
         _scrollY = Math.Clamp(_scrollY, 0, maxY);
+        NotifyScrollMetricsDeferred();
     }
 
     public override void Render(DrawingContext context)
     {
         SyncCapacityFromModel();
+        RecomputeAutoWrapRowHeights();
+        NotifyScrollMetricsDeferred();
         var w = Bounds.Width;
         var h = Bounds.Height;
         if (w <= RowHeaderWidth || h <= ColHeaderHeight)
@@ -763,13 +836,13 @@ public sealed class SheetGridControl : Control, ICustomHitTest
         var boldTypeface = new Typeface(FontFamily.Default, FontStyle.Normal, FontWeight.SemiBold);
         var model = Model;
 
-        // Precompute ColorScale min/max
+        // Precompute ColorScale / DataBar / IconSet min/max
         var scaleBounds = new Dictionary<ConditionalFormatRule, (double Min, double Max)>();
         if (model is not null)
         {
             foreach (var rule in model.ConditionalFormats)
             {
-                if (rule.Kind != ConditionalFormatKind.ColorScale) continue;
+                if (rule.Kind is not (ConditionalFormatKind.ColorScale or ConditionalFormatKind.DataBar or ConditionalFormatKind.IconSet)) continue;
                 double mn = double.MaxValue, mx = double.MinValue;
                 foreach (var cell in rule.Range.Expand())
                 {
@@ -807,9 +880,12 @@ public sealed class SheetGridControl : Control, ICustomHitTest
             var style = model.GetStyle(addr);
             var hasValidation = model.GetValidationOptions(addr) is { Count: > 0 };
             var hasNote = !string.IsNullOrEmpty(model.GetNote(addr));
+            var sparkline = model.GetSparkline(addr);
 
             IBrush? condFill = null;
             IBrush? condText = null;
+            (double Fraction, Color BarColor)? dataBar = null;
+            (string Glyph, Color GlyphColor)? iconGlyph = null;
             if (model.ConditionalFormats.Count > 0)
             {
                 var disp = val.FormatDisplay(style.NumberFormat, style.DecimalPlaces);
@@ -845,10 +921,26 @@ public sealed class SheetGridControl : Control, ICustomHitTest
                         var bb = (byte)(68 + (129 - 68) * t);
                         condFill = new SolidColorBrush(Color.FromArgb(68, rr, gg, bb));
                     }
+                    else if (rule.Kind == ConditionalFormatKind.DataBar && val.IsNumber && scaleBounds.TryGetValue(rule, out var dbMm))
+                    {
+                        var denom = Math.Max(1e-9, dbMm.Max - Math.Min(0, dbMm.Min));
+                        var frac = Math.Clamp((val.Number - Math.Min(0, dbMm.Min)) / denom, 0.04, 1.0);
+                        var bc = Color.TryParse(rule.FillHex, out var parsed) ? parsed : Color.Parse("#4F8CFF");
+                        dataBar = (frac, bc);
+                    }
+                    else if (rule.Kind == ConditionalFormatKind.IconSet && val.IsNumber && scaleBounds.TryGetValue(rule, out var icMm))
+                    {
+                        var t = Math.Abs(icMm.Max - icMm.Min) < 1e-9 ? 0.5 : Math.Clamp((val.Number - icMm.Min) / (icMm.Max - icMm.Min), 0, 1);
+                        iconGlyph = t >= 0.66
+                            ? ("▲", Color.Parse("#10B981"))
+                            : t >= 0.33
+                                ? ("▶", Color.Parse("#F59E0B"))
+                                : ("▼", Color.Parse("#EF4444"));
+                    }
                 }
             }
 
-            if (val.Kind == CellValueKind.Empty && style.FillColorHex is null && condFill is null && style.BorderStyle is null && !isMergedAnchor && !hasValidation && !hasNote)
+            if (val.Kind == CellValueKind.Empty && style.FillColorHex is null && condFill is null && !style.HasAnyBorder && !isMergedAnchor && !hasValidation && !hasNote && sparkline is null)
                 return;
 
             var cw = mergeW;
@@ -859,17 +951,112 @@ public sealed class SheetGridControl : Control, ICustomHitTest
             else if (style.FillColorHex is not null && Color.TryParse(style.FillColorHex, out var fillCol))
                 context.DrawRectangle(new SolidColorBrush(Color.FromArgb(70, fillCol.R, fillCol.G, fillCol.B)), null, new Rect(x, y, cw, mergeH));
 
-            if (style.BorderStyle is not null)
+            // In-Cell Data Bar
+            if (dataBar is { } db)
             {
-                var bPen = new Pen(textMuted, 1.2);
-                if (style.BorderStyle == "box")
-                    context.DrawRectangle(null, bPen, new Rect(x + 0.5, y + 0.5, cw - 1, mergeH - 1));
+                var barW = Math.Max(4, (cw - 6) * db.Fraction);
+                context.DrawRectangle(new SolidColorBrush(Color.FromArgb(105, db.BarColor.R, db.BarColor.G, db.BarColor.B)), null,
+                    new Rect(x + 3, y + 3, barW, Math.Max(4, mergeH - 6)), 2, 2);
+            }
+
+            // In-Cell Icon Set (▲ / ▶ / ▼)
+            if (iconGlyph is { } ig)
+            {
+                var ift = new FormattedText(ig.Glyph, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, typeface, 10, new SolidColorBrush(ig.GlyphColor));
+                context.DrawText(ift, new Point(x + 5, y + (mergeH - ift.Height) / 2.0));
+            }
+
+            // In-Cell Sparkline (Line / Column / WinLoss)
+            if (sparkline is not null)
+            {
+                var pts = model.EvaluateSparklineValues(sparkline);
+                if (pts.Count >= 2)
+                {
+                    var spCol = Color.TryParse(sparkline.ColorHex, out var sc) ? sc : Color.Parse("#4F8CFF");
+                    var spRect = new Rect(x + 5, y + 4, Math.Max(10, cw - 10), Math.Max(6, mergeH - 8));
+                    var mn = pts.Min();
+                    var mx = pts.Max();
+                    var span = Math.Max(1e-6, mx - mn);
+
+                    if (sparkline.Kind == SparklineKind.Column || sparkline.Kind == SparklineKind.WinLoss)
+                    {
+                        var bw = Math.Max(2, (spRect.Width - pts.Count) / pts.Count);
+                        var midY = spRect.Y + spRect.Height / 2.0;
+                        for (var si = 0; si < pts.Count; si++)
+                        {
+                            var bx = spRect.X + si * (bw + 1);
+                            if (sparkline.Kind == SparklineKind.WinLoss)
+                            {
+                                var pos = pts[si] >= 0;
+                                var bh = spRect.Height * 0.42;
+                                context.DrawRectangle(new SolidColorBrush(pos ? Color.Parse("#10B981") : Color.Parse("#EF4444")), null,
+                                    new Rect(bx, pos ? midY - bh : midY + 1, bw, bh));
+                            }
+                            else
+                            {
+                                var frac = Math.Clamp((pts[si] - Math.Min(0, mn)) / Math.Max(1e-6, mx - Math.Min(0, mn)), 0.08, 1.0);
+                                var bh = Math.Max(2, spRect.Height * frac);
+                                context.DrawRectangle(new SolidColorBrush(spCol), null, new Rect(bx, spRect.Bottom - bh, bw, bh));
+                            }
+                        }
+                    }
+                    else
+                    {
+                        var spPen = new Pen(new SolidColorBrush(spCol), 1.5, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round);
+                        Point? prev = null;
+                        for (var si = 0; si < pts.Count; si++)
+                        {
+                            var px = spRect.X + (si / (double)(pts.Count - 1)) * spRect.Width;
+                            var py = spRect.Bottom - ((pts[si] - mn) / span) * spRect.Height;
+                            var pt = new Point(px, py);
+                            if (prev is { } pp) context.DrawLine(spPen, pp, pt);
+                            prev = pt;
+                        }
+                    }
+                }
+            }
+
+            // Per-Edge Cell Borders (Top/Right/Bottom/Left) + Legacy BorderStyle
+            if (style.HasAnyBorder)
+            {
+                var bBrush = !string.IsNullOrWhiteSpace(style.BorderColorHex) && Color.TryParse(style.BorderColorHex, out var bCol)
+                    ? new SolidColorBrush(bCol)
+                    : textMuted;
+                void DrawEdge(string? edgeKind, Point a, Point b, bool isHorizontal)
+                {
+                    if (string.IsNullOrEmpty(edgeKind)) return;
+                    var thick = edgeKind == "medium" ? 2.2 : 1.2;
+                    var p = new Pen(bBrush, thick);
+                    if (edgeKind == "double")
+                    {
+                        var off = isHorizontal ? new Vector(0, -2.5) : new Vector(-2.5, 0);
+                        context.DrawLine(p, a + off, b + off);
+                        context.DrawLine(p, a, b);
+                    }
+                    else
+                    {
+                        context.DrawLine(p, a, b);
+                    }
+                }
+
+                if (style.BorderTop is not null || style.BorderRight is not null || style.BorderBottom is not null || style.BorderLeft is not null)
+                {
+                    DrawEdge(style.BorderTop, new Point(x, y + 0.5), new Point(x + cw, y + 0.5), true);
+                    DrawEdge(style.BorderBottom, new Point(x, y + mergeH - 1), new Point(x + cw, y + mergeH - 1), true);
+                    DrawEdge(style.BorderLeft, new Point(x + 0.5, y), new Point(x + 0.5, y + mergeH), false);
+                    DrawEdge(style.BorderRight, new Point(x + cw - 1, y), new Point(x + cw - 1, y + mergeH), false);
+                }
+                else if (style.BorderStyle == "box")
+                {
+                    context.DrawRectangle(null, new Pen(bBrush, 1.2), new Rect(x + 0.5, y + 0.5, cw - 1, mergeH - 1));
+                }
                 else if (style.BorderStyle == "bottom")
-                    context.DrawLine(bPen, new Point(x, y + mergeH - 1), new Point(x + cw, y + mergeH - 1));
+                {
+                    context.DrawLine(new Pen(bBrush, 1.2), new Point(x, y + mergeH - 1), new Point(x + cw, y + mergeH - 1));
+                }
                 else if (style.BorderStyle == "double")
                 {
-                    context.DrawLine(bPen, new Point(x, y + mergeH - 3.5), new Point(x + cw, y + mergeH - 3.5));
-                    context.DrawLine(bPen, new Point(x, y + mergeH - 1), new Point(x + cw, y + mergeH - 1));
+                    DrawEdge("double", new Point(x, y + mergeH - 1), new Point(x + cw, y + mergeH - 1), true);
                 }
             }
 

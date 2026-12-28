@@ -70,6 +70,7 @@ public sealed partial class WriterBlockViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowRichPreview))]
     [NotifyPropertyChangedFor(nameof(ShowPlainEditor))]
+    [NotifyPropertyChangedFor(nameof(EditorForeground))]
     [NotifyPropertyChangedFor(nameof(ShowDropCapGlyph))]
     [NotifyPropertyChangedFor(nameof(DisplayEditorText))]
     private bool _isActive;
@@ -127,8 +128,12 @@ public sealed partial class WriterBlockViewModel : ObservableObject, IDisposable
     public bool IsTextBlock => !IsDivider && !IsPageBreak && !IsTable && !IsImage;
     public bool HasRichRuns => Model.HasRichRuns;
     public IReadOnlyList<WriterInlineRun> RichRuns => Model.Runs;
-    public bool ShowRichPreview => IsTextBlock && (HasRichRuns || Model.Underline || Model.Strikethrough) && !IsActive;
-    public bool ShowPlainEditor => IsTextBlock && !ShowRichPreview;
+    public double FirstLineIndentPixels => Math.Round(Model.FirstLineIndentPt * (96.0 / 72.0), 1);
+    public IReadOnlyList<double> TabStopsPt => Model.TabStopsPt;
+    // True WYSIWYG: RichRunTextBlock stays visible even while actively typing; active TextBox renders caret/selection transparently over it!
+    public bool ShowRichPreview => IsTextBlock && (HasRichRuns || Model.Underline || Model.Strikethrough || Model.FirstLineIndentPt > 0.5 || Model.TabStopsPt.Count > 0);
+    public bool ShowPlainEditor => IsTextBlock;
+    public IBrush EditorForeground => ShowRichPreview ? Brushes.Transparent : AvaloniaForeground;
     public bool IsListItem => Model.Kind is WriterBlockKind.BulletItem or WriterBlockKind.NumberedItem;
     public bool IsQuote => Model.Kind == WriterBlockKind.Quote;
     public bool IsCallout => Model.Kind == WriterBlockKind.Callout;
@@ -302,11 +307,13 @@ public sealed partial class WriterBlockViewModel : ObservableObject, IDisposable
         if (_suppressNotify) return;
         var track = _isTrackChanges();
         Model.UpdateTextPreservingRuns(value ?? string.Empty, trackChanges: track, author: Environment.UserName);
-        if (Model.HasRichRuns)
+        if (Model.HasRichRuns || Model.FirstLineIndentPt > 0.5 || Model.TabStopsPt.Count > 0)
         {
             RunsVersion++;
             OnPropertyChanged(nameof(HasRichRuns));
             OnPropertyChanged(nameof(EffectivePreviewRuns));
+            OnPropertyChanged(nameof(ShowRichPreview));
+            OnPropertyChanged(nameof(EditorForeground));
         }
         OnPropertyChanged(nameof(HasDropCap));
         OnPropertyChanged(nameof(ShowDropCapGlyph));
@@ -404,8 +411,11 @@ public sealed partial class WriterBlockViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(HasRichRuns));
         OnPropertyChanged(nameof(RichRuns));
         OnPropertyChanged(nameof(EffectivePreviewRuns));
+        OnPropertyChanged(nameof(FirstLineIndentPixels));
+        OnPropertyChanged(nameof(TabStopsPt));
         OnPropertyChanged(nameof(ShowRichPreview));
         OnPropertyChanged(nameof(ShowPlainEditor));
+        OnPropertyChanged(nameof(EditorForeground));
         OnPropertyChanged(nameof(ImageMaxWidth));
         OnPropertyChanged(nameof(ImageHorizontalAlignment));
         OnPropertyChanged(nameof(AvaloniaFontFamily));

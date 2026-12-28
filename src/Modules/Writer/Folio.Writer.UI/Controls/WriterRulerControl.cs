@@ -19,15 +19,25 @@ public sealed class WriterRulerControl : Control
     public static readonly StyledProperty<double> MarginPixelsProperty =
         AvaloniaProperty.Register<WriterRulerControl, double>(nameof(MarginPixels), 75.0);
 
+    public static readonly StyledProperty<double> FirstLineIndentPixelsProperty =
+        AvaloniaProperty.Register<WriterRulerControl, double>(nameof(FirstLineIndentPixels), 0.0);
+
+    public static readonly StyledProperty<IReadOnlyList<double>?> TabStopsPointsProperty =
+        AvaloniaProperty.Register<WriterRulerControl, IReadOnlyList<double>?>(nameof(TabStopsPoints));
+
     private readonly List<double> _tabStops = [];
-    private int _dragMode; // 0 = none, 1 = left margin, 2 = right margin
+    private int _dragMode; // 0 = none, 1 = left margin, 2 = right margin, 3 = first-line indent
     private double _dragMarginPx;
+    private double _dragFirstLinePx;
 
     public event EventHandler<double>? MarginPointsCommitted;
+    public event EventHandler<double>? FirstLineIndentPointsCommitted;
+    public event EventHandler<IReadOnlyList<double>>? TabStopsPointsCommitted;
 
     static WriterRulerControl()
     {
-        AffectsRender<WriterRulerControl>(PageWidthProperty, MarginPixelsProperty);
+        AffectsRender<WriterRulerControl>(PageWidthProperty, MarginPixelsProperty, FirstLineIndentPixelsProperty, TabStopsPointsProperty);
+        TabStopsPointsProperty.Changed.AddClassHandler<WriterRulerControl>((c, _) => c.SyncTabStopsFromProperty());
     }
 
     public WriterRulerControl()
@@ -47,6 +57,29 @@ public sealed class WriterRulerControl : Control
         set => SetValue(MarginPixelsProperty, value);
     }
 
+    public double FirstLineIndentPixels
+    {
+        get => GetValue(FirstLineIndentPixelsProperty);
+        set => SetValue(FirstLineIndentPixelsProperty, value);
+    }
+
+    public IReadOnlyList<double>? TabStopsPoints
+    {
+        get => GetValue(TabStopsPointsProperty);
+        set => SetValue(TabStopsPointsProperty, value);
+    }
+
+    private void SyncTabStopsFromProperty()
+    {
+        _tabStops.Clear();
+        if (TabStopsPoints is { Count: > 0 } stops)
+        {
+            foreach (var pt in stops)
+                _tabStops.Add(Math.Round(pt * (96.0 / 72.0), 1));
+        }
+        InvalidateVisual();
+    }
+
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
         base.OnPointerPressed(e);
@@ -55,6 +88,15 @@ public sealed class WriterRulerControl : Control
         if (w < 60) return;
 
         var m = Math.Clamp(MarginPixels, 24, w * 0.35);
+        var flX = m + Math.Clamp(FirstLineIndentPixels, 0, Math.Max(0, w - 2 * m - 24));
+        if (pos.Y <= Bounds.Height * 0.52 && Math.Abs(pos.X - flX) <= 9)
+        {
+            _dragMode = 3;
+            _dragFirstLinePx = Math.Clamp(FirstLineIndentPixels, 0, 192);
+            e.Pointer.Capture(this);
+            e.Handled = true;
+            return;
+        }
         if (Math.Abs(pos.X - m) <= 10)
         {
             _dragMode = 1;
@@ -72,13 +114,16 @@ public sealed class WriterRulerControl : Control
             return;
         }
 
-        // Click inside printable track toggles a custom tab stop
+        // Click inside printable track toggles a custom tab stop wired directly to active paragraph
         if (pos.X > m + 12 && pos.X < w - m - 12)
         {
             var snapped = Math.Round((pos.X - m) / 12.0) * 12.0;
             var existing = _tabStops.FindIndex(t => Math.Abs(t - snapped) < 8);
             if (existing >= 0) _tabStops.RemoveAt(existing);
             else _tabStops.Add(snapped);
+            _tabStops.Sort();
+            var ptsList = _tabStops.Select(px => Math.Round(px * (72.0 / 96.0), 1)).ToList();
+            TabStopsPointsCommitted?.Invoke(this, ptsList);
             InvalidateVisual();
             e.Handled = true;
         }
@@ -89,12 +134,22 @@ public sealed class WriterRulerControl : Control
         base.OnPointerMoved(e);
         var pos = e.GetPosition(this);
         var w = Bounds.Width;
-        var m = Math.Clamp(_dragMode != 0 ? _dragMarginPx : MarginPixels, 24, w * 0.35);
+        var m = Math.Clamp(_dragMode is 1 or 2 ? _dragMarginPx : MarginPixels, 24, w * 0.35);
+        var flX = m + Math.Clamp(_dragMode == 3 ? _dragFirstLinePx : FirstLineIndentPixels, 0, Math.Max(0, w - 2 * m - 24));
 
         if (_dragMode == 0)
         {
-            var nearHandle = Math.Abs(pos.X - m) <= 10 || Math.Abs(pos.X - (w - m)) <= 10;
+            var nearHandle = Math.Abs(pos.X - m) <= 10 || Math.Abs(pos.X - (w - m)) <= 10 || (pos.Y <= Bounds.Height * 0.52 && Math.Abs(pos.X - flX) <= 9);
             Cursor = new Cursor(nearHandle ? StandardCursorType.SizeWestEast : StandardCursorType.Arrow);
+            return;
+        }
+
+        if (_dragMode == 3)
+        {
+            var raw = Math.Clamp(pos.X - m, 0.0, Math.Min(192.0, Math.Max(24.0, w - 2 * m - 36)));
+            _dragFirstLinePx = Math.Round(raw / 6.0) * 6.0;
+            InvalidateVisual();
+            e.Handled = true;
             return;
         }
 
@@ -108,10 +163,19 @@ public sealed class WriterRulerControl : Control
     {
         base.OnPointerReleased(e);
         if (_dragMode == 0) return;
+        var finished = _dragMode;
         _dragMode = 0;
         e.Pointer.Capture(null);
-        var pts = Math.Round(_dragMarginPx * (72.0 / 96.0), 1);
-        MarginPointsCommitted?.Invoke(this, pts);
+        if (finished == 3)
+        {
+            var flPts = Math.Round(_dragFirstLinePx * (72.0 / 96.0), 1);
+            FirstLineIndentPointsCommitted?.Invoke(this, flPts);
+        }
+        else
+        {
+            var pts = Math.Round(_dragMarginPx * (72.0 / 96.0), 1);
+            MarginPointsCommitted?.Invoke(this, pts);
+        }
         e.Handled = true;
     }
 
@@ -130,7 +194,7 @@ public sealed class WriterRulerControl : Control
         var labelBrush = new SolidColorBrush(Color.FromRgb(148, 163, 184));
         var tf = new Typeface("Segoe UI");
 
-        var m = Math.Clamp(_dragMode != 0 ? _dragMarginPx : MarginPixels, 24, w * 0.35);
+        var m = Math.Clamp(_dragMode is 1 or 2 ? _dragMarginPx : MarginPixels, 24, w * 0.35);
         context.FillRectangle(marginBg, new Rect(0, 0, w, h));
         context.FillRectangle(activeBg, new Rect(m, 0, Math.Max(0, w - 2 * m), h));
 
@@ -161,8 +225,19 @@ public sealed class WriterRulerControl : Control
             context.FillRectangle(tabBrush, new Rect(tx - 1, h - 2, 5, 2));
         }
 
-        // Interactive draggable left & right margin handles
+        // Interactive draggable left & right margin handles + top First-Line Indent triangle
         context.FillRectangle(accentBrush, new Rect(m - 4, h - 7, 8, 7));
         context.FillRectangle(accentBrush, new Rect(w - m - 4, h - 7, 8, 7));
+
+        var flX = m + Math.Clamp(_dragMode == 3 ? _dragFirstLinePx : FirstLineIndentPixels, 0, Math.Max(0, w - 2 * m - 24));
+        var flGeo = new StreamGeometry();
+        using (var gc = flGeo.Open())
+        {
+            gc.BeginFigure(new Point(flX - 5, 1), true);
+            gc.LineTo(new Point(flX + 5, 1));
+            gc.LineTo(new Point(flX, 8));
+            gc.EndFigure(true);
+        }
+        context.DrawGeometry(new SolidColorBrush(Color.FromRgb(251, 191, 36)), null, flGeo);
     }
 }

@@ -44,6 +44,28 @@ public enum AutoLayoutDirection
     Vertical
 }
 
+public enum DesignGradientKind
+{
+    Linear,
+    Radial
+}
+
+public enum VectorBooleanOp
+{
+    Union,
+    Subtract,
+    Intersect,
+    Exclude
+}
+
+public sealed record BezierAnchor(
+    double X,
+    double Y,
+    double InDx = 0,
+    double InDy = 0,
+    double OutDx = 0,
+    double OutDy = 0);
+
 public enum AnchorSide
 {
     Auto,
@@ -92,6 +114,7 @@ public sealed class DesignNode
     public string FillHex { get; set; } = "#1E293B";
     public string? GradientEndHex { get; set; }
     public double GradientAngle { get; set; } = 135;
+    public DesignGradientKind GradientKind { get; set; } = DesignGradientKind.Linear;
 
     public string StrokeHex { get; set; } = "#4F8CFF";
     public double StrokeWidth { get; set; } = 1.5;
@@ -103,6 +126,7 @@ public sealed class DesignNode
     public bool HasShadow { get; set; }
     public string ShadowColorHex { get; set; } = "#55000000";
     public double ShadowBlur { get; set; } = 14;
+    public double ShadowOffsetX { get; set; }
     public double ShadowOffsetY { get; set; } = 6;
 
     public string Text { get; set; } = string.Empty;
@@ -125,6 +149,7 @@ public sealed class DesignNode
 
     // Vector Path / Freehand points (relative to X, Y)
     public List<DesignPoint> Points { get; set; } = [];
+    public List<BezierAnchor> BezierAnchors { get; set; } = [];
     public bool IsClosedPath { get; set; }
 
     // Embedded Image
@@ -163,6 +188,7 @@ public sealed class DesignNode
         FillHex = FillHex,
         GradientEndHex = GradientEndHex,
         GradientAngle = GradientAngle,
+        GradientKind = GradientKind,
         StrokeHex = StrokeHex,
         StrokeWidth = StrokeWidth,
         StrokeDash = StrokeDash,
@@ -171,6 +197,7 @@ public sealed class DesignNode
         HasShadow = HasShadow,
         ShadowColorHex = ShadowColorHex,
         ShadowBlur = ShadowBlur,
+        ShadowOffsetX = ShadowOffsetX,
         ShadowOffsetY = ShadowOffsetY,
         Text = Text,
         FontFamily = FontFamily,
@@ -187,6 +214,7 @@ public sealed class DesignNode
         LayoutGap = LayoutGap,
         LayoutAlign = LayoutAlign,
         Points = Points.ToList(),
+        BezierAnchors = BezierAnchors.ToList(),
         IsClosedPath = IsClosedPath,
         ImageBase64 = ImageBase64,
         SourceNodeId = SourceNodeId,
@@ -210,6 +238,8 @@ public sealed class DesignPage
     public string BackgroundHex { get; set; } = "#0F1218";
     public List<DesignNode> Nodes { get; set; } = [];
     public List<DesignComment> Comments { get; set; } = [];
+    public List<double> VerticalGuides { get; set; } = [];
+    public List<double> HorizontalGuides { get; set; } = [];
 
     public DesignPage Clone() => new()
     {
@@ -217,7 +247,9 @@ public sealed class DesignPage
         Name = Name,
         BackgroundHex = BackgroundHex,
         Nodes = Nodes.Select(n => n.Clone()).ToList(),
-        Comments = Comments.Select(c => c.Clone()).ToList()
+        Comments = Comments.Select(c => c.Clone()).ToList(),
+        VerticalGuides = VerticalGuides.ToList(),
+        HorizontalGuides = HorizontalGuides.ToList()
     };
 }
 
@@ -274,12 +306,19 @@ public static class DesignCssGenerator
 
         if (!string.IsNullOrWhiteSpace(node.GradientEndHex))
         {
-            sb.AppendLine(inv, $"  background: linear-gradient({Math.Round(node.GradientAngle)}deg, {node.FillHex}, {node.GradientEndHex});");
+            if (node.GradientKind == DesignGradientKind.Radial)
+                sb.AppendLine(inv, $"  background: radial-gradient(circle, {node.FillHex}, {node.GradientEndHex});");
+            else
+                sb.AppendLine(inv, $"  background: linear-gradient({Math.Round(node.GradientAngle)}deg, {node.FillHex}, {node.GradientEndHex});");
         }
         else if (!string.IsNullOrWhiteSpace(node.FillHex) && !string.Equals(node.FillHex, "transparent", StringComparison.OrdinalIgnoreCase))
         {
             sb.AppendLine(inv, $"  background-color: {node.FillHex};");
         }
+        if (node.IsFrame && node.ClipContent)
+            sb.AppendLine("  overflow: hidden;");
+        if (node.HasShadow && !node.IsConnector)
+            sb.AppendLine(inv, $"  box-shadow: {Math.Round(node.ShadowOffsetX)}px {Math.Round(node.ShadowOffsetY)}px {Math.Round(node.ShadowBlur)}px {node.ShadowColorHex};");
 
         if (node.StrokeWidth > 0 && !string.IsNullOrWhiteSpace(node.StrokeHex) && !string.Equals(node.StrokeHex, "transparent", StringComparison.OrdinalIgnoreCase))
         {

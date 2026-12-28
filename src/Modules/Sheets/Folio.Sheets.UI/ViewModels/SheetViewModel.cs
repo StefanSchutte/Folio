@@ -15,7 +15,45 @@ using Folio.UI.Abstractions;
 
 namespace Folio.Sheets.UI.ViewModels;
 
-public sealed record SheetTabItem(int Index, string Name, bool IsActive);
+public sealed record SheetTabItem(int Index, string Name, bool IsActive, string? TabColorHex = null)
+{
+    public bool HasTabColor => !string.IsNullOrWhiteSpace(TabColorHex);
+    public IBrush TabAccentBrush => !string.IsNullOrWhiteSpace(TabColorHex) && Color.TryParse(TabColorHex, out var c)
+        ? new SolidColorBrush(c)
+        : Brushes.Transparent;
+}
+
+public sealed partial class EmbeddedChartOverlayViewModel : ObservableObject
+{
+    public EmbeddedChartOverlayViewModel(EmbeddedSheetChart model, SheetChartData? data)
+    {
+        Model = model;
+        _x = model.X;
+        _y = model.Y;
+        _width = model.Width;
+        _height = model.Height;
+        _data = data;
+    }
+
+    public EmbeddedSheetChart Model { get; }
+    public string Id => Model.Id;
+    public string Title => Model.Title;
+    public SheetChartKind ChartKind => (SheetChartKind)(int)Model.Kind;
+
+    [ObservableProperty] private double _x;
+    [ObservableProperty] private double _y;
+    [ObservableProperty] private double _width;
+    [ObservableProperty] private double _height;
+    [ObservableProperty] private SheetChartData? _data;
+
+    public void CommitGeometry()
+    {
+        Model.X = X;
+        Model.Y = Y;
+        Model.Width = Width;
+        Model.Height = Height;
+    }
+}
 
 public sealed partial class SheetFilterOptionItem : ObservableObject
 {
@@ -51,7 +89,10 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsBarChart))]
+    [NotifyPropertyChangedFor(nameof(IsStackedChart))]
     [NotifyPropertyChangedFor(nameof(IsLineChart))]
+    [NotifyPropertyChangedFor(nameof(IsAreaChart))]
+    [NotifyPropertyChangedFor(nameof(IsScatterChart))]
     [NotifyPropertyChangedFor(nameof(IsPieChart))]
     private SheetChartKind _chartKind = SheetChartKind.Bar;
 
@@ -130,6 +171,7 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
     }
 
     public ObservableCollection<SheetTabItem> SheetTabs { get; } = [];
+    public ObservableCollection<EmbeddedChartOverlayViewModel> EmbeddedCharts { get; } = [];
     public ObservableCollection<FormulaCatalogEntry> FormulaSuggestions { get; } = [];
     public ObservableCollection<SheetFilterOptionItem> FilterOptions { get; } = [];
     public ObservableCollection<string> ActiveValidationOptions { get; } = [];
@@ -152,7 +194,10 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
     public bool IsWrapText => Model.GetStyle(SelectedCell).WrapText;
     public bool HasSelectionStats => !string.IsNullOrEmpty(SelectionStatsText);
     public bool IsBarChart => ChartKind == SheetChartKind.Bar;
+    public bool IsStackedChart => ChartKind == SheetChartKind.StackedBar;
     public bool IsLineChart => ChartKind == SheetChartKind.Line;
+    public bool IsAreaChart => ChartKind == SheetChartKind.Area;
+    public bool IsScatterChart => ChartKind == SheetChartKind.Scatter;
     public bool IsPieChart => ChartKind == SheetChartKind.Pie;
 
     public event EventHandler? FocusFindRequested;
@@ -287,8 +332,138 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
     [RelayCommand]
     public void SetBorder(string style)
     {
-        var border = style == "clear" ? null : style;
-        _session.UpdateStyle(_selection.Expand(), s => s with { BorderStyle = border });
+        if (style == "clear")
+        {
+            _session.UpdateStyle(_selection.Expand(), s => s with { BorderStyle = null, BorderTop = null, BorderRight = null, BorderBottom = null, BorderLeft = null });
+        }
+        else if (style is "top" or "right" or "left")
+        {
+            _session.UpdateStyle(_selection.Expand(), s => style switch
+            {
+                "top" => s with { BorderTop = s.BorderTop is null ? "thin" : null },
+                "right" => s with { BorderRight = s.BorderRight is null ? "thin" : null },
+                _ => s with { BorderLeft = s.BorderLeft is null ? "thin" : null }
+            });
+        }
+        else if (style == "bottom")
+        {
+            _session.UpdateStyle(_selection.Expand(), s => s with { BorderStyle = "bottom", BorderBottom = "thin" });
+        }
+        else if (style == "double")
+        {
+            _session.UpdateStyle(_selection.Expand(), s => s with { BorderStyle = "double", BorderBottom = "double" });
+        }
+        else
+        {
+            _session.UpdateStyle(_selection.Expand(), s => s with { BorderStyle = "box", BorderTop = "thin", BorderRight = "thin", BorderBottom = "thin", BorderLeft = "thin" });
+        }
+    }
+
+    [RelayCommand]
+    public void SetSheetTabColor(string? hex)
+    {
+        Model.TabColorHex = string.IsNullOrWhiteSpace(hex) || hex == "clear" ? null : hex;
+        RefreshSheetTabs();
+        TelemetryText = Model.TabColorHex is null ? "Cleared sheet tab color" : $"Set tab color {Model.TabColorHex}";
+    }
+
+    [RelayCommand]
+    public void InsertSparkline(string? kindName)
+    {
+        var kind = Enum.TryParse<SparklineKind>(kindName, true, out var k) ? k : SparklineKind.Line;
+        var norm = _selection.Normalize();
+        string sourceA1;
+        CellAddress target;
+        if (norm.Start != norm.End)
+        {
+            sourceA1 = $"{norm.Start.ToA1()}:{norm.End.ToA1()}";
+            target = new CellAddress(norm.Start.Row, Math.Min(50, norm.End.Column + 1));
+        }
+        else
+        {
+            var cStart = Math.Max(0, SelectedCell.Column - 4);
+            var cEnd = Math.Max(cStart, SelectedCell.Column - 1);
+            sourceA1 = $"{new CellAddress(SelectedCell.Row, cStart).ToA1()}:{new CellAddress(SelectedCell.Row, cEnd).ToA1()}";
+            target = SelectedCell;
+        }
+        Model.SetSparkline(target, new CellSparkline(sourceA1, kind, "#4F8CFF"));
+        GridVersion++;
+        TelemetryText = $"Inserted {kind} sparkline at {target.ToA1()} ({sourceA1})";
+    }
+
+    [RelayCommand]
+    public void PinChartToSheet()
+    {
+        var norm = _selection.Normalize();
+        var rangeA1 = norm.Start == norm.End ? "A1:C5" : $"{norm.Start.ToA1()}:{norm.End.ToA1()}";
+        var chart = new EmbeddedSheetChart
+        {
+            Title = $"{ChartKind} Chart ({rangeA1})",
+            Kind = (SheetChartType)(int)ChartKind,
+            SourceRangeA1 = rangeA1,
+            X = 340 + (Model.EmbeddedCharts.Count % 3) * 28,
+            Y = 48 + (Model.EmbeddedCharts.Count % 3) * 28,
+            Width = 360,
+            Height = 230
+        };
+        Model.EmbeddedCharts.Add(chart);
+        RebuildEmbeddedCharts();
+        TelemetryText = $"Pinned resizable {ChartKind} chart onto sheet (saved in .xlsx <c:chart>)";
+    }
+
+    public void RemoveEmbeddedChart(string chartId)
+    {
+        Model.EmbeddedCharts.RemoveAll(c => string.Equals(c.Id, chartId, StringComparison.Ordinal));
+        RebuildEmbeddedCharts();
+    }
+
+    public void RebuildEmbeddedCharts()
+    {
+        EmbeddedCharts.Clear();
+        foreach (var ch in Model.EmbeddedCharts)
+        {
+            var data = BuildChartDataFromRange(ch.SourceRangeA1, ch.Title);
+            EmbeddedCharts.Add(new EmbeddedChartOverlayViewModel(ch, data));
+        }
+    }
+
+    private SheetChartData? BuildChartDataFromRange(string rangeA1, string title)
+    {
+        var parts = rangeA1.Split(':', StringSplitOptions.TrimEntries);
+        if (parts.Length != 2 || !CellAddress.TryParse(parts[0], out var a) || !CellAddress.TryParse(parts[1], out var b))
+            return ChartData;
+        var norm = new CellRange(a, b).Normalize();
+        int r0 = norm.Start.Row, r1 = norm.End.Row, c0 = norm.Start.Column, c1 = norm.End.Column;
+        if (r1 <= r0 && c1 <= c0) return null;
+
+        var firstRowIsHeader = false;
+        for (var c = c0 + (c1 > c0 ? 1 : 0); c <= c1; c++)
+            if (Model.GetValue(new CellAddress(r0, c)).Kind == CellValueKind.Text) { firstRowIsHeader = true; break; }
+        var dataStartRow = firstRowIsHeader && r1 > r0 ? r0 + 1 : r0;
+        var hasLabelCol = c1 > c0 && Model.GetValue(new CellAddress(dataStartRow, c0)).Kind == CellValueKind.Text;
+        var seriesStartCol = hasLabelCol ? c0 + 1 : c0;
+
+        var labels = new List<string>();
+        for (var r = dataStartRow; r <= r1; r++)
+            labels.Add(hasLabelCol ? Model.GetValue(new CellAddress(r, c0)).FormatDisplay() : string.Create(CultureInfo.InvariantCulture, $"R{r + 1}"));
+
+        var series = new List<SheetChartSeries>();
+        var colorIdx = 0;
+        for (var c = seriesStartCol; c <= c1; c++)
+        {
+            var vals = new List<double>();
+            var hasNumeric = false;
+            for (var r = dataStartRow; r <= r1; r++)
+            {
+                var v = Model.GetValue(new CellAddress(r, c));
+                if (v.IsNumber) { vals.Add(v.Number); hasNumeric = true; }
+                else vals.Add(0);
+            }
+            if (!hasNumeric) continue;
+            var name = firstRowIsHeader ? Model.GetValue(new CellAddress(r0, c)).FormatDisplay() : CellAddress.ColumnToLetters(c);
+            series.Add(new SheetChartSeries(string.IsNullOrWhiteSpace(name) ? $"S{c + 1}" : name, vals, SeriesColors[colorIdx++ % SeriesColors.Length]));
+        }
+        return series.Count > 0 ? new SheetChartData(title, labels, series) : null;
     }
 
     [RelayCommand]
@@ -689,6 +864,12 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
             case "heatmap":
                 _session.AddConditionalFormat(new ConditionalFormatRule(range, ConditionalFormatKind.ColorScale, 0, "#10B981"));
                 break;
+            case "databar":
+                _session.AddConditionalFormat(new ConditionalFormatRule(range, ConditionalFormatKind.DataBar, 0, "#4F8CFF"));
+                break;
+            case "iconset":
+                _session.AddConditionalFormat(new ConditionalFormatRule(range, ConditionalFormatKind.IconSet, 0, "#10B981"));
+                break;
             case "clear":
                 _session.ClearConditionalFormats();
                 break;
@@ -847,6 +1028,7 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
             UpdateTelemetry();
             UpdateSelectionStats();
             if (IsChartVisible) RebuildChartData();
+            RebuildEmbeddedCharts();
         });
     }
 
@@ -854,7 +1036,7 @@ public sealed partial class SheetViewModel : ObservableObject, ISessionCommandCo
     {
         SheetTabs.Clear();
         for (var i = 0; i < _session.Sheets.Count; i++)
-            SheetTabs.Add(new SheetTabItem(i, _session.Sheets[i].Name, i == _session.ActiveSheetIndex));
+            SheetTabs.Add(new SheetTabItem(i, _session.Sheets[i].Name, i == _session.ActiveSheetIndex, _session.Sheets[i].TabColorHex));
     }
 
     private void NotifyStyleProps()

@@ -20,10 +20,18 @@ public static class ArchiveService
             return ArchiveKind.Vault;
         if (lower.EndsWith(".tar.gz", StringComparison.Ordinal) || lower.EndsWith(".tgz", StringComparison.Ordinal))
             return ArchiveKind.TarGz;
+        if (lower.EndsWith(".tar.zst", StringComparison.Ordinal) || lower.EndsWith(".tzst", StringComparison.Ordinal))
+            return ArchiveKind.TarZstd;
         if (lower.EndsWith(".tar", StringComparison.Ordinal))
             return ArchiveKind.Tar;
         if (lower.EndsWith(".gz", StringComparison.Ordinal))
             return ArchiveKind.Gzip;
+        if (lower.EndsWith(".zst", StringComparison.Ordinal))
+            return ArchiveKind.Zstd;
+        if (lower.EndsWith(".7z", StringComparison.Ordinal))
+            return ArchiveKind.SevenZip;
+        if (lower.EndsWith(".rar", StringComparison.Ordinal))
+            return ArchiveKind.Rar;
         return ArchiveKind.Zip;
     }
 
@@ -68,6 +76,15 @@ public static class ArchiveService
         if (kind == ArchiveKind.Vault)
             return [];
 
+        if (kind == ArchiveKind.SevenZip)
+            return ExtendedArchiveFormats.List7zEntries(archivePath);
+
+        if (kind == ArchiveKind.Rar)
+            return ExtendedArchiveFormats.ListRarEntries(archivePath);
+
+        if (kind is ArchiveKind.Zstd or ArchiveKind.TarZstd)
+            return ExtendedArchiveFormats.ListZstdEntries(archivePath, kind == ArchiveKind.TarZstd);
+
         if (kind == ArchiveKind.Gzip)
         {
             var inner = GetGzipInnerName(archivePath);
@@ -82,6 +99,9 @@ public static class ArchiveService
             }
             return [new ArchiveEntryInfo(inner, inner, false, uncompressed, fi.Length, fi.LastWriteTimeUtc)];
         }
+
+        if (kind == ArchiveKind.Zip && EncryptedZipCodec.IsEncryptedZip(archivePath))
+            return EncryptedZipCodec.ListEntries(archivePath);
 
         if (kind == ArchiveKind.Zip)
         {
@@ -151,7 +171,7 @@ public static class ArchiveService
         return new ArchiveStats(files.Count, folders, totalSize, totalComp, saved);
     }
 
-    public static int ExtractAll(string archivePath, string destinationFolder, ExtractConflictPolicy policy = ExtractConflictPolicy.Overwrite)
+    public static int ExtractAll(string archivePath, string destinationFolder, ExtractConflictPolicy policy = ExtractConflictPolicy.Overwrite, string? password = null)
     {
         var effectiveDest = policy == ExtractConflictPolicy.AutoSubfolder
             ? Path.Combine(Path.GetFullPath(destinationFolder), Path.GetFileNameWithoutExtension(archivePath))
@@ -166,6 +186,30 @@ public static class ArchiveService
 
         if (kind == ArchiveKind.Vault)
             throw new InvalidOperationException("Encrypted .fvault archives must be decrypted with your passphrase before extraction.");
+
+        if (kind == ArchiveKind.Zip && EncryptedZipCodec.IsEncryptedZip(archivePath))
+            return EncryptedZipCodec.ExtractAll(archivePath, destinationFolder, password ?? string.Empty, policy);
+
+        if (kind is ArchiveKind.SevenZip or ArchiveKind.Rar or ArchiveKind.Zstd or ArchiveKind.TarZstd)
+        {
+            var items = ListEntries(archivePath);
+            foreach (var it in items)
+            {
+                var target = ResolveSafePath(fullRoot, it.FullName, isDirectory: it.IsDirectory);
+                if (it.IsDirectory) { Directory.CreateDirectory(target); continue; }
+                if (!overwrite && File.Exists(target)) continue;
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                var data = kind switch
+                {
+                    ArchiveKind.SevenZip => ExtendedArchiveFormats.Read7zEntryBytes(archivePath, it.FullName),
+                    ArchiveKind.Rar => ExtendedArchiveFormats.ReadRarEntryBytes(archivePath, it.FullName),
+                    _ => ExtendedArchiveFormats.ReadZstdEntryBytes(archivePath, kind == ArchiveKind.TarZstd, it.FullName)
+                };
+                File.WriteAllBytes(target, data);
+                count++;
+            }
+            return count;
+        }
 
         if (kind == ArchiveKind.Gzip)
         {
@@ -231,12 +275,31 @@ public static class ArchiveService
         return count;
     }
 
-    public static void ExtractEntryToFile(string archivePath, string entryFullName, string destinationFile)
+    public static void ExtractEntryToFile(string archivePath, string entryFullName, string destinationFile, string? password = null)
     {
         var targetNorm = NormalizeArchivePath(entryFullName);
         var fullDest = Path.GetFullPath(destinationFile);
         Directory.CreateDirectory(Path.GetDirectoryName(fullDest)!);
         var kind = DetectKind(archivePath);
+
+        if (kind == ArchiveKind.Zip && EncryptedZipCodec.IsEncryptedZip(archivePath))
+        {
+            var data = EncryptedZipCodec.ReadEntryBytes(archivePath, targetNorm, password ?? string.Empty);
+            File.WriteAllBytes(fullDest, data);
+            return;
+        }
+
+        if (kind is ArchiveKind.SevenZip or ArchiveKind.Rar or ArchiveKind.Zstd or ArchiveKind.TarZstd)
+        {
+            var data = kind switch
+            {
+                ArchiveKind.SevenZip => ExtendedArchiveFormats.Read7zEntryBytes(archivePath, targetNorm),
+                ArchiveKind.Rar => ExtendedArchiveFormats.ReadRarEntryBytes(archivePath, targetNorm),
+                _ => ExtendedArchiveFormats.ReadZstdEntryBytes(archivePath, kind == ArchiveKind.TarZstd, targetNorm)
+            };
+            File.WriteAllBytes(fullDest, data);
+            return;
+        }
 
         if (kind == ArchiveKind.Gzip)
         {
@@ -887,7 +950,7 @@ public static class ArchiveService
         return new ArchiveVerifyResult(total, ok, failed);
     }
 
-    public static byte[] ReadEntryPreviewBytes(string archivePath, string entryFullName, int maxBytes = 65536)
+    public static byte[] ReadEntryPreviewBytes(string archivePath, string entryFullName, int maxBytes = 65536, string? password = null)
     {
         var targetNorm = NormalizeArchivePath(entryFullName);
         var kind = DetectKind(archivePath);
@@ -905,6 +968,23 @@ public static class ArchiveService
                 ms.Write(buf, 0, n);
                 remaining -= n;
             }
+        }
+
+        if (kind == ArchiveKind.Zip && EncryptedZipCodec.IsEncryptedZip(archivePath))
+        {
+            var plain = EncryptedZipCodec.ReadEntryBytes(archivePath, targetNorm, password ?? string.Empty);
+            return plain.Length <= maxBytes ? plain : plain[..maxBytes];
+        }
+
+        if (kind is ArchiveKind.SevenZip or ArchiveKind.Rar or ArchiveKind.Zstd or ArchiveKind.TarZstd)
+        {
+            var plain = kind switch
+            {
+                ArchiveKind.SevenZip => ExtendedArchiveFormats.Read7zEntryBytes(archivePath, targetNorm),
+                ArchiveKind.Rar => ExtendedArchiveFormats.ReadRarEntryBytes(archivePath, targetNorm),
+                _ => ExtendedArchiveFormats.ReadZstdEntryBytes(archivePath, kind == ArchiveKind.TarZstd, targetNorm)
+            };
+            return plain.Length <= maxBytes ? plain : plain[..maxBytes];
         }
 
         if (kind == ArchiveKind.Gzip)

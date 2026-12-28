@@ -193,7 +193,55 @@ public enum ConditionalFormatKind
     GreaterThan,
     ColorScale,
     Equal,
-    TextContains
+    TextContains,
+    DataBar,
+    IconSet
+}
+
+public enum SparklineKind
+{
+    Line,
+    Column,
+    WinLoss
+}
+
+public sealed record CellSparkline(
+    string SourceRangeA1,
+    SparklineKind Kind = SparklineKind.Line,
+    string ColorHex = "#4F8CFF");
+
+public enum SheetChartType
+{
+    Bar,
+    StackedBar,
+    Line,
+    Area,
+    Scatter,
+    Pie
+}
+
+public sealed class EmbeddedSheetChart
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8];
+    public string Title { get; set; } = "Chart";
+    public SheetChartType Kind { get; set; } = SheetChartType.Bar;
+    public string SourceRangeA1 { get; set; } = "A1:C5";
+    public double X { get; set; } = 360;
+    public double Y { get; set; } = 48;
+    public double Width { get; set; } = 360;
+    public double Height { get; set; } = 240;
+
+    public EmbeddedSheetChart Clone() => new()
+    {
+        Id = Id,
+        Title = Title,
+        Kind = Kind,
+        SourceRangeA1 = SourceRangeA1,
+        X = X,
+        Y = Y,
+        Width = Width,
+        Height = Height
+    };
 }
 
 public sealed record ConditionalFormatRule(
@@ -224,10 +272,18 @@ public sealed record CellStyle(
     string? BorderStyle = null, // "box", "bottom", "double"
     bool Underline = false,
     bool WrapText = false,
-    int? DecimalPlaces = null)
+    int? DecimalPlaces = null,
+    string? BorderTop = null,    // "thin", "medium", "double"
+    string? BorderRight = null,
+    string? BorderBottom = null,
+    string? BorderLeft = null,
+    string? BorderColorHex = null)
 {
+    public bool HasAnyBorder =>
+        BorderStyle is not null || BorderTop is not null || BorderRight is not null || BorderBottom is not null || BorderLeft is not null;
+
     public bool IsDefault => !Bold && !Italic && !Underline && !WrapText &&
                              TextColorHex is null && FillColorHex is null &&
                              Alignment is null && NumberFormat is null &&
-                             BorderStyle is null && DecimalPlaces is null;
+                             !HasAnyBorder && BorderColorHex is null && DecimalPlaces is null;
 }

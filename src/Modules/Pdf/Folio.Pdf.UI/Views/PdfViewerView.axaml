@@ -138,6 +138,16 @@
                           Command="{Binding AutoRedactPiiCommand}" CommandParameter="Credit Cards" Content="PII Auto-Redact: Credit Cards" />
                   <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
                           Command="{Binding OptimizePdfCommand}" Content="Optimize / Compress PDF…" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                          Command="{Binding CompressWithPresetCommand}" CommandParameter="Screen72" Content="Compress Preset: Screen (72 DPI)…" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                          Command="{Binding CompressWithPresetCommand}" CommandParameter="Ebook150" Content="Compress Preset: Ebook (150 DPI)…" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                          Command="{Binding CompressWithPresetCommand}" CommandParameter="Print300" Content="Compress Preset: Print (300 DPI)…" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                          Command="{Binding RunOfflineOcrCommand}" Content="Offline OCR: Make Searchable PDF…" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                          Command="{Binding TogglePageOrganizerCommand}" Content="Page Organizer Grid View" />
                   <Border Height="1" Background="{DynamicResource FolioBorderSubtleBrush}" Margin="2,3" />
                   <Button Classes="toolbar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
                           Command="{Binding OpenBatchPanelCommand}" Content="Batch Folder Pipeline…" />
@@ -239,6 +249,23 @@
               </Button>
               <Button Classes="toolbar" Classes.active="{Binding IsTextTool}" Command="{Binding SetToolCommand}" CommandParameter="Text" Width="28" MinHeight="24" Padding="0" ToolTip.Tip="Text Note (double-click to edit)">
                 <uiControls:FolioIcon Data="{StaticResource IconType}" Size="13" />
+              </Button>
+              <Button Classes="toolbar" Classes.active="{Binding IsStickyNoteTool}" Command="{Binding SetToolCommand}" CommandParameter="StickyNote" MinHeight="24" Padding="5,2" ToolTip.Tip="Place Threaded Sticky Note (/Annots)">
+                <TextBlock Text="Sticky" FontSize="10" />
+              </Button>
+              <Button Classes="toolbar" Classes.active="{Binding IsFormFieldTool}" MinHeight="24" Padding="5,2" ToolTip.Tip="Drag on Canvas to Place Interactive AcroForm Field">
+                <TextBlock Text="Form ▾" FontSize="10" />
+                <Button.Flyout>
+                  <Flyout Placement="Bottom" FlyoutPresenterClasses="folio-popover">
+                    <StackPanel Width="230" Spacing="6">
+                      <TextBlock Text="INTERACTIVE ACROFORM PLACEMENT" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource FolioTextMuted}" />
+                      <ComboBox ItemsSource="{x:Static vm:PdfViewerViewModel.FormFieldKindOptions}" SelectedItem="{Binding NewFormFieldKind}" HorizontalAlignment="Stretch" FontSize="11" />
+                      <TextBox Classes="compact" Text="{Binding NewFormFieldName}" Watermark="Field name (supports Nested.Path)" />
+                      <TextBox Classes="compact" Text="{Binding NewFormFieldOptions}" Watermark="Options (comma-separated for Radio/Dropdown)" />
+                      <Button Classes="primary" Content="Drag on Page to Place Field" Command="{Binding SetToolCommand}" CommandParameter="FormField" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" FontSize="11" />
+                    </StackPanel>
+                  </Flyout>
+                </Button.Flyout>
               </Button>
               <Button Classes="toolbar" Classes.active="{Binding IsRectTool}" Command="{Binding SetToolCommand}" CommandParameter="Rectangle" Width="28" MinHeight="24" Padding="0" ToolTip.Tip="Rectangle">
                 <uiControls:FolioIcon Data="{StaticResource IconSquare}" Size="13" />
@@ -706,7 +733,8 @@
                       TextEditRequested="OnOverlayTextEditRequested"
                       TextRegionSelected="OnOverlayTextRegionSelected"
                       MeasurementUpdated="OnOverlayMeasurementUpdated"
-                      CropBoxDrawn="OnOverlayCropBoxDrawn" />
+                      CropBoxDrawn="OnOverlayCropBoxDrawn"
+                      FormFieldDrawn="OnOverlayFormFieldDrawn" />
                   </Grid>
                 </Border>
               </DataTemplate>
@@ -876,6 +904,63 @@
             </StackPanel>
           </StackPanel>
         </Border>
+
+        <!-- Page Organizer Full-Page Visual Grid Overlay -->
+        <Border IsVisible="{Binding IsPageOrganizerOpen}" Background="{DynamicResource FolioWindowBg}" Padding="20">
+          <Grid RowDefinitions="Auto,*" RowSpacing="12">
+            <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="6">
+              <StackPanel Grid.Column="0">
+                <TextBlock Text="Page Organizer Grid" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource FolioTextPrimary}" />
+                <TextBlock Text="Reorder, rotate, duplicate, delete, or insert pages across your document." FontSize="11.5" Foreground="{DynamicResource FolioTextMuted}" />
+              </StackPanel>
+              <Button Grid.Column="1" Classes="toolbar" Content="+ Blank Page" Command="{Binding InsertBlankPageCommand}" Padding="9,5" FontSize="11.5" />
+              <Button Grid.Column="2" Classes="toolbar" Content="+ Merge PDF…" Command="{Binding InsertPdfCommand}" Padding="9,5" FontSize="11.5" />
+              <Button Grid.Column="3" Classes="primary" Content="Done" Command="{Binding TogglePageOrganizerCommand}" Padding="12,5" FontSize="11.5" />
+            </Grid>
+            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+              <ItemsControl ItemsSource="{Binding Pages}">
+                <ItemsControl.ItemsPanel>
+                  <ItemsPanelTemplate><WrapPanel Orientation="Horizontal" /></ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:PdfPageViewModel">
+                    <Border Width="168" Margin="0,0,12,12" Padding="8" CornerRadius="8"
+                            Background="{DynamicResource FolioSurfaceBg}" BorderBrush="{DynamicResource FolioBorderBrush}" BorderThickness="1">
+                      <StackPanel Spacing="6">
+                        <Border Height="175" Background="White" CornerRadius="3" ClipToBounds="True">
+                          <Image Source="{Binding ThumbnailImage}" Stretch="Uniform" />
+                        </Border>
+                        <TextBlock Text="{Binding DisplayNumber, StringFormat='Page {0}'}" FontSize="11.5" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                        <UniformGrid Columns="5">
+                          <Button Classes="toolbar" Content="←" FontSize="10" Padding="2" Click="OnOrganizerMoveLeftClicked" Tag="{Binding}" ToolTip.Tip="Move Earlier" />
+                          <Button Classes="toolbar" Content="→" FontSize="10" Padding="2" Click="OnOrganizerMoveRightClicked" Tag="{Binding}" ToolTip.Tip="Move Later" />
+                          <Button Classes="toolbar" Content="↻" FontSize="10" Padding="2" Click="OnOrganizerRotateClicked" Tag="{Binding}" ToolTip.Tip="Rotate 90°" />
+                          <Button Classes="toolbar" Content="⧉" FontSize="10" Padding="2" Click="OnOrganizerDuplicateClicked" Tag="{Binding}" ToolTip.Tip="Duplicate Page" />
+                          <Button Classes="toolbar danger" Content="×" FontSize="10" Padding="2" Click="OnOrganizerDeleteClicked" Tag="{Binding}" ToolTip.Tip="Delete Page" />
+                        </UniformGrid>
+                      </StackPanel>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </ScrollViewer>
+          </Grid>
+        </Border>
+
+        <!-- Password-Protected PDF Unlock Modal -->
+        <Grid IsVisible="{Binding IsPasswordPromptOpen}" Background="#B00B0F17">
+          <Border HorizontalAlignment="Center" VerticalAlignment="Center" Width="380" Padding="22" CornerRadius="12"
+                  Background="{DynamicResource FolioChromeBg}" BorderBrush="{DynamicResource FolioTabBorderBrush}"
+                  BorderThickness="1" BoxShadow="0 20 56 0 #88000000">
+            <StackPanel Spacing="12">
+              <TextBlock Text="Password-Protected PDF" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource FolioTextPrimary}" />
+              <TextBlock Text="This PDF is encrypted. Enter the document password to unlock, view, annotate, and save it." FontSize="11.5" TextWrapping="Wrap" Foreground="{DynamicResource FolioTextMuted}" />
+              <TextBox Classes="compact" PasswordChar="•" Text="{Binding UnlockPasswordInput}" Watermark="Enter PDF password…" />
+              <TextBlock Text="{Binding UnlockErrorText}" IsVisible="{Binding UnlockErrorText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" FontSize="11" Foreground="#F87171" />
+              <Button Classes="primary" Content="Unlock Document" Command="{Binding UnlockPdfCommand}" HorizontalAlignment="Right" Padding="14,6" FontSize="12" />
+            </StackPanel>
+          </Border>
+        </Grid>
 
         <!-- Preflight & Compliance Inspector Drawer -->
         <Border IsVisible="{Binding IsPreflightOpen}" HorizontalAlignment="Right" VerticalAlignment="Top"

@@ -15,6 +15,16 @@ public interface IPdfRenderScheduler : IDisposable
         RenderPriority priority,
         CancellationToken cancellationToken = default);
 
+    Task<RenderedPage> RenderAsync(
+        string documentId,
+        string filePath,
+        int sourcePageIndex,
+        int dpi,
+        int rotationDegrees,
+        RenderPriority priority,
+        string? password,
+        CancellationToken cancellationToken = default);
+
     void EvictDocument(string documentId);
     RenderCacheStats GetCacheStats();
 }
@@ -30,6 +40,7 @@ public sealed class PdfRenderScheduler : IPdfRenderScheduler
     {
         public required RenderKey Key { get; init; }
         public required string FilePath { get; init; }
+        public string? Password { get; init; }
         public required CancellationToken CancellationToken { get; init; }
         public required TaskCompletionSource<RenderedPage> Completion { get; init; }
         public CancellationTokenRegistration Registration { get; set; }
@@ -68,6 +79,17 @@ public sealed class PdfRenderScheduler : IPdfRenderScheduler
         int rotationDegrees,
         RenderPriority priority,
         CancellationToken cancellationToken = default)
+        => RenderAsync(documentId, filePath, sourcePageIndex, dpi, rotationDegrees, priority, null, cancellationToken);
+
+    public Task<RenderedPage> RenderAsync(
+        string documentId,
+        string filePath,
+        int sourcePageIndex,
+        int dpi,
+        int rotationDegrees,
+        RenderPriority priority,
+        string? password,
+        CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
@@ -90,6 +112,7 @@ public sealed class PdfRenderScheduler : IPdfRenderScheduler
         {
             Key = key,
             FilePath = filePath,
+            Password = password,
             CancellationToken = cancellationToken,
             Completion = tcs
         };
@@ -164,7 +187,8 @@ public sealed class PdfRenderScheduler : IPdfRenderScheduler
                             request.FilePath,
                             request.Key.SourcePageIndex,
                             request.Key.Dpi,
-                            request.Key.RotationDegrees);
+                            request.Key.RotationDegrees,
+                            request.Password);
 
                         _cache.Set(request.Key, rendered);
                         request.Completion.TrySetResult(rendered);

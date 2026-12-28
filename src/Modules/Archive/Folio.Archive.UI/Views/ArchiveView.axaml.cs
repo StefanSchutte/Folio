@@ -25,6 +25,12 @@ public partial class ArchiveView : UserControl
             ViewModel?.NavigateTo(path);
     }
 
+    private void OnFolderTreeClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string path })
+            ViewModel?.NavigateTo(path);
+    }
+
     private void OnEntrySelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
         if (ViewModel is null || EntryList.SelectedItems is null) return;

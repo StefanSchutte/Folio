@@ -107,9 +107,10 @@ public static class PhotoProcessor
                         sharpenFilter = SKImageFilter.CreateMatrixConvolution(
                             new SKSizeI(3, 3), kernel, 1f, 0f, new SKPointI(1, 1), SKShaderTileMode.Clamp, false);
                     }
-                    if (adjustments.BlurSigma >= 0.05f)
+                    if (adjustments.BlurSigma >= 0.05f || adjustments.NoiseReduction >= 0.01f)
                     {
-                        blurFilter = SKImageFilter.CreateBlur(adjustments.BlurSigma, adjustments.BlurSigma, SKShaderTileMode.Clamp);
+                        var sigma = MathF.Max(adjustments.BlurSigma, adjustments.NoiseReduction * 1.45f);
+                        blurFilter = SKImageFilter.CreateBlur(sigma, sigma, SKShaderTileMode.Clamp);
                     }
 
                     if (blurFilter is not null && sharpenFilter is not null)
@@ -145,15 +146,23 @@ public static class PhotoProcessor
 
                 canvas.Flush();
 
-                // Apply color grading (HSL + Split Tone) BEFORE markups so annotations retain true colors
+                // Apply color grading (HSL + Split Tone + Vibrance + Grain + Spot Heals + Radial Masks) BEFORE markups
                 if (adjustments.HasPixelPass)
-                    ApplyHslAndSplitTonePass(result, adjustments);
+                    ApplyPixelPasses(result, adjustments);
 
                 if (markups is { Count: > 0 })
                 {
                     canvas.ResetMatrix();
                     DrawMarkups(canvas, result, outW, outH, markups);
                     canvas.Flush();
+                }
+
+                if (adjustments.NonDestructiveCrop is { IsValid: true } ndCrop &&
+                    (ndCrop.X > 0.001 || ndCrop.Y > 0.001 || ndCrop.Width < 0.999 || ndCrop.Height < 0.999))
+                {
+                    var cropped = Crop(result, ndCrop);
+                    result.Dispose();
+                    return cropped;
                 }
             }
             finally
@@ -198,11 +207,23 @@ public static class PhotoProcessor
                 var wShadow = (1f - x) * (1f - x);
                 x += adj.Shadows * 0.28f * wShadow;
             }
+            // Blacks deep-shadow toe
+            if (MathF.Abs(adj.Blacks) >= 0.005f)
+            {
+                var wBlack = MathF.Pow(1f - x, 4f);
+                x += adj.Blacks * 0.24f * wBlack;
+            }
             // Highlights recover/boost (peaks in bright tones)
             if (MathF.Abs(adj.Highlights) >= 0.005f)
             {
                 var wHigh = x * x;
                 x += adj.Highlights * 0.28f * wHigh;
+            }
+            // Whites upper-shoulder highlight roll
+            if (MathF.Abs(adj.Whites) >= 0.005f)
+            {
+                var wWhite = MathF.Pow(x, 4f);
+                x += adj.Whites * 0.24f * wWhite;
             }
             // 5-Point Tone Curve spline offsets (Shadows@0.25, Midtones@0.5, Highlights@0.75)
             if (MathF.Abs(adj.CurveShadows) >= 0.005f || MathF.Abs(adj.CurveMidtones) >= 0.005f || MathF.Abs(adj.CurveHighlights) >= 0.005f)
@@ -223,25 +244,76 @@ public static class PhotoProcessor
         return lut;
     }
 
-    private static void ApplyHslAndSplitTonePass(SKBitmap bitmap, PhotoAdjustments adj)
+    private static void ApplyPixelPasses(SKBitmap bitmap, PhotoAdjustments adj)
     {
         var w = bitmap.Width;
         var h = bitmap.Height;
         var stride = bitmap.RowBytes;
         var ptr = bitmap.GetPixels();
-        var rowBuf = new byte[w * 4];
 
+        // 1) Spot Healing (feathered patch copy in normalized image space)
+        if (adj.SpotHeals is { Count: > 0 })
+        {
+            using var snapshot = CloneBitmap(bitmap);
+            var srcPtr = snapshot.GetPixels();
+            var srcStride = snapshot.RowBytes;
+            foreach (var heal in adj.SpotHeals)
+            {
+                var radPx = Math.Max(4, (int)Math.Round(heal.RadiusNormalized * Math.Min(w, h)));
+                var tx = (int)Math.Round(heal.TargetX * w);
+                var ty = (int)Math.Round(heal.TargetY * h);
+                var sx = (int)Math.Round(heal.SourceX * w);
+                var sy = (int)Math.Round(heal.SourceY * h);
+                var dx = sx - tx;
+                var dy = sy - ty;
+
+                var y0 = Math.Max(0, ty - radPx);
+                var y1 = Math.Min(h - 1, ty + radPx);
+                var x0 = Math.Max(0, tx - radPx);
+                var x1 = Math.Min(w - 1, tx + radPx);
+                var dstRow = new byte[w * 4];
+                var srcRow = new byte[w * 4];
+
+                for (var y = y0; y <= y1; y++)
+                {
+                    var sampleY = Math.Clamp(y + dy, 0, h - 1);
+                    Marshal.Copy(ptr + y * stride, dstRow, 0, dstRow.Length);
+                    Marshal.Copy(srcPtr + sampleY * srcStride, srcRow, 0, srcRow.Length);
+                    for (var x = x0; x <= x1; x++)
+                    {
+                        var dist = MathF.Sqrt((x - tx) * (x - tx) + (y - ty) * (y - ty)) / radPx;
+                        if (dist >= 1f) continue;
+                        var feather = MathF.Pow(1f - dist, 1.4f);
+                        var sampleX = Math.Clamp(x + dx, 0, w - 1);
+                        var dOff = x * 4;
+                        var sOff = sampleX * 4;
+                        for (var ch = 0; ch < 3; ch++)
+                            dstRow[dOff + ch] = (byte)Math.Clamp((int)MathF.Round(dstRow[dOff + ch] * (1f - feather) + srcRow[sOff + ch] * feather), 0, 255);
+                    }
+                    Marshal.Copy(dstRow, 0, ptr + y * stride, dstRow.Length);
+                }
+            }
+        }
+
+        var rowBuf = new byte[w * 4];
         var doHsl = adj.HslMixer is not null && !adj.HslMixer.IsIdentity;
         var doSplit = adj.SplitToneStrength >= 0.01f;
+        var doVibrance = MathF.Abs(adj.Vibrance) >= 0.01f;
+        var doGrain = adj.FilmGrain >= 0.01f;
+        var doMasks = adj.RadialMasks is { Count: > 0 };
+        if (!doHsl && !doSplit && !doVibrance && !doGrain && !doMasks) return;
+
         var hiColor = SKColor.TryParse(adj.HighlightTintHex, out var hc) ? hc : SKColor.Parse("#F59E0B");
         var shColor = SKColor.TryParse(adj.ShadowTintHex, out var sc) ? sc : SKColor.Parse("#3B82F6");
         var splitAmt = Math.Clamp(adj.SplitToneStrength, 0f, 1f) * 0.35f;
+        var grainAmp = Math.Clamp(adj.FilmGrain, 0f, 1f) * 0.14f;
 
         // 8 Hue centers: R=0, O=30, Y=60, G=120, A=180, B=225, P=275, M=320
         ReadOnlySpan<float> centers = [0f, 30f, 60f, 120f, 180f, 225f, 275f, 320f];
 
         for (var y = 0; y < h; y++)
         {
+            var ny = (y + 0.5f) / Math.Max(1, h);
             Marshal.Copy(ptr + y * stride, rowBuf, 0, rowBuf.Length);
             for (var x = 0; x < w; x++)
             {
@@ -252,6 +324,19 @@ public static class PhotoProcessor
                 var r = rowBuf[off + 2] / 255f;
                 var g = rowBuf[off + 1] / 255f;
                 var b = rowBuf[off] / 255f;
+
+                if (doVibrance)
+                {
+                    var maxC = MathF.Max(r, MathF.Max(g, b));
+                    var minC = MathF.Min(r, MathF.Min(g, b));
+                    var avg = (r + g + b) / 3f;
+                    var sat = maxC - minC;
+                    var skinProtect = (r > g && g > b && (r - g) > 0.04f) ? 0.45f : 1.0f;
+                    var amt = adj.Vibrance * (1f - sat) * skinProtect * 0.85f;
+                    r = Math.Clamp(r + (r - avg) * amt, 0f, 1f);
+                    g = Math.Clamp(g + (g - avg) * amt, 0f, 1f);
+                    b = Math.Clamp(b + (b - avg) * amt, 0f, 1f);
+                }
 
                 if (doHsl && adj.HslMixer is { } mixer)
                 {
@@ -291,6 +376,58 @@ public static class PhotoProcessor
                     r = Math.Clamp(r + (hiColor.Red / 255f - 0.5f) * wHi + (shColor.Red / 255f - 0.5f) * wSh, 0f, 1f);
                     g = Math.Clamp(g + (hiColor.Green / 255f - 0.5f) * wHi + (shColor.Green / 255f - 0.5f) * wSh, 0f, 1f);
                     b = Math.Clamp(b + (hiColor.Blue / 255f - 0.5f) * wHi + (shColor.Blue / 255f - 0.5f) * wSh, 0f, 1f);
+                }
+
+                if (doMasks)
+                {
+                    var nx = (x + 0.5f) / Math.Max(1, w);
+                    foreach (var mask in adj.RadialMasks!)
+                    {
+                        var rx = MathF.Max(0.01f, (float)mask.RadiusX);
+                        var ry = MathF.Max(0.01f, (float)mask.RadiusY);
+                        var dx = (nx - (float)mask.CenterX) / rx;
+                        var dy = (ny - (float)mask.CenterY) / ry;
+                        var d = MathF.Sqrt(dx * dx + dy * dy);
+                        var inner = Math.Clamp(1f - d, 0f, 1f);
+                        var weight = mask.Invert ? (1f - inner * inner * (3f - 2f * inner)) : (inner * inner * (3f - 2f * inner));
+                        if (weight <= 0.002f) continue;
+
+                        if (MathF.Abs(mask.ExposureDelta) >= 0.01f)
+                        {
+                            var gain = MathF.Pow(2f, mask.ExposureDelta * weight * 0.85f);
+                            r = Math.Clamp(r * gain, 0f, 1f);
+                            g = Math.Clamp(g * gain, 0f, 1f);
+                            b = Math.Clamp(b * gain, 0f, 1f);
+                        }
+                        if (MathF.Abs(mask.SaturationDelta) >= 0.01f)
+                        {
+                            var lum = 0.2126f * r + 0.7152f * g + 0.0722f * b;
+                            var sFactor = 1f + mask.SaturationDelta * weight;
+                            r = Math.Clamp(lum + (r - lum) * sFactor, 0f, 1f);
+                            g = Math.Clamp(lum + (g - lum) * sFactor, 0f, 1f);
+                            b = Math.Clamp(lum + (b - lum) * sFactor, 0f, 1f);
+                        }
+                        if (MathF.Abs(mask.WarmthDelta) >= 0.01f)
+                        {
+                            var wm = mask.WarmthDelta * weight * 0.14f;
+                            r = Math.Clamp(r + wm, 0f, 1f);
+                            b = Math.Clamp(b - wm, 0f, 1f);
+                        }
+                    }
+                }
+
+                if (doGrain)
+                {
+                    unchecked
+                    {
+                        uint hash = (uint)(x * 374761393 + y * 668265263);
+                        hash = (hash ^ (hash >> 13)) * 1274126177u;
+                        var noise = ((hash ^ (hash >> 16)) & 0xFFFF) / 32767.5f - 1.0f;
+                        var delta = noise * grainAmp;
+                        r = Math.Clamp(r + delta, 0f, 1f);
+                        g = Math.Clamp(g + delta, 0f, 1f);
+                        b = Math.Clamp(b + delta, 0f, 1f);
+                    }
                 }
 
                 rowBuf[off + 2] = (byte)Math.Clamp((int)MathF.Round(r * 255f), 0, 255);

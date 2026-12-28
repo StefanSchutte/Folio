@@ -41,6 +41,7 @@ public partial class DesignView : UserControl
         DesignCanvas.Page = vm.CurrentPage;
         DesignCanvas.ShowGrid = vm.ShowGrid;
         DesignCanvas.SnapToGrid = vm.SnapToGrid;
+        DesignCanvas.ShowRulers = vm.ShowRulers;
 
         if (!_canvasEventsWired)
         {
@@ -52,6 +53,7 @@ public partial class DesignView : UserControl
             DesignCanvas.ToolChanged += tool => { if (ViewModel is { } v) v.ActiveTool = tool; };
             DesignCanvas.CommentPinPlaced += pt => ViewModel?.AddCommentAt(pt.X, pt.Y);
             DesignCanvas.CommentPinClicked += id => ViewModel?.JumpToComment(id);
+            DesignCanvas.ColorSampled += hex => ViewModel?.OnColorSampledFromCanvas(hex);
         }
     }
 
@@ -146,6 +148,12 @@ public partial class DesignView : UserControl
             ViewModel.JumpToComment(id);
     }
 
+    private void OnColorTokenClicked(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not null && sender is Button { Tag: string hex })
+            ViewModel.ApplyFillSwatch(hex);
+    }
+
     private async void OnCopyCssClicked(object? sender, RoutedEventArgs e)
     {
         if (ViewModel is null) return;
@@ -177,9 +185,21 @@ public partial class DesignView : UserControl
             DesignCanvas.SetSpacePan(true);
             return;
         }
+        if (e.Key is Key.LeftAlt or Key.RightAlt)
+        {
+            DesignCanvas.SetAltMeasure(true);
+            return;
+        }
 
         if (focused is TextBox or NumericUpDown)
             return;
+
+        if (DesignCanvas.HasActivePenPath && e.Key is Key.Enter or Key.Escape)
+        {
+            DesignCanvas.CommitPenPath(closed: false);
+            e.Handled = true;
+            return;
+        }
 
         var ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Meta);
         var shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
@@ -225,7 +245,9 @@ public partial class DesignView : UserControl
             case Key.D: ViewModel.ActiveTool = DesignTool.Diamond; e.Handled = true; break;
             case Key.T: ViewModel.ActiveTool = DesignTool.Text; e.Handled = true; break;
             case Key.C: ViewModel.ActiveTool = DesignTool.Connector; e.Handled = true; break;
-            case Key.P: ViewModel.ActiveTool = DesignTool.Pencil; e.Handled = true; break;
+            case Key.P: ViewModel.ActiveTool = DesignTool.Pen; e.Handled = true; break;
+            case Key.B: ViewModel.ActiveTool = DesignTool.Pencil; e.Handled = true; break;
+            case Key.I: ViewModel.ActiveTool = DesignTool.Eyedropper; e.Handled = true; break;
             case Key.S: ViewModel.ActiveTool = DesignTool.Sticky; e.Handled = true; break;
             case Key.M: ViewModel.ActiveTool = DesignTool.Comment; e.Handled = true; break;
             case Key.Delete:
@@ -240,5 +262,7 @@ public partial class DesignView : UserControl
     {
         if (e.Key == Key.Space)
             DesignCanvas.SetSpacePan(false);
+        else if (e.Key is Key.LeftAlt or Key.RightAlt)
+            DesignCanvas.SetAltMeasure(false);
     }
 }

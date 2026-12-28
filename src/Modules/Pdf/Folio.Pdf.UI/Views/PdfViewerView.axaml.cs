@@ -258,6 +258,37 @@ public partial class PdfViewerView : UserControl
     private void OnOverlayCropBoxDrawn(object? sender, CropBoxDrawnEventArgs e)
         => ViewModel?.OnCropBoxDrawn(e.PageId, e.CropBox);
 
+    private async void OnOverlayFormFieldDrawn(object? sender, FormFieldDrawnEventArgs e)
+    {
+        if (ViewModel is not null)
+            await ViewModel.OnFormFieldDrawnAsync(e.PageId, e.Rect);
+    }
+
+    private void OnOrganizerMoveLeftClicked(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not null && sender is Button { Tag: PdfPageViewModel p }) ViewModel.OrganizerMovePage(p, -1);
+    }
+
+    private void OnOrganizerMoveRightClicked(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not null && sender is Button { Tag: PdfPageViewModel p }) ViewModel.OrganizerMovePage(p, 1);
+    }
+
+    private void OnOrganizerRotateClicked(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not null && sender is Button { Tag: PdfPageViewModel p }) ViewModel.OrganizerRotatePage(p, 90);
+    }
+
+    private void OnOrganizerDuplicateClicked(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not null && sender is Button { Tag: PdfPageViewModel p }) ViewModel.OrganizerDuplicatePage(p);
+    }
+
+    private void OnOrganizerDeleteClicked(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not null && sender is Button { Tag: PdfPageViewModel p }) ViewModel.OrganizerDeletePage(p);
+    }
+
     private async void OnCopySelectedTextClicked(object? sender, RoutedEventArgs e)
     {
         if (ViewModel is null || string.IsNullOrEmpty(ViewModel.SelectedTextFull)) return;

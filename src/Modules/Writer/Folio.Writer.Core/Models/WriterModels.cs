@@ -219,6 +219,7 @@ public sealed class WriterBlock
     public string CalloutTone { get; set; } = "Note";
     public string? CaptionLabel { get; set; }
     public double FirstLineIndentPt { get; set; }
+    public List<double> TabStopsPt { get; set; } = [];
     public byte[]? ImageBytes { get; set; }
     public double ImageWidthPercent { get; set; } = 80.0;
     public string ImageCaption { get; set; } = string.Empty;
@@ -758,6 +759,7 @@ public sealed class WriterBlock
             CalloutTone = CalloutTone,
             CaptionLabel = CaptionLabel,
             FirstLineIndentPt = FirstLineIndentPt,
+            TabStopsPt = TabStopsPt.ToList(),
             ImageBytes = ImageBytes is not null ? (byte[])ImageBytes.Clone() : null,
             ImageWidthPercent = ImageWidthPercent,
             ImageCaption = ImageCaption,

@@ -125,63 +125,81 @@ public sealed class DocToPdfConverter(string sourceExtension) : IDocumentConvert
             {
                 var curX = x;
                 EnsureSpace(lineHeight);
-                foreach (var inline in inlines)
+
+                void EmitInlines(IReadOnlyList<MarkdownInline> nodes, bool boldAcc, bool italicAcc, bool strikeAcc)
                 {
-                    var isBold = forceBold || inline is BoldInline or BoldItalicInline;
-                    var isItalic = forceItalic || inline is ItalicInline or BoldItalicInline;
-                    var isCode = inline is CodeInline;
-                    var isStrike = inline is StrikethroughInline;
-                    var isLink = inline is LinkInline or WikiLinkInline;
-                    var isSup = inline is FootnoteRefInline;
-
-                    var style = (isBold, isItalic) switch
+                    foreach (var inline in nodes)
                     {
-                        (true, true) => XFontStyleEx.BoldItalic,
-                        (true, false) => XFontStyleEx.Bold,
-                        (false, true) => XFontStyleEx.Italic,
-                        _ => XFontStyleEx.Regular
-                    };
-                    if (isStrike) style |= XFontStyleEx.Strikeout;
-                    if (isLink) style |= XFontStyleEx.Underline;
+                        if (inline is BoldInline { Children.Count: > 0 } bKids) { EmitInlines(bKids.Children, true, italicAcc, strikeAcc); continue; }
+                        if (inline is ItalicInline { Children.Count: > 0 } iKids) { EmitInlines(iKids.Children, boldAcc, true, strikeAcc); continue; }
+                        if (inline is BoldItalicInline { Children.Count: > 0 } biKids) { EmitInlines(biKids.Children, true, true, strikeAcc); continue; }
+                        if (inline is StrikethroughInline { Children.Count: > 0 } sKids) { EmitInlines(sKids.Children, boldAcc, italicAcc, true); continue; }
+                        if (inline is HighlightInline { Children.Count: > 0 } hKids) { EmitInlines(hKids.Children, boldAcc, italicAcc, strikeAcc); continue; }
 
-                    var font = isCode
-                        ? new XFont("FolioMono", Math.Max(8, baseSize - 1.0), XFontStyleEx.Regular)
-                        : new XFont("FolioSans", isSup ? Math.Max(7, baseSize * 0.72) : baseSize, style);
-                    var brush = isLink ? linkBrush : defaultBrush;
+                        var isBold = boldAcc || inline is BoldInline or BoldItalicInline;
+                        var isItalic = italicAcc || inline is ItalicInline or BoldItalicInline;
+                        var isCode = inline is CodeInline;
+                        var isStrike = strikeAcc || inline is StrikethroughInline;
+                        var isLink = inline is LinkInline or WikiLinkInline;
+                        var isSup = inline is FootnoteRefInline or SuperscriptInline;
 
-                    var rawText = inline switch
-                    {
-                        TextInline t => t.Text,
-                        BoldInline b => b.Text,
-                        ItalicInline it => it.Text,
-                        BoldItalicInline bi => bi.Text,
-                        StrikethroughInline st => st.Text,
-                        CodeInline c => c.Text,
-                        LinkInline lk => lk.Text,
-                        WikiLinkInline wl => wl.Display,
-                        FootnoteRefInline fn => $"[{fn.Id}]",
-                        _ => string.Empty
-                    };
-                    if (string.IsNullOrEmpty(rawText)) continue;
-
-                    var tokens = rawText.Split(' ');
-                    for (var ti = 0; ti < tokens.Length; ti++)
-                    {
-                        var piece = ti < tokens.Length - 1 ? tokens[ti] + " " : tokens[ti];
-                        if (piece.Length == 0) continue;
-                        var sz = gfx.MeasureString(piece, font);
-                        if (curX > x && curX + sz.Width > x + maxW)
+                        var style = (isBold, isItalic) switch
                         {
-                            y += lineHeight;
-                            EnsureSpace(lineHeight);
-                            curX = x;
+                            (true, true) => XFontStyleEx.BoldItalic,
+                            (true, false) => XFontStyleEx.Bold,
+                            (false, true) => XFontStyleEx.Italic,
+                            _ => XFontStyleEx.Regular
+                        };
+                        if (isStrike) style |= XFontStyleEx.Strikeout;
+                        if (isLink) style |= XFontStyleEx.Underline;
+
+                        var font = isCode
+                            ? new XFont("FolioMono", Math.Max(8, baseSize - 1.0), XFontStyleEx.Regular)
+                            : new XFont("FolioSans", isSup ? Math.Max(7, baseSize * 0.72) : baseSize, style);
+                        var brush = isLink ? linkBrush : defaultBrush;
+
+                        var rawText = inline switch
+                        {
+                            TextInline t => t.Text,
+                            BoldInline b => b.Text,
+                            ItalicInline it => it.Text,
+                            BoldItalicInline bi => bi.Text,
+                            StrikethroughInline st => st.Text,
+                            HighlightInline hl => hl.Text,
+                            CodeInline c => c.Text,
+                            LinkInline lk => lk.Text,
+                            WikiLinkInline wl => wl.Display,
+                            ImageInline img => $"[{img.AltText}]",
+                            TransclusionInline tr => $"![[{(tr.Heading is not null ? $"{tr.Target}#{tr.Heading}" : tr.Target)}]]",
+                            FootnoteRefInline fn => $"[{fn.Id}]",
+                            SuperscriptInline sup => sup.Text,
+                            SubscriptInline sub => sub.Text,
+                            MathInline mi => mi.Expression,
+                            _ => string.Empty
+                        };
+                        if (string.IsNullOrEmpty(rawText)) continue;
+
+                        var tokens = rawText.Split(' ');
+                        for (var ti = 0; ti < tokens.Length; ti++)
+                        {
+                            var piece = ti < tokens.Length - 1 ? tokens[ti] + " " : tokens[ti];
+                            if (piece.Length == 0) continue;
+                            var sz = gfx.MeasureString(piece, font);
+                            if (curX > x && curX + sz.Width > x + maxW)
+                            {
+                                y += lineHeight;
+                                EnsureSpace(lineHeight);
+                                curX = x;
+                            }
+                            if (isCode)
+                                gfx.DrawRectangle(codeBgBrush, curX - 1, y, sz.Width + 2, lineHeight - 2);
+                            gfx.DrawString(piece, font, brush, new XPoint(curX, isSup ? y - 2 : y), XStringFormats.TopLeft);
+                            curX += sz.Width;
                         }
-                        if (isCode)
-                            gfx.DrawRectangle(codeBgBrush, curX - 1, y, sz.Width + 2, lineHeight - 2);
-                        gfx.DrawString(piece, font, brush, new XPoint(curX, isSup ? y - 2 : y), XStringFormats.TopLeft);
-                        curX += sz.Width;
                     }
                 }
+
+                EmitInlines(inlines, forceBold, forceItalic, strikeAcc: false);
                 y += lineHeight;
             }
 
@@ -257,7 +275,8 @@ public sealed class DocToPdfConverter(string sourceExtension) : IDocumentConvert
                         };
                         var cStartY = y;
                         EnsureSpace(32);
-                        gfx.DrawString(cb.Kind, new XFont("FolioSans", 9.0, XFontStyleEx.Bold), new XSolidBrush(barColor), new XPoint(margin + 14, y), XStringFormats.TopLeft);
+                        var cTitle = string.IsNullOrWhiteSpace(cb.Title) ? cb.Kind : $"{cb.Kind}: {cb.Title}";
+                        gfx.DrawString(cTitle, new XFont("FolioSans", 9.0, XFontStyleEx.Bold), new XSolidBrush(barColor), new XPoint(margin + 14, y), XStringFormats.TopLeft);
                         y += 14;
                         DrawRichInlines(cb.Inlines, 10.0, primaryBrush, margin + 14, contentW - 18, 15);
                         gfx.DrawRectangle(new XSolidBrush(barColor), margin + 4, cStartY, 3.0, Math.Max(22, y - cStartY));

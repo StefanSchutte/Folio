@@ -10,6 +10,8 @@ public sealed record ConnectorRouteResult(
     double StartAngleRadians,
     double EndAngleRadians);
 
+public sealed record DistanceRedline(double X1, double Y1, double X2, double Y2, double DistancePx);
+
 public static class DesignLayoutEngine
 {
     public static DesignPoint GetAnchorPoint(DesignNode node, AnchorSide side)
@@ -437,6 +439,36 @@ public static class DesignLayoutEngine
             TryY(oTop - mBottom, oTop);
         }
 
+        // Snap to Page Ruler Guides (Vertical & Horizontal)
+        foreach (var vg in page.VerticalGuides)
+        {
+            void TryGuideX(double delta)
+            {
+                if (Math.Abs(delta) <= threshold && (bestDx is null || Math.Abs(delta) < Math.Abs(bestDx.Value)))
+                {
+                    bestDx = delta;
+                    xGuide = new SnapGuide(true, vg, mTop - 80, mBottom + 80);
+                }
+            }
+            TryGuideX(vg - mLeft);
+            TryGuideX(vg - mMidX);
+            TryGuideX(vg - mRight);
+        }
+        foreach (var hg in page.HorizontalGuides)
+        {
+            void TryGuideY(double delta)
+            {
+                if (Math.Abs(delta) <= threshold && (bestDy is null || Math.Abs(delta) < Math.Abs(bestDy.Value)))
+                {
+                    bestDy = delta;
+                    yGuide = new SnapGuide(false, hg, mLeft - 80, mRight + 80);
+                }
+            }
+            TryGuideY(hg - mTop);
+            TryGuideY(hg - mMidY);
+            TryGuideY(hg - mBottom);
+        }
+
         if (bestDx is { } dx)
         {
             x += dx;
@@ -449,5 +481,46 @@ public static class DesignLayoutEngine
         }
 
         return (x, y, guides);
+    }
+
+    /// <summary>
+    /// Computes Figma-style Alt-hover redline spacing measurements between a selected node and a hovered target.
+    /// </summary>
+    public static List<DistanceRedline> ComputeAltDistanceRedlines(DesignNode selected, DesignNode target)
+    {
+        var lines = new List<DistanceRedline>();
+        if (ReferenceEquals(selected, target)) return lines;
+
+        var sL = selected.X; var sR = selected.X + selected.Width;
+        var sT = selected.Y; var sB = selected.Y + selected.Height;
+        var sCx = selected.X + selected.Width / 2.0;
+        var sCy = selected.Y + selected.Height / 2.0;
+
+        var tL = target.X; var tR = target.X + target.Width;
+        var tT = target.Y; var tB = target.Y + target.Height;
+
+        // Contained inside target (e.g. Frame padding redlines)
+        if (sL >= tL && sR <= tR && sT >= tT && sB <= tB)
+        {
+            if (sL - tL >= 1) lines.Add(new DistanceRedline(tL, sCy, sL, sCy, Math.Round(sL - tL)));
+            if (tR - sR >= 1) lines.Add(new DistanceRedline(sR, sCy, tR, sCy, Math.Round(tR - sR)));
+            if (sT - tT >= 1) lines.Add(new DistanceRedline(sCx, tT, sCx, sT, Math.Round(sT - tT)));
+            if (tB - sB >= 1) lines.Add(new DistanceRedline(sCx, sB, sCx, tB, Math.Round(tB - sB)));
+            return lines;
+        }
+
+        // Horizontal separation
+        if (sR < tL)
+            lines.Add(new DistanceRedline(sR, sCy, tL, sCy, Math.Round(tL - sR)));
+        else if (tR < sL)
+            lines.Add(new DistanceRedline(tR, sCy, sL, sCy, Math.Round(sL - tR)));
+
+        // Vertical separation
+        if (sB < tT)
+            lines.Add(new DistanceRedline(sCx, sB, sCx, tT, Math.Round(tT - sB)));
+        else if (tB < sT)
+            lines.Add(new DistanceRedline(sCx, tB, sCx, sT, Math.Round(sT - tB)));
+
+        return lines;
     }
 }

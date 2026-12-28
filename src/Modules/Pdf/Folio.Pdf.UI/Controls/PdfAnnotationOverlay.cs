@@ -18,6 +18,7 @@ public sealed record TextEditRequestedEventArgs(string PageId, TextAnnotation An
 public sealed record TextRegionSelectedEventArgs(string PageId, NormalizedRect Region);
 public sealed record MeasurementUpdatedEventArgs(string PageId, string Summary);
 public sealed record CropBoxDrawnEventArgs(string PageId, NormalizedRect CropBox);
+public sealed record FormFieldDrawnEventArgs(string PageId, NormalizedRect Rect);
 
 /// <summary>
 /// Interactive vector overlay rendered directly above each PDF page bitmap.
@@ -156,6 +157,7 @@ public sealed class PdfAnnotationOverlay : Control, ICustomHitTest
     public event EventHandler<TextRegionSelectedEventArgs>? TextRegionSelected;
     public event EventHandler<MeasurementUpdatedEventArgs>? MeasurementUpdated;
     public event EventHandler<CropBoxDrawnEventArgs>? CropBoxDrawn;
+    public event EventHandler<FormFieldDrawnEventArgs>? FormFieldDrawn;
 
     public string PageId { get => GetValue(PageIdProperty); set => SetValue(PageIdProperty, value); }
     public PdfEditTool ActiveTool { get => GetValue(ActiveToolProperty); set => SetValue(ActiveToolProperty, value); }
@@ -256,6 +258,14 @@ public sealed class PdfAnnotationOverlay : Control, ICustomHitTest
             return;
         }
 
+        if (ActiveTool == PdfEditTool.StickyNote)
+        {
+            var note = new StickyNoteAnnotation(Guid.NewGuid().ToString("N")[..10], norm.X, norm.Y, "Review note", Environment.UserName, ActiveColorHex == "#EF4444" ? "#FBBF24" : ActiveColorHex, false, []);
+            AnnotationCreated?.Invoke(this, new AnnotationCreatedEventArgs(PageId, note));
+            e.Handled = true;
+            return;
+        }
+
         if (ActiveTool == PdfEditTool.Stamp)
         {
             var label = string.IsNullOrWhiteSpace(ActiveStampLabel) ? "APPROVED" : ActiveStampLabel.Trim().ToUpperInvariant();
@@ -351,6 +361,15 @@ public sealed class PdfAnnotationOverlay : Control, ICustomHitTest
             InvalidateVisual();
             if (rect.Width > 0.08 && rect.Height > 0.08)
                 CropBoxDrawn?.Invoke(this, new CropBoxDrawnEventArgs(PageId, rect));
+            return;
+        }
+
+        if (ActiveTool == PdfEditTool.FormField)
+        {
+            _inkPoints = null;
+            InvalidateVisual();
+            if (rect.Width > 0.02 && rect.Height > 0.015)
+                FormFieldDrawn?.Invoke(this, new FormFieldDrawnEventArgs(PageId, rect));
             return;
         }
 
@@ -717,6 +736,20 @@ public sealed class PdfAnnotationOverlay : Control, ICustomHitTest
                 break;
             }
 
+            case StickyNoteAnnotation note:
+            {
+                var r = Math.Max(10, 12 * fontScale);
+                var cx = note.X * w;
+                var cy = note.Y * h;
+                var fill = note.IsResolved ? Color.FromRgb(16, 185, 129) : ParseColor(note.ColorHex, 1.0);
+                context.DrawRectangle(new SolidColorBrush(fill), new Pen(Brushes.White, 1.5), new Rect(cx - r, cy - r, r * 2, r * 2), 4, 4);
+                var countTxt = (note.Replies is { Count: > 0 } ? $"+{note.Replies.Count}" : "✎");
+                var nft = new FormattedText(countTxt, CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
+                    new Typeface(FontFamily.Default, FontStyle.Normal, FontWeight.Bold), Math.Max(8, 10 * fontScale), Brushes.Black);
+                context.DrawText(nft, new Point(cx - nft.Width / 2.0, cy - nft.Height / 2.0));
+                break;
+            }
+
             case WhiteoutAnnotation wo:
                 context.DrawRectangle(
                     new SolidColorBrush(ParseColor(wo.FillHex, 1.0)),
@@ -759,6 +792,7 @@ public sealed class PdfAnnotationOverlay : Control, ICustomHitTest
         RedactionAnnotation d => d.Rect,
         ArrowAnnotation a => NormalizedRect.FromPoints(a.Start, a.End),
         StampAnnotation s => new NormalizedRect(s.X, s.Y, Math.Clamp(s.Label.Length * 0.015 + 0.04, 0.1, 0.4), 0.045),
+        StickyNoteAnnotation sn => new NormalizedRect(Math.Max(0, sn.X - 0.02), Math.Max(0, sn.Y - 0.02), 0.04, 0.04),
         TextAnnotation t => new NormalizedRect(t.X, t.Y, Math.Clamp(t.Text.Length * 0.011, 0.04, 0.6), 0.028),
         InkAnnotation ink when ink.Points.Count > 0 => new NormalizedRect(
             ink.Points.Min(p => p.X),

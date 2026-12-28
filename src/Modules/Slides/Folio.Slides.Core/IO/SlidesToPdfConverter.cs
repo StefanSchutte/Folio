@@ -226,7 +226,7 @@ public sealed class SlidesToPdfConverter : IDocumentConverter
                 continue;
             }
 
-            if (el.Kind == SlideElementKind.Chart && el.ChartData.Count > 0)
+            if (el.Kind == SlideElementKind.Chart && (el.ChartData.Count > 0 || el.ChartSeries.Count > 0))
             {
                 DrawChart(gfx, el, rect);
                 if (rotState is not null) gfx.Restore(rotState);
@@ -310,20 +310,13 @@ public sealed class SlidesToPdfConverter : IDocumentConverter
                 else if (pen is not null) gfx.DrawRoundedRectangle(pen, rx, ry, rw, rh, d, d);
             }
 
-            if (!string.IsNullOrWhiteSpace(el.Text))
+            if (!string.IsNullOrWhiteSpace(el.Text) || el.RichRuns.Count > 0)
             {
-                var style = (el.Bold, el.Italic) switch
-                {
-                    (true, true) => XFontStyleEx.BoldItalic,
-                    (true, false) => XFontStyleEx.Bold,
-                    (false, true) => XFontStyleEx.Italic,
-                    _ => XFontStyleEx.Regular
-                };
-                if (el.Underline) style |= XFontStyleEx.Underline;
-                var font = new XFont(ResolvePdfFontFamily(el.FontFamily), Math.Clamp(el.FontSize, 8, 96), style);
-                var brush = new XSolidBrush(ParseColor(el.TextColorHex, alpha));
                 var textH = el.Kind == SlideElementKind.Callout ? rh * 0.80 : rh;
-                DrawWrapped(gfx, el.Text, font, brush, new XRect(rx + 8, ry + 6, Math.Max(10, rw - 16), Math.Max(10, textH - 12)), el.Alignment, el.Kind != SlideElementKind.Text);
+                var box = new XRect(rx + 8, ry + 6, Math.Max(10, rw - 16), Math.Max(10, textH - 12));
+                var fam = ResolvePdfFontFamily(el.FontFamily);
+                var size = Math.Clamp(el.FontSize, 8, 96);
+                DrawRichParagraphs(gfx, el, fam, size, alpha, box, el.Kind != SlideElementKind.Text);
             }
 
             if (rotState is not null) gfx.Restore(rotState);
@@ -381,6 +374,72 @@ public sealed class SlidesToPdfConverter : IDocumentConverter
         gfx.Restore(clipState);
     }
 
+    private static void DrawRichParagraphs(XGraphics gfx, SlideElement el, string fam, double fontSize, double alpha, XRect box, bool centerVertically)
+    {
+        var paragraphs = SlideRichTextParser.GetParagraphs(el);
+        var wrappedLines = new List<List<(string Word, XFont Font, XBrush Brush, double Width)>>();
+        var lineH = fontSize * 1.28;
+
+        foreach (var para in paragraphs)
+        {
+            var curLine = new List<(string Word, XFont Font, XBrush Brush, double Width)>();
+            double curW = 0;
+            foreach (var run in para)
+            {
+                var st = (run.Bold, run.Italic) switch
+                {
+                    (true, true) => XFontStyleEx.BoldItalic,
+                    (true, false) => XFontStyleEx.Bold,
+                    (false, true) => XFontStyleEx.Italic,
+                    _ => XFontStyleEx.Regular
+                };
+                if (run.Underline || !string.IsNullOrEmpty(run.HyperlinkUrl)) st |= XFontStyleEx.Underline;
+                var font = new XFont(fam, fontSize, st);
+                var hex = !string.IsNullOrEmpty(run.HyperlinkUrl) ? (run.ColorHex ?? "#38BDF8") : (run.ColorHex ?? el.TextColorHex);
+                var brush = new XSolidBrush(ParseColor(hex, alpha));
+
+                var tokens = run.Text.Split(' ');
+                for (var t = 0; t < tokens.Length; t++)
+                {
+                    var piece = t < tokens.Length - 1 ? tokens[t] + " " : tokens[t];
+                    if (piece.Length == 0) continue;
+                    var w = gfx.MeasureString(piece, font).Width;
+                    if (curW + w > box.Width && curLine.Count > 0)
+                    {
+                        wrappedLines.Add(curLine);
+                        curLine = [];
+                        curW = 0;
+                    }
+                    curLine.Add((piece, font, brush, w));
+                    curW += w;
+                }
+            }
+            wrappedLines.Add(curLine);
+        }
+
+        var totalH = wrappedLines.Count * lineH;
+        var y = centerVertically ? box.Y + Math.Max(0, (box.Height - totalH) / 2) : box.Y;
+        var clipState = gfx.Save();
+        gfx.IntersectClip(box);
+        foreach (var line in wrappedLines)
+        {
+            var lineW = line.Sum(s => s.Width);
+            var x = el.Alignment switch
+            {
+                SlideAlignment.Center => box.X + Math.Max(0, (box.Width - lineW) / 2),
+                SlideAlignment.Right => box.X + Math.Max(0, box.Width - lineW),
+                _ => box.X
+            };
+            foreach (var seg in line)
+            {
+                gfx.DrawString(seg.Word, seg.Font, seg.Brush, new XPoint(x, y), XStringFormats.TopLeft);
+                x += seg.Width;
+            }
+            y += lineH;
+        }
+        gfx.Restore(clipState);
+    }
+
     private static void DrawChart(XGraphics gfx, SlideElement el, XRect rect)
     {
         gfx.DrawRoundedRectangle(
@@ -400,29 +459,142 @@ public sealed class SlidesToPdfConverter : IDocumentConverter
             topOffset = 36.0;
         }
 
+        string[] palette = ["#2DD4BF", "#4F8CFF", "#A78BFA", "#F59E0B", "#34D399", "#F87171"];
+        var categories = el.ChartData.Count > 0
+            ? el.ChartData.Select(d => d.Label).ToList()
+            : Enumerable.Range(1, el.ChartSeries.FirstOrDefault()?.Values.Count ?? 1).Select(i => $"C{i}").ToList();
+        var seriesList = el.ChartSeries.Count > 0
+            ? el.ChartSeries
+            : [new SlideChartSeries("Series 1", el.ChartData.FirstOrDefault()?.ColorHex ?? "#2DD4BF", el.ChartData.Select(d => d.Value).ToList())];
+        var catCount = Math.Max(1, categories.Count);
+
         var plot = new XRect(rect.X + 20, rect.Y + topOffset, Math.Max(20, rect.Width - 40), Math.Max(20, rect.Height - topOffset - 32));
-        var maxPos = Math.Max(0.0, el.ChartData.Max(d => d.Value));
-        var minNeg = Math.Min(0.0, el.ChartData.Min(d => d.Value));
+
+        if (el.ChartKind is SlideChartKind.Pie or SlideChartKind.Donut)
+        {
+            var vals = seriesList[0].Values.Select(v => Math.Max(0, v)).ToList();
+            var total = vals.Sum();
+            if (total <= 0) return;
+            var radius = Math.Min(plot.Width * 0.40, plot.Height * 0.45);
+            var cx = plot.X + radius + 12;
+            var cy = plot.Y + plot.Height / 2;
+            var startDeg = -90.0;
+            for (var i = 0; i < vals.Count; i++)
+            {
+                var sweepDeg = vals[i] / total * 360.0;
+                if (sweepDeg <= 0.01) continue;
+                var colHex = i < el.ChartData.Count ? el.ChartData[i].ColorHex : palette[i % palette.Length];
+                gfx.DrawPie(new XSolidBrush(ParseColor(colHex)), cx - radius, cy - radius, radius * 2, radius * 2, startDeg, sweepDeg);
+                startDeg += sweepDeg;
+            }
+            if (el.ChartKind == SlideChartKind.Donut)
+            {
+                var ir = radius * 0.54;
+                gfx.DrawEllipse(new XSolidBrush(ParseColor(el.FillColorHex ?? "#1E293B")), cx - ir, cy - ir, ir * 2, ir * 2);
+            }
+            var legX = cx + radius + 18;
+            var legY = plot.Y + 6;
+            for (var i = 0; i < vals.Count && i < categories.Count; i++)
+            {
+                var colHex = i < el.ChartData.Count ? el.ChartData[i].ColorHex : palette[i % palette.Length];
+                gfx.DrawRectangle(new XSolidBrush(ParseColor(colHex)), legX, legY + 2, 9, 9);
+                gfx.DrawString(string.Create(CultureInfo.InvariantCulture, $"{categories[i]} ({vals[i] / total * 100:0}%)"), labelFont, txtBrush, new XRect(legX + 14, legY, 180, 14), XStringFormats.TopLeft);
+                legY += 16;
+            }
+            return;
+        }
+
+        double maxPos = 0, minNeg = 0;
+        if (el.ChartKind == SlideChartKind.StackedBar)
+        {
+            for (var c = 0; c < catCount; c++)
+            {
+                double ps = 0, ns = 0;
+                foreach (var ser in seriesList)
+                {
+                    var v = c < ser.Values.Count ? ser.Values[c] : 0;
+                    if (v >= 0) ps += v; else ns += v;
+                }
+                maxPos = Math.Max(maxPos, ps);
+                minNeg = Math.Min(minNeg, ns);
+            }
+        }
+        else
+        {
+            foreach (var ser in seriesList)
+                foreach (var v in ser.Values) { maxPos = Math.Max(maxPos, v); minNeg = Math.Min(minNeg, v); }
+        }
+
         var range = Math.Max(1.0, maxPos - minNeg);
         var usableH = Math.Max(10, plot.Height - 18);
         var zeroY = plot.Y + 14 + (maxPos / range) * usableH;
 
         gfx.DrawLine(new XPen(XColor.FromArgb(100, 148, 163, 184), 0.9), plot.X, zeroY, plot.Right, zeroY);
+        var slotW = plot.Width / catCount;
 
-        var slotW = plot.Width / el.ChartData.Count;
-        var barW = Math.Max(12, slotW * 0.56);
-
-        for (var i = 0; i < el.ChartData.Count; i++)
+        if (el.ChartKind == SlideChartKind.Line)
         {
-            var item = el.ChartData[i];
-            var barH = Math.Max(3, (Math.Abs(item.Value) / range) * usableH);
-            var bx = plot.X + i * slotW + (slotW - barW) / 2;
-            var by = item.Value >= 0 ? zeroY - barH : zeroY;
-            gfx.DrawRoundedRectangle(new XSolidBrush(ParseColor(item.ColorHex)), bx, by, barW, barH, 5, 5);
-            var valY = item.Value >= 0 ? by - 15 : by + barH + 2;
-            gfx.DrawString(item.Value.ToString("0.#", CultureInfo.InvariantCulture), labelFont, txtBrush, new XRect(bx - 10, valY, barW + 20, 14), XStringFormats.Center);
-            gfx.DrawString(item.Label, labelFont, txtBrush, new XRect(plot.X + i * slotW, plot.Bottom + 4, slotW, 18), XStringFormats.Center);
+            for (var s = 0; s < seriesList.Count; s++)
+            {
+                var ser = seriesList[s];
+                var col = ParseColor(ser.ColorHex);
+                var pen = new XPen(col, 2.2);
+                var brush = new XSolidBrush(col);
+                XPoint? prev = null;
+                for (var i = 0; i < catCount; i++)
+                {
+                    var v = i < ser.Values.Count ? ser.Values[i] : 0;
+                    var pt = new XPoint(plot.X + i * slotW + slotW / 2, zeroY - (v / range) * usableH);
+                    if (prev is { } p0) gfx.DrawLine(pen, p0, pt);
+                    prev = pt;
+                    gfx.DrawEllipse(brush, pt.X - 3.5, pt.Y - 3.5, 7, 7);
+                }
+            }
         }
+        else if (el.ChartKind == SlideChartKind.StackedBar)
+        {
+            var barW = Math.Max(12, slotW * 0.56);
+            for (var i = 0; i < catCount; i++)
+            {
+                var bx = plot.X + i * slotW + (slotW - barW) / 2;
+                var posTop = zeroY;
+                var negBot = zeroY;
+                for (var s = 0; s < seriesList.Count; s++)
+                {
+                    var v = i < seriesList[s].Values.Count ? seriesList[s].Values[i] : 0;
+                    var segH = Math.Max(2, (Math.Abs(v) / range) * usableH);
+                    var col = seriesList.Count == 1 && i < el.ChartData.Count ? el.ChartData[i].ColorHex : seriesList[s].ColorHex;
+                    if (v >= 0) { posTop -= segH; gfx.DrawRoundedRectangle(new XSolidBrush(ParseColor(col)), bx, posTop, barW, segH, 3, 3); }
+                    else { gfx.DrawRoundedRectangle(new XSolidBrush(ParseColor(col)), bx, negBot, barW, segH, 3, 3); negBot += segH; }
+                }
+            }
+        }
+        else
+        {
+            var groupW = Math.Max(12, slotW * 0.66);
+            var barW = Math.Max(6, groupW / seriesList.Count - (seriesList.Count > 1 ? 2 : 0));
+            for (var i = 0; i < catCount; i++)
+            {
+                var startX = plot.X + i * slotW + (slotW - groupW) / 2;
+                for (var s = 0; s < seriesList.Count; s++)
+                {
+                    var v = i < seriesList[s].Values.Count ? seriesList[s].Values[i] : 0;
+                    var barH = Math.Max(3, (Math.Abs(v) / range) * usableH);
+                    var bx = startX + s * (barW + 2);
+                    var by = v >= 0 ? zeroY - barH : zeroY;
+                    var col = seriesList.Count == 1 && i < el.ChartData.Count ? el.ChartData[i].ColorHex : seriesList[s].ColorHex;
+                    gfx.DrawRoundedRectangle(new XSolidBrush(ParseColor(col)), bx, by, barW, barH, 4, 4);
+                    if (seriesList.Count == 1)
+                    {
+                        var valY = v >= 0 ? by - 15 : by + barH + 2;
+                        gfx.DrawString(v.ToString("0.#", CultureInfo.InvariantCulture), labelFont, txtBrush, new XRect(bx - 10, valY, barW + 20, 14), XStringFormats.Center);
+                    }
+                }
+            }
+        }
+
+        for (var i = 0; i < catCount; i++)
+            gfx.DrawString(categories[i], labelFont, txtBrush, new XRect(plot.X + i * slotW, plot.Bottom + 4, slotW, 18), XStringFormats.Center);
     }
 
     private static XColor ParseColor(string? hex, double opacity = 1.0)

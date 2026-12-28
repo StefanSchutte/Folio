@@ -161,10 +161,17 @@ public sealed class DocToDocxConverter : IDocumentConverter
                                 new InsideVerticalBorder { Val = BorderValues.Single, Size = 4, Color = "CBD5E1" })));
 
                             var hdrRow = new TableRow();
-                            foreach (var h in tb.Headers)
+                            for (var c = 0; c < tb.Headers.Count; c++)
                             {
                                 var hp = new Paragraph();
-                                AppendInlines(hp, MarkdownParser.ParseInlines(h), "20", forceBold: true);
+                                if (c < (tb.Alignments?.Count ?? 0) && tb.Alignments![c] != TableColumnAlignment.Left)
+                                {
+                                    hp.AppendChild(new ParagraphProperties(new Justification
+                                    {
+                                        Val = tb.Alignments[c] == TableColumnAlignment.Center ? JustificationValues.Center : JustificationValues.Right
+                                    }));
+                                }
+                                AppendInlines(hp, MarkdownParser.ParseInlines(tb.Headers[c]), "20", forceBold: true);
                                 hdrRow.AppendChild(new TableCell(new TableCellProperties(new Shading { Val = ShadingPatternValues.Clear, Fill = "E2E8F0" }), hp));
                             }
                             table.AppendChild(hdrRow);
@@ -175,6 +182,13 @@ public sealed class DocToDocxConverter : IDocumentConverter
                                 for (var c = 0; c < tb.Headers.Count; c++)
                                 {
                                     var cp = new Paragraph();
+                                    if (c < (tb.Alignments?.Count ?? 0) && tb.Alignments![c] != TableColumnAlignment.Left)
+                                    {
+                                        cp.AppendChild(new ParagraphProperties(new Justification
+                                        {
+                                            Val = tb.Alignments[c] == TableColumnAlignment.Center ? JustificationValues.Center : JustificationValues.Right
+                                        }));
+                                    }
                                     var cellText = c < row.Count ? row[c] : string.Empty;
                                     AppendInlines(cp, MarkdownParser.ParseInlines(cellText), "20");
                                     tr.AppendChild(new TableCell(cp));
@@ -224,19 +238,23 @@ public sealed class DocToDocxConverter : IDocumentConverter
             {
                 case TextInline t: text = t.Text; break;
                 case BoldInline b:
+                    if (b.Children is { Count: > 0 }) { AppendInlines(p, b.Children, fontSizeHalfPt, true, forceItalic); continue; }
                     if (!forceBold) rPr.AppendChild(new Bold());
                     text = b.Text;
                     break;
                 case ItalicInline it:
+                    if (it.Children is { Count: > 0 }) { AppendInlines(p, it.Children, fontSizeHalfPt, forceBold, true); continue; }
                     if (!forceItalic) rPr.AppendChild(new Italic());
                     text = it.Text;
                     break;
                 case BoldItalicInline bi:
+                    if (bi.Children is { Count: > 0 }) { AppendInlines(p, bi.Children, fontSizeHalfPt, true, true); continue; }
                     if (!forceBold) rPr.AppendChild(new Bold());
                     if (!forceItalic) rPr.AppendChild(new Italic());
                     text = bi.Text;
                     break;
                 case StrikethroughInline st:
+                    if (st.Children is { Count: > 0 }) { AppendInlines(p, st.Children, fontSizeHalfPt, forceBold, forceItalic); continue; }
                     rPr.AppendChild(new Strike());
                     text = st.Text;
                     break;

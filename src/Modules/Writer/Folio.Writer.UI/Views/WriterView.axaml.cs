@@ -95,15 +95,27 @@ public partial class WriterView : UserControl
         if (ViewModel is null)
             return;
 
-        // Isolate Author Studio: never run Document-mode shortcuts when in Author Studio!
+        // Isolate Author Studio: route Author Studio shortcuts (Find/Replace + Undo/Redo) without leaking Document shortcuts!
         if (ViewModel.IsAuthorStudioMode)
         {
             if (!e.KeyModifiers.HasFlag(KeyModifiers.Alt) &&
-                (e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Meta)) &&
-                e.Key is Key.F or Key.H)
+                (e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Meta)))
             {
-                ViewModel.AuthorStudio?.OpenManuscriptFind();
-                e.Handled = true;
+                if (e.Key is Key.F or Key.H)
+                {
+                    ViewModel.AuthorStudio?.OpenManuscriptFind();
+                    e.Handled = true;
+                }
+                else if (e.Key == Key.Z && TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is not TextBox)
+                {
+                    ViewModel.AuthorStudio?.Undo();
+                    e.Handled = true;
+                }
+                else if (e.Key == Key.Y && TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is not TextBox)
+                {
+                    ViewModel.AuthorStudio?.Redo();
+                    e.Handled = true;
+                }
             }
             return;
         }
@@ -293,6 +305,16 @@ public partial class WriterView : UserControl
     private void OnRulerMarginCommitted(object? sender, double marginPoints)
     {
         ViewModel?.ApplyCustomMarginPoints(marginPoints);
+    }
+
+    private void OnRulerFirstLineIndentCommitted(object? sender, double indentPoints)
+    {
+        ViewModel?.ApplyFirstLineIndentPoints(indentPoints);
+    }
+
+    private void OnRulerTabStopsCommitted(object? sender, IReadOnlyList<double> tabStopsPt)
+    {
+        ViewModel?.ApplyTabStopsPoints(tabStopsPt);
     }
 
     private void OnAcceptSpellSuggestionClicked(object? sender, RoutedEventArgs e)

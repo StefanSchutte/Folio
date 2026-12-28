@@ -8,7 +8,10 @@ namespace Folio.Sheets.UI.Controls;
 public enum SheetChartKind
 {
     Bar,
+    StackedBar,
     Line,
+    Area,
+    Scatter,
     Pie
 }
 
@@ -113,8 +116,10 @@ public sealed class SheetChartControl : Control
 
         var allVals = data.Series.SelectMany(s => s.Values).ToList();
         if (allVals.Count == 0) return;
-        var maxVal = Math.Max(1.0, allVals.Max());
-        var minVal = Math.Min(0.0, allVals.Min());
+        var maxVal = ChartKind == SheetChartKind.StackedBar
+            ? Math.Max(1.0, Enumerable.Range(0, data.Labels.Count).Max(i => data.Series.Sum(s => i < s.Values.Count ? Math.Max(0, s.Values[i]) : 0)))
+            : Math.Max(1.0, allVals.Max());
+        var minVal = ChartKind == SheetChartKind.StackedBar ? 0.0 : Math.Min(0.0, allVals.Min());
         var span = Math.Max(1e-6, maxVal - minVal);
 
         // 4 horizontal gridlines
@@ -131,7 +136,25 @@ public sealed class SheetChartControl : Control
         var count = data.Labels.Count;
         var groupW = plot.Width / count;
 
-        if (ChartKind == SheetChartKind.Bar)
+        if (ChartKind == SheetChartKind.StackedBar)
+        {
+            var barW = Math.Max(6, groupW - 14);
+            for (var i = 0; i < count; i++)
+            {
+                var gx = plot.X + i * groupW + (groupW - barW) / 2;
+                double acc = 0;
+                for (var s = 0; s < data.Series.Count; s++)
+                {
+                    var val = i < data.Series[s].Values.Count ? Math.Max(0, data.Series[s].Values[i]) : 0;
+                    var yBot = plot.Bottom - ((acc - minVal) / span) * plot.Height;
+                    acc += val;
+                    var yTop = plot.Bottom - ((acc - minVal) / span) * plot.Height;
+                    var bh = Math.Max(1, yBot - yTop);
+                    ctx.DrawRectangle(new SolidColorBrush(data.Series[s].Color), null, new Rect(gx, yTop, barW, bh), 1, 1);
+                }
+            }
+        }
+        else if (ChartKind == SheetChartKind.Bar)
         {
             var sCount = data.Series.Count;
             var barGap = 2.0;
@@ -149,6 +172,52 @@ public sealed class SheetChartControl : Control
                     var top = Math.Min(zeroY, vy);
                     var bh = Math.Max(1.5, Math.Abs(vy - zeroY));
                     ctx.DrawRectangle(new SolidColorBrush(data.Series[s].Color), null, new Rect(gx + s * (barW + barGap), top, barW, bh), 2, 2);
+                }
+            }
+        }
+        else if (ChartKind == SheetChartKind.Area)
+        {
+            var zeroY = plot.Bottom - ((0 - minVal) / span) * plot.Height;
+            foreach (var series in data.Series)
+            {
+                if (series.Values.Count < 2) continue;
+                var areaGeo = new StreamGeometry();
+                var pen = new Pen(new SolidColorBrush(series.Color), 2.0, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round);
+                using (var gc = areaGeo.Open())
+                {
+                    var firstX = plot.X + groupW / 2;
+                    gc.BeginFigure(new Point(firstX, zeroY), true);
+                    for (var i = 0; i < series.Values.Count; i++)
+                    {
+                        var px = plot.X + i * groupW + groupW / 2;
+                        var py = plot.Bottom - ((series.Values[i] - minVal) / span) * plot.Height;
+                        gc.LineTo(new Point(px, py));
+                    }
+                    var lastX = plot.X + (series.Values.Count - 1) * groupW + groupW / 2;
+                    gc.LineTo(new Point(lastX, zeroY));
+                    gc.EndFigure(true);
+                }
+                ctx.DrawGeometry(new SolidColorBrush(Color.FromArgb(65, series.Color.R, series.Color.G, series.Color.B)), null, areaGeo);
+                Point? prev = null;
+                for (var i = 0; i < series.Values.Count; i++)
+                {
+                    var pt = new Point(plot.X + i * groupW + groupW / 2, plot.Bottom - ((series.Values[i] - minVal) / span) * plot.Height);
+                    if (prev is { } p) ctx.DrawLine(pen, p, pt);
+                    prev = pt;
+                }
+            }
+        }
+        else if (ChartKind == SheetChartKind.Scatter)
+        {
+            foreach (var series in data.Series)
+            {
+                var fill = new SolidColorBrush(series.Color);
+                var outline = new Pen(Brushes.White, 1.0);
+                for (var i = 0; i < series.Values.Count; i++)
+                {
+                    var px = plot.X + i * groupW + groupW / 2;
+                    var py = plot.Bottom - ((series.Values[i] - minVal) / span) * plot.Height;
+                    ctx.DrawEllipse(fill, outline, new Point(px, py), 4.5, 4.5);
                 }
             }
         }

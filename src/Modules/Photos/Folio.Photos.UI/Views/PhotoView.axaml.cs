@@ -21,6 +21,10 @@ public partial class PhotoView : UserControl
         Canvas.ZoomChangedByUser += (_, z) => ViewModel?.UpdateZoomFromCanvas(z);
         Canvas.MarkupDrawn += (_, m) => ViewModel?.OnMarkupDrawn(m.Kind, m.X1, m.Y1, m.X2, m.Y2);
         Canvas.MarkupSelected += (_, id) => { if (ViewModel is not null) ViewModel.SelectedMarkupId = id; };
+        Canvas.SpotHealDrawn += (_, h) => ViewModel?.OnSpotHealDrawn(h.TargetX, h.TargetY, h.SourceX, h.SourceY);
+        Canvas.RadialMaskDrawn += (_, r) => ViewModel?.OnRadialMaskDrawn(r.Cx, r.Cy, r.Rx, r.Ry);
+        ToneCurveEditor.DragStarted += (_, _) => ViewModel?.BeginSliderDrag();
+        ToneCurveEditor.DragCompleted += (_, _) => ViewModel?.EndSliderDrag();
         AddHandler(PointerPressedEvent, OnAnyPointerPressed, RoutingStrategies.Tunnel);
         AddHandler(PointerReleasedEvent, OnAnyPointerReleased, RoutingStrategies.Tunnel);
     }

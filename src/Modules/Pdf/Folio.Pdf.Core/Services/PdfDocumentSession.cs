@@ -69,6 +69,7 @@ public sealed class PdfDocumentSession : IDocumentSession
             return Task.FromResult(new RenderedPage(w, h, stride, pixels));
         }
         var sourcePath = page.SourceFilePath ?? Model.FilePath;
+        var pwd = string.Equals(sourcePath, Model.FilePath, StringComparison.OrdinalIgnoreCase) ? Model.OpenPassword : null;
         return _renderScheduler.RenderAsync(
             Model.DocumentId,
             sourcePath,
@@ -76,8 +77,74 @@ public sealed class PdfDocumentSession : IDocumentSession
             dpi,
             page.RotationDegrees,
             priority,
+            pwd,
             cancellationToken);
     }
+
+    public bool IsLocked => Model.IsLocked;
+
+    public async Task<bool> UnlockAsync(string password, CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        try
+        {
+            var reloaded = await _loader.LoadAsync(Model.FilePath, password, cancellationToken);
+            if (reloaded.IsLocked) return false;
+            Model.IsLocked = false;
+            Model.OpenPassword = password;
+            Model.Metadata = reloaded.Metadata;
+            Model.Bookmarks.Clear();
+            Model.Bookmarks.AddRange(reloaded.Bookmarks);
+            Model.FormFields.Clear();
+            Model.FormFields.AddRange(reloaded.FormFields);
+            Model.Pages.Clear();
+            Model.Pages.AddRange(reloaded.Pages);
+            _renderScheduler.EvictDocument(Model.DocumentId);
+            PagesChanged?.Invoke(this, EventArgs.Empty);
+            StateChanged?.Invoke(this, EventArgs.Empty);
+            return true;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    public void AddStickyNoteReply(string pageId, string noteId, string replyText)
+    {
+        if (string.IsNullOrWhiteSpace(replyText)) return;
+        var page = Model.Pages.FirstOrDefault(p => p.Id == pageId);
+        if (page is null) return;
+        var idx = page.Annotations.FindIndex(a => a is StickyNoteAnnotation && string.Equals(a.Id, noteId, StringComparison.Ordinal));
+        if (idx < 0) return;
+        var orig = (StickyNoteAnnotation)page.Annotations[idx];
+        var nextReplies = (orig.Replies ?? []).ToList();
+        nextReplies.Add(new StickyNoteReply(Guid.NewGuid().ToString("N")[..8], Environment.UserName, DateTimeOffset.UtcNow, replyText.Trim()));
+        var updated = orig with { Replies = nextReplies };
+        page.Annotations[idx] = updated;
+        _mutationVersion++;
+        AnnotationsChanged?.Invoke(this, pageId);
+        StateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void ToggleStickyNoteResolved(string pageId, string noteId)
+    {
+        var page = Model.Pages.FirstOrDefault(p => p.Id == pageId);
+        if (page is null) return;
+        var idx = page.Annotations.FindIndex(a => a is StickyNoteAnnotation && string.Equals(a.Id, noteId, StringComparison.Ordinal));
+        if (idx < 0) return;
+        var orig = (StickyNoteAnnotation)page.Annotations[idx];
+        page.Annotations[idx] = orig with { IsResolved = !orig.IsResolved };
+        _mutationVersion++;
+        AnnotationsChanged?.Invoke(this, pageId);
+        StateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public Task<PdfCompressionResult> CompressToAsync(string destinationPath, PdfCompressionPreset preset, CancellationToken cancellationToken = default)
+        => PdfProTools.CompressPdfAsync(Model.FilePath, destinationPath, preset, Model.OpenPassword, cancellationToken);
+
+    public Task<OcrDocumentResult> RunOfflineOcrAsync(string destinationPath, int dpi = 160, CancellationToken cancellationToken = default)
+        => PdfOfflineOcrEngine.MakeSearchablePdfAsync(Model, _renderScheduler, destinationPath, dpi, cancellationToken);
 
     public void RotatePage(int logicalPageIndex, int deltaDegrees)
     {
@@ -537,28 +604,12 @@ public sealed class PdfDocumentSession : IDocumentSession
             concreteSearch.InvalidateFile(fullDest);
         }
 
-        if (!string.IsNullOrEmpty(Model.UserPassword))
-        {
-            Model.FilePath = fullDest;
-            Model.Watermark = null;
-            Model.Bates = null;
-            Model.HeaderFooter = null;
-            Model.AddPageNumbers = false;
-            Model.UserPassword = null;
-            Model.OwnerPassword = null;
-            foreach (var p in Model.Pages)
-                p.Annotations.Clear();
-            CommandHistory.Clear();
-            _mutationVersion = 0;
-            _cleanMutationVersion = 0;
-            PagesChanged?.Invoke(this, EventArgs.Empty);
-            StateChanged?.Invoke(this, EventArgs.Empty);
-            return;
-        }
-
-        var reloaded = await _loader.LoadAsync(fullDest, cancellationToken);
+        var savedPassword = !string.IsNullOrEmpty(Model.UserPassword) ? Model.UserPassword : Model.OpenPassword;
+        var reloaded = await _loader.LoadAsync(fullDest, savedPassword, cancellationToken);
         Model.FilePath = reloaded.FilePath;
         Model.Metadata = reloaded.Metadata;
+        Model.OpenPassword = savedPassword;
+        Model.IsLocked = reloaded.IsLocked;
         Model.Watermark = null;
         Model.Bates = null;
         Model.HeaderFooter = null;

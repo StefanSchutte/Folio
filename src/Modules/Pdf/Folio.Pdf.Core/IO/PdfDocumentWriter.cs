@@ -4,6 +4,7 @@ using Folio.Pdf.Core.Rendering;
 using PdfSharp.Drawing;
 using PdfSharp.Pdf;
 using PdfSharp.Pdf.AcroForms;
+using PdfSharp.Pdf.Advanced;
 using PdfSharp.Pdf.IO;
 using SkiaSharp;
 
@@ -277,7 +278,9 @@ public sealed class PdfDocumentWriter(IPdfRenderScheduler renderScheduler) : IPd
 
             if (canModifyInPlaceForForms)
             {
-                using (var modDoc = PdfReader.Open(model.FilePath, PdfDocumentOpenMode.Modify))
+                using (var modDoc = string.IsNullOrEmpty(model.OpenPassword)
+                    ? PdfReader.Open(model.FilePath, PdfDocumentOpenMode.Modify)
+                    : PdfReader.Open(model.FilePath, model.OpenPassword, PdfDocumentOpenMode.Modify))
                 {
                     modDoc.Options.FlateEncodeMode = PdfFlateEncodeMode.BestCompression;
                     modDoc.Info.Title = model.Metadata.Title ?? string.Empty;
@@ -298,6 +301,10 @@ public sealed class PdfDocumentWriter(IPdfRenderScheduler renderScheduler) : IPd
                                 tf.Value = new PdfString(f.Value ?? string.Empty);
                             else if (target is PdfCheckBoxField cb)
                                 cb.Checked = f.IsChecked;
+                            else if (target is PdfComboBoxField cmb)
+                                cmb.Value = new PdfString(f.Value ?? string.Empty);
+                            else if (target is PdfRadioButtonField rb && !string.IsNullOrEmpty(f.Value))
+                                rb.Value = new PdfName("/" + f.Value.TrimStart('/'));
                         }
                     }
 
@@ -314,6 +321,7 @@ public sealed class PdfDocumentWriter(IPdfRenderScheduler renderScheduler) : IPd
                         var batesLabel = FormatBatesLabel(model.Bates, i);
                         if (model.Watermark is not null || pageInfo.Annotations.Count > 0 || pageLabel is not null || batesLabel is not null || model.HeaderFooter is { IsEmpty: false })
                             DrawOverlays(outPage, pageInfo, model.Watermark, pageLabel, batesLabel, model.HeaderFooter, i + 1, pages.Count, model.Metadata.Title, includeRedactions: false, pageRotation: outPage.Rotate);
+                        WriteStandardAnnots(modDoc, outPage, pageInfo);
                     }
 
                     WriteBookmarks(modDoc, model.Bookmarks);
@@ -350,18 +358,23 @@ public sealed class PdfDocumentWriter(IPdfRenderScheduler renderScheduler) : IPd
                         outPage.Height = XUnit.FromPoint(pageInfo.EffectiveHeightPoints);
                         ApplyCropBox(outPage, pageInfo.CropBox);
                         DrawOverlays(outPage, pageInfo, model.Watermark, pageLabel, batesLabel, model.HeaderFooter, pageIdx + 1, pages.Count, model.Metadata.Title, includeRedactions: false, pageRotation: 0);
+                        WriteStandardAnnots(output, outPage, pageInfo);
                     }
                     else if (pageInfo.HasRedactions)
                     {
-                        var outPage = BuildRedactedPage(output, sourcePath, pageInfo, redactionDpi, disposables);
+                        var outPage = BuildRedactedPage(output, sourcePath, pageInfo, redactionDpi, disposables, model.OpenPassword);
                         ApplyCropBox(outPage, pageInfo.CropBox);
                         DrawOverlays(outPage, pageInfo, model.Watermark, pageLabel, batesLabel, model.HeaderFooter, pageIdx + 1, pages.Count, model.Metadata.Title, includeRedactions: false, pageRotation: 0);
+                        WriteStandardAnnots(output, outPage, pageInfo);
                     }
                     else
                     {
                         if (!importedDocs.TryGetValue(sourcePath, out var srcDoc))
                         {
-                            srcDoc = PdfReader.Open(sourcePath, PdfDocumentOpenMode.Import);
+                            var pwd = pathComparer.Equals(sourcePath, model.FilePath) ? model.OpenPassword : null;
+                            srcDoc = string.IsNullOrEmpty(pwd)
+                                ? PdfReader.Open(sourcePath, PdfDocumentOpenMode.Import)
+                                : PdfReader.Open(sourcePath, pwd, PdfDocumentOpenMode.Import);
                             importedDocs[sourcePath] = srcDoc;
                         }
 
@@ -376,6 +389,7 @@ public sealed class PdfDocumentWriter(IPdfRenderScheduler renderScheduler) : IPd
                         {
                             DrawOverlays(outPage, pageInfo, model.Watermark, pageLabel, batesLabel, model.HeaderFooter, pageIdx + 1, pages.Count, model.Metadata.Title, includeRedactions: false, pageRotation: outPage.Rotate);
                         }
+                        WriteStandardAnnots(output, outPage, pageInfo);
                     }
                 }
 
@@ -436,12 +450,195 @@ public sealed class PdfDocumentWriter(IPdfRenderScheduler renderScheduler) : IPd
         }
     }
 
+    private static void WriteStandardAnnots(PdfDocument doc, PdfPage outPage, PdfPageInfo pageInfo)
+    {
+        if (pageInfo.Annotations.Count == 0) return;
+
+        var pw = Math.Max(1.0, outPage.Width.Point);
+        var ph = Math.Max(1.0, outPage.Height.Point);
+        var annots = outPage.Elements.GetArray("/Annots");
+        if (annots is null)
+        {
+            annots = new PdfArray(doc);
+            outPage.Elements["/Annots"] = annots;
+        }
+        else
+        {
+            // Remove previous non-widget/non-link standard markup annots so round-trip edits don't duplicate
+            for (var i = annots.Elements.Count - 1; i >= 0; i--)
+            {
+                var d = annots.Elements[i] is PdfReference r ? r.Value as PdfDictionary : annots.Elements[i] as PdfDictionary;
+                var st = d?.Elements.GetName("/Subtype");
+                if (st is "/Highlight" or "/Square" or "/Circle" or "/FreeText" or "/Ink" or "/Text")
+                    annots.Elements.RemoveAt(i);
+            }
+        }
+
+        PdfArray MakeRect(NormalizedRect nr)
+        {
+            var x1 = nr.X * pw;
+            var x2 = nr.Right * pw;
+            var y2 = ph - nr.Y * ph;
+            var y1 = ph - nr.Bottom * ph;
+            var arr = new PdfArray(doc);
+            arr.Elements.Add(new PdfReal(x1));
+            arr.Elements.Add(new PdfReal(Math.Min(y1, y2)));
+            arr.Elements.Add(new PdfReal(x2));
+            arr.Elements.Add(new PdfReal(Math.Max(y1, y2)));
+            return arr;
+        }
+
+        PdfArray MakeRgb(string hex)
+        {
+            var c = SKColor.TryParse(hex, out var parsed) ? parsed : new SKColor(250, 204, 21);
+            var arr = new PdfArray(doc);
+            arr.Elements.Add(new PdfReal(c.Red / 255.0));
+            arr.Elements.Add(new PdfReal(c.Green / 255.0));
+            arr.Elements.Add(new PdfReal(c.Blue / 255.0));
+            return arr;
+        }
+
+        foreach (var ann in pageInfo.Annotations)
+        {
+            switch (ann)
+            {
+                case HighlightAnnotation hl:
+                {
+                    var d = new PdfDictionary(doc);
+                    d.Elements["/Type"] = new PdfName("/Annot");
+                    d.Elements["/Subtype"] = new PdfName("/Highlight");
+                    d.Elements["/NM"] = new PdfString(hl.Id);
+                    d.Elements["/Rect"] = MakeRect(hl.Rect);
+                    d.Elements["/C"] = MakeRgb(hl.ColorHex);
+                    d.Elements["/F"] = new PdfInteger(4);
+                    var x1 = hl.Rect.X * pw; var x2 = hl.Rect.Right * pw;
+                    var yTop = ph - hl.Rect.Y * ph; var yBot = ph - hl.Rect.Bottom * ph;
+                    var qp = new PdfArray(doc);
+                    qp.Elements.Add(new PdfReal(x1)); qp.Elements.Add(new PdfReal(yTop));
+                    qp.Elements.Add(new PdfReal(x2)); qp.Elements.Add(new PdfReal(yTop));
+                    qp.Elements.Add(new PdfReal(x1)); qp.Elements.Add(new PdfReal(yBot));
+                    qp.Elements.Add(new PdfReal(x2)); qp.Elements.Add(new PdfReal(yBot));
+                    d.Elements["/QuadPoints"] = qp;
+                    doc.Internals.AddObject(d);
+                    annots.Elements.Add(d.Reference!);
+                    break;
+                }
+                case RectAnnotation rc:
+                {
+                    var d = new PdfDictionary(doc);
+                    d.Elements["/Type"] = new PdfName("/Annot");
+                    d.Elements["/Subtype"] = new PdfName("/Square");
+                    d.Elements["/NM"] = new PdfString(rc.Id);
+                    d.Elements["/Rect"] = MakeRect(rc.Rect);
+                    d.Elements["/C"] = MakeRgb(rc.StrokeHex);
+                    d.Elements["/F"] = new PdfInteger(4);
+                    doc.Internals.AddObject(d);
+                    annots.Elements.Add(d.Reference!);
+                    break;
+                }
+                case EllipseAnnotation el:
+                {
+                    var d = new PdfDictionary(doc);
+                    d.Elements["/Type"] = new PdfName("/Annot");
+                    d.Elements["/Subtype"] = new PdfName("/Circle");
+                    d.Elements["/NM"] = new PdfString(el.Id);
+                    d.Elements["/Rect"] = MakeRect(el.Rect);
+                    d.Elements["/C"] = MakeRgb(el.StrokeHex);
+                    d.Elements["/F"] = new PdfInteger(4);
+                    doc.Internals.AddObject(d);
+                    annots.Elements.Add(d.Reference!);
+                    break;
+                }
+                case TextAnnotation txt:
+                {
+                    var d = new PdfDictionary(doc);
+                    d.Elements["/Type"] = new PdfName("/Annot");
+                    d.Elements["/Subtype"] = new PdfName("/FreeText");
+                    d.Elements["/NM"] = new PdfString(txt.Id);
+                    d.Elements["/Rect"] = MakeRect(new NormalizedRect(txt.X, txt.Y, 0.35, 0.05));
+                    d.Elements["/Contents"] = new PdfString(txt.Text);
+                    d.Elements["/C"] = MakeRgb(txt.ColorHex);
+                    d.Elements["/DA"] = new PdfString(string.Create(CultureInfo.InvariantCulture, $"/Helv {txt.FontSize:0.#} Tf 0 g"));
+                    d.Elements["/F"] = new PdfInteger(4);
+                    doc.Internals.AddObject(d);
+                    annots.Elements.Add(d.Reference!);
+                    break;
+                }
+                case InkAnnotation ink when ink.Points.Count >= 2:
+                {
+                    var d = new PdfDictionary(doc);
+                    d.Elements["/Type"] = new PdfName("/Annot");
+                    d.Elements["/Subtype"] = new PdfName("/Ink");
+                    d.Elements["/NM"] = new PdfString(ink.Id);
+                    var minX = ink.Points.Min(p => p.X); var minY = ink.Points.Min(p => p.Y);
+                    var maxX = ink.Points.Max(p => p.X); var maxY = ink.Points.Max(p => p.Y);
+                    d.Elements["/Rect"] = MakeRect(new NormalizedRect(minX, minY, Math.Max(0.01, maxX - minX), Math.Max(0.01, maxY - minY)));
+                    d.Elements["/C"] = MakeRgb(ink.StrokeHex);
+                    var strokeArr = new PdfArray(doc);
+                    foreach (var pt in ink.Points)
+                    {
+                        strokeArr.Elements.Add(new PdfReal(pt.X * pw));
+                        strokeArr.Elements.Add(new PdfReal(ph - pt.Y * ph));
+                    }
+                    var inkList = new PdfArray(doc);
+                    inkList.Elements.Add(strokeArr);
+                    d.Elements["/InkList"] = inkList;
+                    d.Elements["/F"] = new PdfInteger(4);
+                    doc.Internals.AddObject(d);
+                    annots.Elements.Add(d.Reference!);
+                    break;
+                }
+                case StickyNoteAnnotation note:
+                {
+                    var noteRect = MakeRect(new NormalizedRect(note.X, note.Y, 0.035, 0.035));
+                    var d = new PdfDictionary(doc);
+                    d.Elements["/Type"] = new PdfName("/Annot");
+                    d.Elements["/Subtype"] = new PdfName("/Text");
+                    d.Elements["/NM"] = new PdfString(note.Id);
+                    d.Elements["/Name"] = new PdfName("/Comment");
+                    d.Elements["/Rect"] = noteRect;
+                    d.Elements["/C"] = MakeRgb(note.ColorHex);
+                    d.Elements["/T"] = new PdfString(note.Author);
+                    d.Elements["/Contents"] = new PdfString(note.Text);
+                    if (note.IsResolved)
+                    {
+                        d.Elements["/StateModel"] = new PdfString("Review");
+                        d.Elements["/State"] = new PdfString("Completed");
+                    }
+                    d.Elements["/F"] = new PdfInteger(4);
+                    doc.Internals.AddObject(d);
+                    annots.Elements.Add(d.Reference!);
+
+                    if (note.Replies is { Count: > 0 })
+                    {
+                        foreach (var rep in note.Replies)
+                        {
+                            var rd = new PdfDictionary(doc);
+                            rd.Elements["/Type"] = new PdfName("/Annot");
+                            rd.Elements["/Subtype"] = new PdfName("/Text");
+                            rd.Elements["/NM"] = new PdfString(rep.Id);
+                            rd.Elements["/Rect"] = MakeRect(new NormalizedRect(note.X, note.Y, 0.035, 0.035));
+                            rd.Elements["/T"] = new PdfString(rep.Author);
+                            rd.Elements["/Contents"] = new PdfString(rep.Text);
+                            rd.Elements["/IRT"] = d.Reference!;
+                            rd.Elements["/RT"] = new PdfName("/R");
+                            doc.Internals.AddObject(rd);
+                            annots.Elements.Add(rd.Reference!);
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+    }
+
     private PdfPage BuildRedactedPage(
         PdfDocument output,
         string sourcePath,
         PdfPageInfo pageInfo,
         int dpi,
-        List<IDisposable> disposables)
+        List<IDisposable> disposables,
+        string? openPassword = null)
     {
         // Route through IPdfRenderScheduler so non-thread-safe PDFium is never called concurrently,
         // then immediately evict the temporary high-DPI bitmap so it doesn't pollute the viewer cache.
@@ -455,7 +652,8 @@ public sealed class PdfDocumentWriter(IPdfRenderScheduler renderScheduler) : IPd
                 pageInfo.SourcePageIndex,
                 dpi,
                 pageInfo.RotationDegrees,
-                RenderPriority.VisibleViewport).GetAwaiter().GetResult();
+                RenderPriority.VisibleViewport,
+                openPassword).GetAwaiter().GetResult();
         }
         finally
         {

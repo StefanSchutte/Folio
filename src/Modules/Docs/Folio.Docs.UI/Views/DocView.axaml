@@ -255,22 +255,32 @@
                            MinWidth="24"
                            Foreground="{DynamicResource FolioTextMuted}" />
               </Border>
-              <TextBox x:Name="EditorBox"
-                       Grid.Column="1"
-                       Text="{Binding Content}"
-                       AcceptsReturn="True"
-                       AcceptsTab="True"
-                       TextWrapping="Wrap"
-                       FontFamily="Cascadia Code, Consolas, Menlo, DejaVu Sans Mono, monospace"
-                       FontSize="13"
-                       LineHeight="22"
-                       Padding="20,22"
-                       BorderThickness="0"
-                       CornerRadius="0"
-                       Background="{DynamicResource FolioWindowBg}"
-                       Foreground="{DynamicResource FolioTextPrimary}"
-                       ScrollViewer.VerticalScrollBarVisibility="Disabled"
-                       ScrollViewer.HorizontalScrollBarVisibility="Disabled" />
+              <Panel Grid.Column="1" Background="{DynamicResource FolioWindowBg}">
+                <docControls:MarkdownEditorHighlightControl x:Name="EditorHighlightLayer"
+                                                            SourceText="{Binding Content}"
+                                                            FontFamily="Cascadia Code, Consolas, Menlo, DejaVu Sans Mono, monospace"
+                                                            FontSize="13"
+                                                            LineHeight="22"
+                                                            Padding="20,22" />
+                <TextBox x:Name="EditorBox"
+                         Text="{Binding Content}"
+                         AcceptsReturn="True"
+                         AcceptsTab="True"
+                         TextWrapping="Wrap"
+                         FontFamily="Cascadia Code, Consolas, Menlo, DejaVu Sans Mono, monospace"
+                         FontSize="13"
+                         LineHeight="22"
+                         Padding="20,22"
+                         BorderThickness="0"
+                         CornerRadius="0"
+                         Background="Transparent"
+                         Foreground="Transparent"
+                         CaretBrush="{DynamicResource FolioAccentBrush}"
+                         SelectionBrush="#554F8CFF"
+                         SelectionForegroundBrush="Transparent"
+                         ScrollViewer.VerticalScrollBarVisibility="Disabled"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled" />
+              </Panel>
             </Grid>
           </ScrollViewer>
         </Grid>

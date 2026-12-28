@@ -103,17 +103,37 @@ public static class DesignSerializer
         sb.AppendLine("  <defs>");
         sb.AppendLine("    <filter id=\"folioShadow\" x=\"-20%\" y=\"-20%\" width=\"140%\" height=\"150%\"><feDropShadow dx=\"0\" dy=\"6\" stdDeviation=\"6\" flood-color=\"#000000\" flood-opacity=\"0.32\"/></filter>");
 
+        foreach (var n in page.Nodes.Where(x => x.IsVisible && x.HasShadow && !x.IsConnector))
+        {
+            var std = Math.Max(0.5, n.ShadowBlur / 2.0);
+            sb.AppendLine(inv, $"    <filter id=\"sh_{n.Id}\" x=\"-30%\" y=\"-30%\" width=\"160%\" height=\"160%\"><feDropShadow dx=\"{n.ShadowOffsetX:0.##}\" dy=\"{n.ShadowOffsetY:0.##}\" stdDeviation=\"{std:0.##}\" flood-color=\"{Esc(n.ShadowColorHex)}\"/></filter>");
+        }
+        foreach (var f in page.Nodes.Where(x => x.IsVisible && x.IsFrame && x.ClipContent))
+        {
+            sb.AppendLine(inv, $"    <clipPath id=\"clip_{f.Id}\"><rect x=\"{f.X:0.##}\" y=\"{f.Y:0.##}\" width=\"{f.Width:0.##}\" height=\"{f.Height:0.##}\" rx=\"{f.CornerRadius:0.##}\" ry=\"{f.CornerRadius:0.##}\" /></clipPath>");
+        }
+
         foreach (var n in page.Nodes.Where(x => x.IsVisible && !string.IsNullOrWhiteSpace(x.GradientEndHex)))
         {
-            var rad = n.GradientAngle * Math.PI / 180.0;
-            var x1 = Math.Round(50 - Math.Cos(rad) * 50, 1);
-            var y1 = Math.Round(50 - Math.Sin(rad) * 50, 1);
-            var x2 = Math.Round(50 + Math.Cos(rad) * 50, 1);
-            var y2 = Math.Round(50 + Math.Sin(rad) * 50, 1);
-            sb.AppendLine(inv, $"    <linearGradient id=\"grad_{n.Id}\" x1=\"{x1:0.#}%\" y1=\"{y1:0.#}%\" x2=\"{x2:0.#}%\" y2=\"{y2:0.#}%\">");
-            sb.AppendLine(inv, $"      <stop offset=\"0%\" stop-color=\"{Esc(n.FillHex)}\" />");
-            sb.AppendLine(inv, $"      <stop offset=\"100%\" stop-color=\"{Esc(n.GradientEndHex!)}\" />");
-            sb.AppendLine("    </linearGradient>");
+            if (n.GradientKind == DesignGradientKind.Radial)
+            {
+                sb.AppendLine(inv, $"    <radialGradient id=\"grad_{n.Id}\" cx=\"50%\" cy=\"50%\" r=\"50%\">");
+                sb.AppendLine(inv, $"      <stop offset=\"0%\" stop-color=\"{Esc(n.FillHex)}\" />");
+                sb.AppendLine(inv, $"      <stop offset=\"100%\" stop-color=\"{Esc(n.GradientEndHex!)}\" />");
+                sb.AppendLine("    </radialGradient>");
+            }
+            else
+            {
+                var rad = n.GradientAngle * Math.PI / 180.0;
+                var x1 = Math.Round(50 - Math.Cos(rad) * 50, 1);
+                var y1 = Math.Round(50 - Math.Sin(rad) * 50, 1);
+                var x2 = Math.Round(50 + Math.Cos(rad) * 50, 1);
+                var y2 = Math.Round(50 + Math.Sin(rad) * 50, 1);
+                sb.AppendLine(inv, $"    <linearGradient id=\"grad_{n.Id}\" x1=\"{x1:0.#}%\" y1=\"{y1:0.#}%\" x2=\"{x2:0.#}%\" y2=\"{y2:0.#}%\">");
+                sb.AppendLine(inv, $"      <stop offset=\"0%\" stop-color=\"{Esc(n.FillHex)}\" />");
+                sb.AppendLine(inv, $"      <stop offset=\"100%\" stop-color=\"{Esc(n.GradientEndHex!)}\" />");
+                sb.AppendLine("    </linearGradient>");
+            }
         }
         sb.AppendLine("  </defs>");
         if (!transparentBackground)
@@ -127,9 +147,13 @@ public static class DesignSerializer
             var transform = Math.Abs(node.Rotation) > 0.01
                 ? string.Format(inv, " transform=\"rotate({0:0.##} {1:0.##} {2:0.##})\"", node.Rotation, cx, cy)
                 : string.Empty;
-            var filter = node.HasShadow && !node.IsConnector ? " filter=\"url(#folioShadow)\"" : string.Empty;
+            var filter = node.HasShadow && !node.IsConnector ? $" filter=\"url(#sh_{node.Id})\"" : string.Empty;
+            var parentClipFrame = !string.IsNullOrEmpty(node.ParentId)
+                ? page.Nodes.FirstOrDefault(f => f.IsFrame && f.IsVisible && f.ClipContent && string.Equals(f.Id, node.ParentId, StringComparison.Ordinal))
+                : null;
+            var clipAttr = parentClipFrame is not null ? $" clip-path=\"url(#clip_{parentClipFrame.Id})\"" : string.Empty;
 
-            sb.AppendLine(inv, $"  <g id=\"{Esc(node.Id)}\" data-name=\"{Esc(node.Name)}\"{opacityAttr}{transform}{filter}>");
+            sb.AppendLine(inv, $"  <g id=\"{Esc(node.Id)}\" data-name=\"{Esc(node.Name)}\"{opacityAttr}{transform}{filter}{clipAttr}>");
 
             if (node.IsConnector)
             {
@@ -197,6 +221,36 @@ public static class DesignSerializer
                 var botY = n.Y + n.Height - ry;
                 sb.AppendLine(inv, $"    <path d=\"M {n.X:0.##} {topY:0.##} A {rx:0.##} {ry:0.##} 0 0 1 {n.X + n.Width:0.##} {topY:0.##} L {n.X + n.Width:0.##} {botY:0.##} A {rx:0.##} {ry:0.##} 0 0 1 {n.X:0.##} {botY:0.##} Z\" fill=\"{fill}\" stroke=\"{stroke}\" stroke-width=\"{n.StrokeWidth:0.##}\"{dash} />");
                 sb.AppendLine(inv, $"    <ellipse cx=\"{cx:0.##}\" cy=\"{topY:0.##}\" rx=\"{rx:0.##}\" ry=\"{ry:0.##}\" fill=\"{fill}\" stroke=\"{stroke}\" stroke-width=\"{n.StrokeWidth:0.##}\" />");
+                break;
+            }
+            case DesignNodeKind.Path when n.BezierAnchors.Count >= 2:
+            {
+                var d = new StringBuilder();
+                var a0 = n.BezierAnchors[0];
+                d.AppendFormat(inv, "M {0:0.##} {1:0.##}", n.X + a0.X, n.Y + a0.Y);
+                for (var i = 1; i < n.BezierAnchors.Count; i++)
+                {
+                    var prev = n.BezierAnchors[i - 1];
+                    var cur = n.BezierAnchors[i];
+                    if (DesignVectorEngine.IsStraightSegment(prev, cur))
+                        d.AppendFormat(inv, " L {0:0.##} {1:0.##}", n.X + cur.X, n.Y + cur.Y);
+                    else
+                        d.AppendFormat(inv, " C {0:0.##} {1:0.##}, {2:0.##} {3:0.##}, {4:0.##} {5:0.##}",
+                            n.X + prev.X + prev.OutDx, n.Y + prev.Y + prev.OutDy,
+                            n.X + cur.X + cur.InDx, n.Y + cur.Y + cur.InDy,
+                            n.X + cur.X, n.Y + cur.Y);
+                }
+                if (n.IsClosedPath)
+                {
+                    var last = n.BezierAnchors[^1];
+                    if (!DesignVectorEngine.IsStraightSegment(last, a0))
+                        d.AppendFormat(inv, " C {0:0.##} {1:0.##}, {2:0.##} {3:0.##}, {4:0.##} {5:0.##}",
+                            n.X + last.X + last.OutDx, n.Y + last.Y + last.OutDy,
+                            n.X + a0.X + a0.InDx, n.Y + a0.Y + a0.InDy,
+                            n.X + a0.X, n.Y + a0.Y);
+                    d.Append(" Z");
+                }
+                sb.AppendLine(inv, $"    <path d=\"{d}\" fill=\"{(n.IsClosedPath ? fill : "none")}\" stroke=\"{stroke}\" stroke-width=\"{Math.Max(1.5, n.StrokeWidth):0.##}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"{dash} />");
                 break;
             }
             case DesignNodeKind.Path when n.Points.Count >= 2:
@@ -460,6 +514,13 @@ public static class DesignSerializer
     private static void DrawNodeSkia(SKCanvas canvas, DesignPage page, DesignNode n)
     {
         canvas.Save();
+        if (!string.IsNullOrEmpty(n.ParentId) &&
+            page.Nodes.FirstOrDefault(f => f.IsFrame && f.IsVisible && f.ClipContent && string.Equals(f.Id, n.ParentId, StringComparison.Ordinal)) is { } clipFrame)
+        {
+            var clipRect = new SKRect((float)clipFrame.X, (float)clipFrame.Y, (float)(clipFrame.X + clipFrame.Width), (float)(clipFrame.Y + clipFrame.Height));
+            canvas.ClipRoundRect(new SKRoundRect(clipRect, (float)clipFrame.CornerRadius), SKClipOperation.Intersect, true);
+        }
+
         if (Math.Abs(n.Rotation) > 0.01 && !n.IsConnector)
         {
             canvas.RotateDegrees((float)n.Rotation, (float)(n.X + n.Width / 2.0), (float)(n.Y + n.Height / 2.0));
@@ -528,14 +589,26 @@ public static class DesignSerializer
             if (!string.IsNullOrWhiteSpace(n.GradientEndHex))
             {
                 var c2 = ParseSkColor(n.GradientEndHex, c1).WithAlpha(alpha);
-                var rad = n.GradientAngle * Math.PI / 180.0;
-                var dx = (float)(Math.Cos(rad) * rect.Width * 0.5);
-                var dy = (float)(Math.Sin(rad) * rect.Height * 0.5);
-                fillPaint.Shader = SKShader.CreateLinearGradient(
-                    new SKPoint(rect.MidX - dx, rect.MidY - dy),
-                    new SKPoint(rect.MidX + dx, rect.MidY + dy),
-                    [c1, c2],
-                    SKShaderTileMode.Clamp);
+                if (n.GradientKind == DesignGradientKind.Radial)
+                {
+                    var radius = Math.Max(1f, Math.Max(rect.Width, rect.Height) * 0.5f);
+                    fillPaint.Shader = SKShader.CreateRadialGradient(
+                        new SKPoint(rect.MidX, rect.MidY),
+                        radius,
+                        [c1, c2],
+                        SKShaderTileMode.Clamp);
+                }
+                else
+                {
+                    var rad = n.GradientAngle * Math.PI / 180.0;
+                    var dx = (float)(Math.Cos(rad) * rect.Width * 0.5);
+                    var dy = (float)(Math.Sin(rad) * rect.Height * 0.5);
+                    fillPaint.Shader = SKShader.CreateLinearGradient(
+                        new SKPoint(rect.MidX - dx, rect.MidY - dy),
+                        new SKPoint(rect.MidX + dx, rect.MidY + dy),
+                        [c1, c2],
+                        SKShaderTileMode.Clamp);
+                }
             }
             else
             {
@@ -543,7 +616,7 @@ public static class DesignSerializer
             }
             if (n.HasShadow)
             {
-                fillPaint.ImageFilter = SKImageFilter.CreateDropShadow(0, (float)n.ShadowOffsetY, (float)(n.ShadowBlur / 2.0), (float)(n.ShadowBlur / 2.0), ParseSkColor(n.ShadowColorHex, new SKColor(0, 0, 0, 90)));
+                fillPaint.ImageFilter = SKImageFilter.CreateDropShadow((float)n.ShadowOffsetX, (float)n.ShadowOffsetY, (float)(n.ShadowBlur / 2.0), (float)(n.ShadowBlur / 2.0), ParseSkColor(n.ShadowColorHex, new SKColor(0, 0, 0, 90)));
             }
         }
 
@@ -637,6 +710,15 @@ public static class DesignSerializer
                     canvas.DrawArc(new SKRect(rect.Left, rect.Bottom - ry * 2, rect.Right, rect.Bottom), 0, 180, false, strokePaint2);
                     canvas.DrawOval(new SKRect(rect.Left, rect.Top, rect.Right, rect.Top + ry * 2), strokePaint2);
                 }
+                break;
+            }
+            case DesignNodeKind.Path when n.BezierAnchors.Count >= 2:
+            {
+                using var pb = new SKPathBuilder();
+                DesignVectorEngine.AppendBezierAnchorsToBuilder(pb, n.X, n.Y, n.BezierAnchors, n.IsClosedPath);
+                using var p = pb.Detach();
+                if (n.IsClosedPath && hasFill) canvas.DrawPath(p, fillPaint);
+                if (hasStroke) canvas.DrawPath(p, strokePaint2);
                 break;
             }
             case DesignNodeKind.Path when n.Points.Count >= 2:

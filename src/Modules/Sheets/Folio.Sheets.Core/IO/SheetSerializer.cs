@@ -2,8 +2,13 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using ClosedXML.Excel;
+using DocumentFormat.OpenXml;
+using DocumentFormat.OpenXml.Packaging;
 using Folio.Sheets.Core.Engine;
 using Folio.Sheets.Core.Models;
+using A = DocumentFormat.OpenXml.Drawing;
+using C = DocumentFormat.OpenXml.Drawing.Charts;
+using Xdr = DocumentFormat.OpenXml.Drawing.Spreadsheet;
 
 namespace Folio.Sheets.Core.IO;
 
@@ -25,7 +30,10 @@ public static class SheetSerializer
         List<ValidationDto>? Validations = null,
         List<CondRuleDto>? ConditionalFormats = null,
         Dictionary<string, string>? Notes = null,
-        Dictionary<string, string>? NamedRanges = null);
+        Dictionary<string, string>? NamedRanges = null,
+        string? TabColorHex = null,
+        Dictionary<string, CellSparkline>? Sparklines = null,
+        List<EmbeddedSheetChart>? EmbeddedCharts = null);
     private sealed record WorkbookDto(List<SheetDto> Sheets);
 
     public static SheetModel Load(string filePath) => LoadWorkbook(filePath)[0];
@@ -79,6 +87,11 @@ public static class SheetSerializer
         foreach (var ws in wb.Worksheets)
         {
             var model = new SheetModel { Name = ws.Name };
+            if (ws.TabColor.ColorType == XLColorType.Color)
+            {
+                var tc = ws.TabColor.Color;
+                if (tc.A > 0) model.TabColorHex = $"#{tc.R:X2}{tc.G:X2}{tc.B:X2}";
+            }
             var cells = new List<KeyValuePair<CellAddress, string>>();
             var styles = new Dictionary<CellAddress, CellStyle>();
 
@@ -142,13 +155,38 @@ public static class SheetSerializer
                     if (bc.A > 0)
                         fillHex = $"#{bc.R:X2}{bc.G:X2}{bc.B:X2}";
                 }
+                string? MapEdge(XLBorderStyleValues v) => v switch
+                {
+                    XLBorderStyleValues.Double => "double",
+                    XLBorderStyleValues.Medium or XLBorderStyleValues.Thick => "medium",
+                    XLBorderStyleValues.None => null,
+                    _ => "thin"
+                };
+                var bTop = MapEdge(cell.Style.Border.TopBorder);
+                var bRight = MapEdge(cell.Style.Border.RightBorder);
+                var bBottom = MapEdge(cell.Style.Border.BottomBorder);
+                var bLeft = MapEdge(cell.Style.Border.LeftBorder);
+
                 string? borderStyle = null;
-                if (cell.Style.Border.BottomBorder == XLBorderStyleValues.Double) borderStyle = "double";
-                else if (cell.Style.Border.TopBorder != XLBorderStyleValues.None && cell.Style.Border.BottomBorder != XLBorderStyleValues.None &&
-                         cell.Style.Border.LeftBorder != XLBorderStyleValues.None && cell.Style.Border.RightBorder != XLBorderStyleValues.None)
-                    borderStyle = "box";
-                else if (cell.Style.Border.BottomBorder != XLBorderStyleValues.None)
-                    borderStyle = "bottom";
+                if (bBottom == "double" && bTop is null && bLeft is null && bRight is null) borderStyle = "double";
+                else if (bTop is not null && bBottom is not null && bLeft is not null && bRight is not null) borderStyle = "box";
+                else if (bBottom is not null && bTop is null && bLeft is null && bRight is null) borderStyle = "bottom";
+
+                string? borderColorHex = null;
+                void TryPickBorderColor(XLBorderStyleValues styleVal, XLColor col)
+                {
+                    if (borderColorHex is not null || styleVal == XLBorderStyleValues.None) return;
+                    if (col.ColorType == XLColorType.Color)
+                    {
+                        var c = col.Color;
+                        if (c.A > 0 && !(c.R == 0 && c.G == 0 && c.B == 0))
+                            borderColorHex = $"#{c.R:X2}{c.G:X2}{c.B:X2}";
+                    }
+                }
+                TryPickBorderColor(cell.Style.Border.TopBorder, cell.Style.Border.TopBorderColor);
+                TryPickBorderColor(cell.Style.Border.BottomBorder, cell.Style.Border.BottomBorderColor);
+                TryPickBorderColor(cell.Style.Border.LeftBorder, cell.Style.Border.LeftBorderColor);
+                TryPickBorderColor(cell.Style.Border.RightBorder, cell.Style.Border.RightBorderColor);
 
                 var underline = cell.Style.Font.Underline != XLFontUnderlineValues.None;
                 var wrap = cell.Style.Alignment.WrapText;
@@ -163,7 +201,12 @@ public static class SheetSerializer
                     BorderStyle: borderStyle,
                     Underline: underline,
                     WrapText: wrap,
-                    DecimalPlaces: decPlaces);
+                    DecimalPlaces: decPlaces,
+                    BorderTop: bTop,
+                    BorderRight: bRight,
+                    BorderBottom: bBottom,
+                    BorderLeft: bLeft,
+                    BorderColorHex: borderColorHex);
                 if (!st.IsDefault)
                     styles[addr] = st;
 
@@ -224,6 +267,14 @@ public static class SheetSerializer
                 {
                     model.ConditionalFormats.Add(new ConditionalFormatRule(cRange, ConditionalFormatKind.ColorScale, 0, "#10B981"));
                 }
+                else if (cf.ConditionalFormatType == XLConditionalFormatType.DataBar)
+                {
+                    model.ConditionalFormats.Add(new ConditionalFormatRule(cRange, ConditionalFormatKind.DataBar, 0, "#4F8CFF"));
+                }
+                else if (cf.ConditionalFormatType == XLConditionalFormatType.IconSet)
+                {
+                    model.ConditionalFormats.Add(new ConditionalFormatRule(cRange, ConditionalFormatKind.IconSet, 0, "#10B981"));
+                }
                 else if (cf.ConditionalFormatType == XLConditionalFormatType.CellIs)
                 {
                     var fill = cf.Style.Fill.BackgroundColor.ColorType == XLColorType.Color
@@ -245,7 +296,84 @@ public static class SheetSerializer
             result.Add(model);
         }
 
+        TryReadOpenXmlCharts(filePath, result);
+
         return result.Count > 0 ? result : [new SheetModel { Name = "Sheet1" }];
+    }
+
+    private static void TryReadOpenXmlCharts(string filePath, List<SheetModel> sheets)
+    {
+        try
+        {
+            using var doc = SpreadsheetDocument.Open(filePath, false);
+            var wbPart = doc.WorkbookPart;
+            if (wbPart?.Workbook?.Sheets is null) return;
+
+            var xmlSheets = wbPart.Workbook.Sheets.Elements<DocumentFormat.OpenXml.Spreadsheet.Sheet>().ToList();
+            for (var i = 0; i < Math.Min(xmlSheets.Count, sheets.Count); i++)
+            {
+                var relId = xmlSheets[i].Id?.Value;
+                if (string.IsNullOrEmpty(relId) || wbPart.GetPartById(relId) is not WorksheetPart wsPart) continue;
+                var drawPart = wsPart.DrawingsPart;
+                if (drawPart is null) continue;
+
+                foreach (var chartPart in drawPart.ChartParts)
+                {
+                    var plotArea = chartPart.ChartSpace?.GetFirstChild<C.Chart>()?.PlotArea;
+                    if (plotArea is null) continue;
+
+                    SheetChartType kind = SheetChartType.Bar;
+                    if (plotArea.GetFirstChild<C.LineChart>() is not null) kind = SheetChartType.Line;
+                    else if (plotArea.GetFirstChild<C.AreaChart>() is not null) kind = SheetChartType.Area;
+                    else if (plotArea.GetFirstChild<C.ScatterChart>() is not null) kind = SheetChartType.Scatter;
+                    else if (plotArea.GetFirstChild<C.PieChart>() is not null) kind = SheetChartType.Pie;
+                    else if (plotArea.GetFirstChild<C.BarChart>() is { } bc &&
+                             bc.GetFirstChild<C.BarGrouping>()?.Val?.Value == C.BarGroupingValues.Stacked)
+                        kind = SheetChartType.StackedBar;
+
+                    var title = chartPart.ChartSpace?.GetFirstChild<C.Chart>()?.Title?.InnerText;
+                    if (string.IsNullOrWhiteSpace(title)) title = $"{kind} Chart";
+
+                    // Reconstruct bounding A1 range from chart formulas
+                    var formulas = plotArea.Descendants<C.Formula>().Select(f => f.Text).Where(t => !string.IsNullOrWhiteSpace(t)).ToList();
+                    var sourceRange = "A1:C5";
+                    int minR = int.MaxValue, minC = int.MaxValue, maxR = -1, maxC = -1;
+                    foreach (var f in formulas)
+                    {
+                        var bang = f.IndexOf('!');
+                        var clean = (bang >= 0 ? f[(bang + 1)..] : f).Replace("$", "", StringComparison.Ordinal);
+                        var parts = clean.Split(':');
+                        foreach (var p in parts)
+                        {
+                            if (CellAddress.TryParse(p, out var addr))
+                            {
+                                minR = Math.Min(minR, addr.Row);
+                                minC = Math.Min(minC, addr.Column);
+                                maxR = Math.Max(maxR, addr.Row);
+                                maxC = Math.Max(maxC, addr.Column);
+                            }
+                        }
+                    }
+                    if (maxR >= minR && maxC >= minC)
+                    {
+                        var hasSeriesHeader = plotArea.Descendants<C.SeriesText>().Any(st => st.Descendants<C.Formula>().Any());
+                        var topRow = hasSeriesHeader ? minR : Math.Max(0, minR - 1);
+                        sourceRange = $"{new CellAddress(topRow, Math.Max(0, minC)).ToA1()}:{new CellAddress(maxR, maxC).ToA1()}";
+                    }
+
+                    sheets[i].EmbeddedCharts.Add(new EmbeddedSheetChart
+                    {
+                        Title = title.Trim(),
+                        Kind = kind,
+                        SourceRangeA1 = sourceRange
+                    });
+                }
+            }
+        }
+        catch
+        {
+            // Non-fatal: external chart XML variants won't block opening the workbook.
+        }
     }
 
     private static void WriteXlsx(IReadOnlyList<SheetModel> sheets, string path)
@@ -263,6 +391,10 @@ public static class SheetSerializer
                 safeName = baseName[..Math.Min(baseName.Length, 31 - suffix.Length)] + suffix;
             }
             var ws = wb.Worksheets.Add(safeName);
+            if (!string.IsNullOrWhiteSpace(sheet.TabColorHex))
+            {
+                try { ws.TabColor = XLColor.FromHtml(sheet.TabColorHex); } catch { /* ignore */ }
+            }
 
             foreach (var (addr, raw) in sheet.GetAllRawCells())
             {
@@ -318,9 +450,32 @@ public static class SheetSerializer
                 else if (st.NumberFormat == "date") cell.Style.NumberFormat.Format = "yyyy-mm-dd";
                 else if (st.DecimalPlaces.HasValue) cell.Style.NumberFormat.Format = $"0{decSuffix}";
 
-                if (st.BorderStyle == "box") cell.Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
+                XLBorderStyleValues ParseEdge(string? edge) => edge switch
+                {
+                    "double" => XLBorderStyleValues.Double,
+                    "medium" => XLBorderStyleValues.Medium,
+                    "thin" => XLBorderStyleValues.Thin,
+                    _ => XLBorderStyleValues.None
+                };
+                if (st.BorderTop is not null || st.BorderRight is not null || st.BorderBottom is not null || st.BorderLeft is not null)
+                {
+                    if (st.BorderTop is not null) cell.Style.Border.TopBorder = ParseEdge(st.BorderTop);
+                    if (st.BorderRight is not null) cell.Style.Border.RightBorder = ParseEdge(st.BorderRight);
+                    if (st.BorderBottom is not null) cell.Style.Border.BottomBorder = ParseEdge(st.BorderBottom);
+                    if (st.BorderLeft is not null) cell.Style.Border.LeftBorder = ParseEdge(st.BorderLeft);
+                }
+                else if (st.BorderStyle == "box") cell.Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
                 else if (st.BorderStyle == "bottom") cell.Style.Border.BottomBorder = XLBorderStyleValues.Thin;
                 else if (st.BorderStyle == "double") cell.Style.Border.BottomBorder = XLBorderStyleValues.Double;
+
+                if (!string.IsNullOrWhiteSpace(st.BorderColorHex) && st.HasAnyBorder)
+                {
+                    var bc = XLColor.FromHtml(st.BorderColorHex);
+                    if (cell.Style.Border.TopBorder != XLBorderStyleValues.None) cell.Style.Border.TopBorderColor = bc;
+                    if (cell.Style.Border.RightBorder != XLBorderStyleValues.None) cell.Style.Border.RightBorderColor = bc;
+                    if (cell.Style.Border.BottomBorder != XLBorderStyleValues.None) cell.Style.Border.BottomBorderColor = bc;
+                    if (cell.Style.Border.LeftBorder != XLBorderStyleValues.None) cell.Style.Border.LeftBorderColor = bc;
+                }
             }
 
             foreach (var mr in sheet.MergedRanges)
@@ -359,6 +514,17 @@ public static class SheetSerializer
                 {
                     xlRange.AddConditionalFormat().WhenEquals(cf.Threshold).Fill.SetBackgroundColor(XLColor.FromHtml(cf.FillHex));
                 }
+                else if (cf.Kind == ConditionalFormatKind.DataBar)
+                {
+                    xlRange.AddConditionalFormat().DataBar(XLColor.FromHtml(cf.FillHex)).LowestValue().HighestValue();
+                }
+                else if (cf.Kind == ConditionalFormatKind.IconSet)
+                {
+                    xlRange.AddConditionalFormat().IconSet(XLIconSetStyle.ThreeArrows)
+                        .AddValue(XLCFIconSetOperator.EqualOrGreaterThan, 0, XLCFContentType.Percent)
+                        .AddValue(XLCFIconSetOperator.EqualOrGreaterThan, 33, XLCFContentType.Percent)
+                        .AddValue(XLCFIconSetOperator.EqualOrGreaterThan, 67, XLCFContentType.Percent);
+                }
                 else if (cf.Kind == ConditionalFormatKind.TextContains && !string.IsNullOrEmpty(cf.TextCriteria))
                 {
                     xlRange.AddConditionalFormat().WhenContains(cf.TextCriteria).Fill.SetBackgroundColor(XLColor.FromHtml(cf.FillHex));
@@ -369,8 +535,197 @@ public static class SheetSerializer
             catch { ws.Columns().Width = 18; }
         }
 
-        using var fs = File.Create(path);
-        wb.SaveAs(fs);
+        using (var fs = File.Create(path))
+        {
+            wb.SaveAs(fs);
+        }
+
+        if (sheets.Any(s => s.EmbeddedCharts.Count > 0))
+            EmbedOpenXmlCharts(path, sheets);
+    }
+
+    private static void EmbedOpenXmlCharts(string xlsxPath, IReadOnlyList<SheetModel> sheets)
+    {
+        using var doc = SpreadsheetDocument.Open(xlsxPath, true);
+        var wbPart = doc.WorkbookPart;
+        if (wbPart?.Workbook?.Sheets is null) return;
+        var xmlSheets = wbPart.Workbook.Sheets.Elements<DocumentFormat.OpenXml.Spreadsheet.Sheet>().ToList();
+
+        for (var sIdx = 0; sIdx < Math.Min(xmlSheets.Count, sheets.Count); sIdx++)
+        {
+            var sheet = sheets[sIdx];
+            if (sheet.EmbeddedCharts.Count == 0) continue;
+            var relId = xmlSheets[sIdx].Id?.Value;
+            if (string.IsNullOrEmpty(relId) || wbPart.GetPartById(relId) is not WorksheetPart wsPart) continue;
+
+            var drawingsPart = wsPart.DrawingsPart ?? wsPart.AddNewPart<DrawingsPart>();
+            if (drawingsPart.WorksheetDrawing is null)
+                drawingsPart.WorksheetDrawing = new Xdr.WorksheetDrawing();
+
+            var drawingRelId = wsPart.GetIdOfPart(drawingsPart);
+            var worksheet = wsPart.Worksheet;
+            if (worksheet is not null && !worksheet.Elements<DocumentFormat.OpenXml.Spreadsheet.Drawing>().Any())
+                worksheet.Append(new DocumentFormat.OpenXml.Spreadsheet.Drawing { Id = drawingRelId });
+
+            var safeSheetName = xmlSheets[sIdx].Name?.Value ?? $"Sheet{sIdx + 1}";
+            uint chartObjId = 100;
+            foreach (var ch in sheet.EmbeddedCharts)
+            {
+                var chartPart = drawingsPart.AddNewPart<ChartPart>();
+                var cRelId = drawingsPart.GetIdOfPart(chartPart);
+
+                var rangeParts = ch.SourceRangeA1.Split(':', StringSplitOptions.TrimEntries);
+                var startAddr = rangeParts.Length == 2 && CellAddress.TryParse(rangeParts[0], out var sa) ? sa : new CellAddress(0, 0);
+                var endAddr = rangeParts.Length == 2 && CellAddress.TryParse(rangeParts[1], out var ea) ? ea : new CellAddress(4, 2);
+                var norm = new CellRange(startAddr, endAddr).Normalize();
+                var catRef = $"'{safeSheetName}'!${CellAddress.ColumnToLetters(norm.Start.Column)}${norm.Start.Row + 2}:${CellAddress.ColumnToLetters(norm.Start.Column)}${Math.Max(norm.Start.Row + 2, norm.End.Row + 1)}";
+                var firstValCol = Math.Min(norm.End.Column, norm.Start.Column + 1);
+                var lastValCol = Math.Max(firstValCol, norm.End.Column);
+                var seriesCols = Enumerable.Range(firstValCol, lastValCol - firstValCol + 1).ToList();
+                string ValRefFor(int col) => $"'{safeSheetName}'!${CellAddress.ColumnToLetters(col)}${norm.Start.Row + 2}:${CellAddress.ColumnToLetters(col)}${Math.Max(norm.Start.Row + 2, norm.End.Row + 1)}";
+                string SeriesNameRefFor(int col) => $"'{safeSheetName}'!${CellAddress.ColumnToLetters(col)}${norm.Start.Row + 1}";
+
+                var plotArea = new C.PlotArea(new C.Layout());
+                uint axId1 = 48650112U, axId2 = 48672768U;
+
+                if (ch.Kind == SheetChartType.Pie)
+                {
+                    var pieChart = new C.PieChart(new C.VaryColors { Val = true });
+                    for (uint s = 0; s < seriesCols.Count; s++)
+                    {
+                        var col = seriesCols[(int)s];
+                        pieChart.Append(new C.PieChartSeries(
+                            new C.Index { Val = s },
+                            new C.Order { Val = s },
+                            new C.SeriesText(new C.StringReference(new C.Formula(SeriesNameRefFor(col)))),
+                            new C.CategoryAxisData(new C.StringReference(new C.Formula(catRef))),
+                            new C.Values(new C.NumberReference(new C.Formula(ValRefFor(col))))));
+                    }
+                    plotArea.Append(pieChart);
+                }
+                else if (ch.Kind == SheetChartType.Line)
+                {
+                    var lineChart = new C.LineChart(new C.Grouping { Val = C.GroupingValues.Standard });
+                    for (uint s = 0; s < seriesCols.Count; s++)
+                    {
+                        var col = seriesCols[(int)s];
+                        lineChart.Append(new C.LineChartSeries(
+                            new C.Index { Val = s },
+                            new C.Order { Val = s },
+                            new C.SeriesText(new C.StringReference(new C.Formula(SeriesNameRefFor(col)))),
+                            new C.CategoryAxisData(new C.StringReference(new C.Formula(catRef))),
+                            new C.Values(new C.NumberReference(new C.Formula(ValRefFor(col))))));
+                    }
+                    lineChart.Append(new C.AxisId { Val = axId1 }, new C.AxisId { Val = axId2 });
+                    plotArea.Append(lineChart);
+                }
+                else if (ch.Kind == SheetChartType.Area)
+                {
+                    var areaChart = new C.AreaChart(new C.Grouping { Val = C.GroupingValues.Standard });
+                    for (uint s = 0; s < seriesCols.Count; s++)
+                    {
+                        var col = seriesCols[(int)s];
+                        areaChart.Append(new C.AreaChartSeries(
+                            new C.Index { Val = s },
+                            new C.Order { Val = s },
+                            new C.SeriesText(new C.StringReference(new C.Formula(SeriesNameRefFor(col)))),
+                            new C.CategoryAxisData(new C.StringReference(new C.Formula(catRef))),
+                            new C.Values(new C.NumberReference(new C.Formula(ValRefFor(col))))));
+                    }
+                    areaChart.Append(new C.AxisId { Val = axId1 }, new C.AxisId { Val = axId2 });
+                    plotArea.Append(areaChart);
+                }
+                else if (ch.Kind == SheetChartType.Scatter)
+                {
+                    var scatterChart = new C.ScatterChart(new C.ScatterStyle { Val = C.ScatterStyleValues.LineMarker });
+                    for (uint s = 0; s < seriesCols.Count; s++)
+                    {
+                        var col = seriesCols[(int)s];
+                        scatterChart.Append(new C.ScatterChartSeries(
+                            new C.Index { Val = s },
+                            new C.Order { Val = s },
+                            new C.SeriesText(new C.StringReference(new C.Formula(SeriesNameRefFor(col)))),
+                            new C.XValues(new C.NumberReference(new C.Formula(catRef))),
+                            new C.YValues(new C.NumberReference(new C.Formula(ValRefFor(col))))));
+                    }
+                    scatterChart.Append(new C.AxisId { Val = axId1 }, new C.AxisId { Val = axId2 });
+                    plotArea.Append(scatterChart);
+                }
+                else
+                {
+                    var barChart = new C.BarChart(
+                        new C.BarDirection { Val = C.BarDirectionValues.Column },
+                        new C.BarGrouping { Val = ch.Kind == SheetChartType.StackedBar ? C.BarGroupingValues.Stacked : C.BarGroupingValues.Clustered });
+                    for (uint s = 0; s < seriesCols.Count; s++)
+                    {
+                        var col = seriesCols[(int)s];
+                        barChart.Append(new C.BarChartSeries(
+                            new C.Index { Val = s },
+                            new C.Order { Val = s },
+                            new C.SeriesText(new C.StringReference(new C.Formula(SeriesNameRefFor(col)))),
+                            new C.CategoryAxisData(new C.StringReference(new C.Formula(catRef))),
+                            new C.Values(new C.NumberReference(new C.Formula(ValRefFor(col))))));
+                    }
+                    barChart.Append(new C.AxisId { Val = axId1 }, new C.AxisId { Val = axId2 });
+                    plotArea.Append(barChart);
+                }
+
+                if (ch.Kind != SheetChartType.Pie)
+                {
+                    plotArea.Append(new C.CategoryAxis(
+                        new C.AxisId { Val = axId1 },
+                        new C.Scaling(new C.Orientation { Val = C.OrientationValues.MinMax }),
+                        new C.Delete { Val = false },
+                        new C.AxisPosition { Val = C.AxisPositionValues.Bottom },
+                        new C.CrossingAxis { Val = axId2 }));
+                    plotArea.Append(new C.ValueAxis(
+                        new C.AxisId { Val = axId2 },
+                        new C.Scaling(new C.Orientation { Val = C.OrientationValues.MinMax }),
+                        new C.Delete { Val = false },
+                        new C.AxisPosition { Val = C.AxisPositionValues.Left },
+                        new C.CrossingAxis { Val = axId1 }));
+                }
+
+                var chartTitle = new C.Title(
+                    new C.ChartText(
+                        new C.RichText(
+                            new A.BodyProperties(),
+                            new A.ListStyle(),
+                            new A.Paragraph(new A.Run(new A.Text(ch.Title))))));
+
+                chartPart.ChartSpace = new C.ChartSpace(
+                    new C.Chart(
+                        chartTitle,
+                        plotArea,
+                        new C.Legend(new C.LegendPosition { Val = C.LegendPositionValues.Top })));
+                chartPart.ChartSpace.Save();
+
+                var fromCol = Math.Max(0, (int)Math.Round(ch.X / 120.0));
+                var fromRow = Math.Max(0, (int)Math.Round(ch.Y / 28.0));
+                var toCol = fromCol + Math.Max(3, (int)Math.Round(ch.Width / 100.0));
+                var toRow = fromRow + Math.Max(8, (int)Math.Round(ch.Height / 24.0));
+
+                var anchor = new Xdr.TwoCellAnchor(
+                    new Xdr.FromMarker(new Xdr.ColumnId(fromCol.ToString(CultureInfo.InvariantCulture)), new Xdr.ColumnOffset("0"), new Xdr.RowId(fromRow.ToString(CultureInfo.InvariantCulture)), new Xdr.RowOffset("0")),
+                    new Xdr.ToMarker(new Xdr.ColumnId(toCol.ToString(CultureInfo.InvariantCulture)), new Xdr.ColumnOffset("0"), new Xdr.RowId(toRow.ToString(CultureInfo.InvariantCulture)), new Xdr.RowOffset("0")),
+                    new Xdr.GraphicFrame(
+                        new Xdr.NonVisualGraphicFrameProperties(
+                            new Xdr.NonVisualDrawingProperties { Id = chartObjId++, Name = ch.Title },
+                            new Xdr.NonVisualGraphicFrameDrawingProperties()),
+                        new Xdr.Transform(new A.Offset { X = 0, Y = 0 }, new A.Extents { Cx = 0, Cy = 0 }),
+                        new A.Graphic(
+                            new A.GraphicData(new C.ChartReference { Id = cRelId })
+                            {
+                                Uri = "http://schemas.openxmlformats.org/drawingml/2006/chart"
+                            })),
+                    new Xdr.ClientData());
+
+                drawingsPart.WorksheetDrawing.Append(anchor);
+            }
+
+            drawingsPart.WorksheetDrawing.Save();
+            wsPart.Worksheet?.Save();
+        }
     }
 
     private static string SanitizeExcelSheetName(string? name, int fallbackIndex)
@@ -548,6 +903,17 @@ public static class SheetSerializer
             foreach (var (name, refA1) in dto.NamedRanges)
                 model.SetNamedRange(name, refA1);
         }
+        model.TabColorHex = dto.TabColorHex;
+        if (dto.Sparklines is not null)
+        {
+            foreach (var (key, sp) in dto.Sparklines)
+                if (CellAddress.TryParse(key, out var addr)) model.SetSparkline(addr, sp);
+        }
+        if (dto.EmbeddedCharts is not null)
+        {
+            foreach (var ch in dto.EmbeddedCharts)
+                model.EmbeddedCharts.Add(ch.Clone());
+        }
         return model;
     }
 
@@ -565,6 +931,8 @@ public static class SheetSerializer
             var notes = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (var (addr, note) in s.GetAllNotes()) notes[addr.ToA1()] = note;
             var named = new Dictionary<string, string>(s.NamedRanges, StringComparer.OrdinalIgnoreCase);
+            var sparklines = new Dictionary<string, CellSparkline>(StringComparer.Ordinal);
+            foreach (var (addr, sp) in s.Sparklines) sparklines[addr.ToA1()] = sp;
             return new SheetDto(
                 s.Name,
                 dict,
@@ -573,7 +941,10 @@ public static class SheetSerializer
                 validations.Count > 0 ? validations : null,
                 conds.Count > 0 ? conds : null,
                 notes.Count > 0 ? notes : null,
-                named.Count > 0 ? named : null);
+                named.Count > 0 ? named : null,
+                s.TabColorHex,
+                sparklines.Count > 0 ? sparklines : null,
+                s.EmbeddedCharts.Count > 0 ? s.EmbeddedCharts.Select(c => c.Clone()).ToList() : null);
         }).ToList();
 
         if (dtos.Count == 1)

@@ -85,10 +85,37 @@ public sealed class SheetModel
     }
 
     public string Name { get; set; } = "Sheet1";
+    public string? TabColorHex { get; set; }
     public Func<string, CellAddress, CellValue>? ExternalSheetLookup { get; set; }
     public List<ConditionalFormatRule> ConditionalFormats { get; } = [];
     public List<CellRange> MergedRanges { get; } = [];
     public List<(CellRange Range, IReadOnlyList<string> AllowedValues)> DataValidations { get; } = [];
+    public Dictionary<CellAddress, CellSparkline> Sparklines { get; } = new();
+    public List<EmbeddedSheetChart> EmbeddedCharts { get; } = [];
+
+    public CellSparkline? GetSparkline(CellAddress addr) => Sparklines.TryGetValue(addr, out var s) ? s : null;
+
+    public void SetSparkline(CellAddress addr, CellSparkline? sparkline)
+    {
+        if (sparkline is null || string.IsNullOrWhiteSpace(sparkline.SourceRangeA1))
+            Sparklines.Remove(addr);
+        else
+            Sparklines[addr] = sparkline;
+    }
+
+    public List<double> EvaluateSparklineValues(CellSparkline sparkline)
+    {
+        var vals = new List<double>();
+        var parts = sparkline.SourceRangeA1.Split(':', StringSplitOptions.TrimEntries);
+        if (parts.Length != 2 || !CellAddress.TryParse(parts[0], out var a) || !CellAddress.TryParse(parts[1], out var b))
+            return vals;
+        foreach (var addr in new CellRange(a, b).Normalize().Expand())
+        {
+            if (GetValue(addr).TryAsNumber(out var n))
+                vals.Add(n);
+        }
+        return vals;
+    }
     public int PopulatedCellCount => _raw.Count;
     public double LastRecalcMilliseconds { get; private set; }
     public int LastRecalcCellCount { get; private set; }

@@ -115,8 +115,6 @@ public sealed partial class MarkdownPreviewControl : StackPanel
     private void Rebuild()
     {
         Children.Clear();
-        var isLight = ActualThemeVariant == ThemeVariant.Light;
-        var globalTaskIndex = 0;
         var blocks = MarkdownParser.Parse(Markdown ?? string.Empty);
         if (blocks.Count == 0)
         {
@@ -130,6 +128,19 @@ public sealed partial class MarkdownPreviewControl : StackPanel
             return;
         }
 
+        var globalTaskIndex = 0;
+        var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        RenderBlocksInto(Children, blocks, ref globalTaskIndex, visited, transclusionDepth: 0);
+    }
+
+    private void RenderBlocksInto(
+        Avalonia.Controls.Controls target,
+        IReadOnlyList<MarkdownBlock> blocks,
+        ref int globalTaskIndex,
+        HashSet<string> visitedTransclusions,
+        int transclusionDepth)
+    {
+        var isLight = ActualThemeVariant == ThemeVariant.Light;
         var textPrimary = FindBrush("FolioTextPrimary", Brushes.White);
         var textSecondary = FindBrush("FolioTextSecondary", Brushes.LightGray);
         var textMuted = FindBrush("FolioTextMuted", Brushes.Gray);
@@ -166,7 +177,7 @@ public sealed partial class MarkdownPreviewControl : StackPanel
                             }
                         });
                     }
-                    Children.Add(new Border
+                    target.Add(new Border
                     {
                         Background = surface,
                         BorderBrush = border,
@@ -190,18 +201,54 @@ public sealed partial class MarkdownPreviewControl : StackPanel
                     };
                     var callBrush = new SolidColorBrush(Color.Parse(colorHex));
                     var stack = new StackPanel { Spacing = 4 };
-                    stack.Children.Add(new TextBlock
+                    var headingLabel = string.IsNullOrWhiteSpace(cb.Title) ? cb.Kind : $"{cb.Kind} · {cb.Title}";
+                    var bodyTb = BuildInlineTextBlock(cb.Inlines, 13.5, FontWeight.Normal, textPrimary, accent, accentSubtle);
+                    bodyTb.LineHeight = 21;
+
+                    if (cb.IsCollapsible)
                     {
-                        Text = cb.Kind,
-                        FontSize = 10.5,
-                        FontWeight = FontWeight.Bold,
-                        LetterSpacing = 0.8,
-                        Foreground = callBrush
-                    });
-                    var tb = BuildInlineTextBlock(cb.Inlines, 13.5, FontWeight.Normal, textPrimary, accent, accentSubtle);
-                    tb.LineHeight = 21;
-                    stack.Children.Add(tb);
-                    Children.Add(new Border
+                        var expanded = cb.DefaultExpanded;
+                        bodyTb.IsVisible = expanded;
+                        var headerText = new TextBlock
+                        {
+                            Text = (expanded ? "▾ " : "▸ ") + headingLabel,
+                            FontSize = 11,
+                            FontWeight = FontWeight.Bold,
+                            LetterSpacing = 0.6,
+                            Foreground = callBrush
+                        };
+                        var toggleBtn = new Button
+                        {
+                            Background = Brushes.Transparent,
+                            BorderThickness = new Thickness(0),
+                            Padding = new Thickness(0),
+                            MinHeight = 0,
+                            HorizontalAlignment = HorizontalAlignment.Stretch,
+                            HorizontalContentAlignment = HorizontalAlignment.Left,
+                            Cursor = new Cursor(StandardCursorType.Hand),
+                            Content = headerText
+                        };
+                        toggleBtn.Click += (_, _) =>
+                        {
+                            expanded = !expanded;
+                            bodyTb.IsVisible = expanded;
+                            headerText.Text = (expanded ? "▾ " : "▸ ") + headingLabel;
+                        };
+                        stack.Children.Add(toggleBtn);
+                    }
+                    else
+                    {
+                        stack.Children.Add(new TextBlock
+                        {
+                            Text = headingLabel,
+                            FontSize = 10.5,
+                            FontWeight = FontWeight.Bold,
+                            LetterSpacing = 0.8,
+                            Foreground = callBrush
+                        });
+                    }
+                    stack.Children.Add(bodyTb);
+                    target.Add(new Border
                     {
                         BorderBrush = callBrush,
                         BorderThickness = new Thickness(3.5, 0, 0, 0),
@@ -209,6 +256,65 @@ public sealed partial class MarkdownPreviewControl : StackPanel
                         CornerRadius = new CornerRadius(0, 7, 7, 0),
                         Padding = new Thickness(14, 10),
                         Child = stack
+                    });
+                    break;
+                }
+
+                case TransclusionBlock tr:
+                {
+                    var cardStack = new StackPanel { Spacing = 8 };
+                    var titleLabel = tr.Heading is not null ? $"{tr.Target} › {tr.Heading}" : tr.Target;
+                    var openBtn = new Button
+                    {
+                        Background = Brushes.Transparent,
+                        BorderThickness = new Thickness(0),
+                        Padding = new Thickness(0),
+                        MinHeight = 0,
+                        HorizontalAlignment = HorizontalAlignment.Left,
+                        Cursor = new Cursor(StandardCursorType.Hand),
+                        Content = new TextBlock
+                        {
+                            Text = $"↗ EMBEDDED NOTE · {titleLabel}",
+                            FontSize = 10,
+                            FontWeight = FontWeight.Bold,
+                            LetterSpacing = 0.7,
+                            Foreground = new SolidColorBrush(Color.Parse("#A78BFA"))
+                        }
+                    };
+                    var navTarget = tr.Target;
+                    openBtn.Click += (_, _) => WikiLinkClicked?.Invoke(this, navTarget);
+                    cardStack.Children.Add(openBtn);
+
+                    if (transclusionDepth < 3 &&
+                        MarkdownParser.ResolveTransclusion(tr.Target, tr.Heading, BaseDirectory, new HashSet<string>(visitedTransclusions, StringComparer.OrdinalIgnoreCase)) is { } embeddedMd)
+                    {
+                        var childVisited = new HashSet<string>(visitedTransclusions, StringComparer.OrdinalIgnoreCase) { tr.Target };
+                        var subBlocks = MarkdownParser.Parse(embeddedMd);
+                        var subStack = new StackPanel { Spacing = 8 };
+                        RenderBlocksInto(subStack.Children, subBlocks, ref globalTaskIndex, childVisited, transclusionDepth + 1);
+                        cardStack.Children.Add(subStack);
+                    }
+                    else
+                    {
+                        cardStack.Children.Add(new TextBlock
+                        {
+                            Text = transclusionDepth >= 3
+                                ? "Transclusion depth limit reached (cycle protection)."
+                                : $"Note \"{tr.Target}\" not found in current vault folder.",
+                            FontSize = 12,
+                            FontStyle = FontStyle.Italic,
+                            Foreground = textMuted
+                        });
+                    }
+
+                    target.Add(new Border
+                    {
+                        Background = surface,
+                        BorderBrush = new SolidColorBrush(Color.Parse("#7C3AED")),
+                        BorderThickness = new Thickness(2.5, 1, 1, 1),
+                        CornerRadius = new CornerRadius(7),
+                        Padding = new Thickness(14, 10),
+                        Child = cardStack
                     });
                     break;
                 }
@@ -228,7 +334,7 @@ public sealed partial class MarkdownPreviewControl : StackPanel
                     tb.LineHeight = 19;
                     Grid.SetColumn(tb, 1);
                     row.Children.Add(tb);
-                    Children.Add(row);
+                    target.Add(row);
                     break;
                 }
 
@@ -237,10 +343,10 @@ public sealed partial class MarkdownPreviewControl : StackPanel
                     var size = h.Level switch { 1 => 26.0, 2 => 19.0, 3 => 15.5, _ => 14.0 };
                     var tb = BuildInlineTextBlock(h.Inlines, size, FontWeight.SemiBold, textPrimary, accent, accentSubtle);
                     tb.Margin = new Thickness(0, h.Level == 1 ? 0 : 12, 0, h.Level <= 2 ? 2 : 0);
-                    Children.Add(tb);
+                    target.Add(tb);
                     if (h.Level == 1)
                     {
-                        Children.Add(new Border
+                        target.Add(new Border
                         {
                             Height = 1,
                             Background = border,
@@ -254,7 +360,7 @@ public sealed partial class MarkdownPreviewControl : StackPanel
                 {
                     var tb = BuildInlineTextBlock(p.Inlines, 14, FontWeight.Normal, textSecondary, accent, accentSubtle);
                     tb.LineHeight = 23;
-                    Children.Add(tb);
+                    target.Add(tb);
                     break;
                 }
 
@@ -263,7 +369,7 @@ public sealed partial class MarkdownPreviewControl : StackPanel
                     var tb = BuildInlineTextBlock(q.Inlines, 13.5, FontWeight.Normal, textSecondary, accent, accentSubtle);
                     tb.FontStyle = FontStyle.Italic;
                     tb.LineHeight = 22;
-                    Children.Add(new Border
+                    target.Add(new Border
                     {
                         BorderBrush = accent,
                         BorderThickness = new Thickness(3, 0, 0, 0),
@@ -297,7 +403,7 @@ public sealed partial class MarkdownPreviewControl : StackPanel
                         row.Children.Add(tb);
                         list.Children.Add(row);
                     }
-                    Children.Add(list);
+                    target.Add(list);
                     break;
                 }
 
@@ -324,14 +430,14 @@ public sealed partial class MarkdownPreviewControl : StackPanel
                         row.Children.Add(tb);
                         list.Children.Add(row);
                     }
-                    Children.Add(list);
+                    target.Add(list);
                     break;
                 }
 
                 case MathBlock mb:
                 {
                     var formatted = FormatLatexExpression(mb.Expression);
-                    Children.Add(new Border
+                    target.Add(new Border
                     {
                         Background = surface,
                         BorderBrush = border,
@@ -373,7 +479,7 @@ public sealed partial class MarkdownPreviewControl : StackPanel
                     if (string.Equals(cb.Language, "mermaid", StringComparison.OrdinalIgnoreCase) &&
                         TryBuildMermaidVisual(cb.Code, textPrimary, textMuted, accent, accentSubtle, surface, border) is { } mermaidCard)
                     {
-                        Children.Add(mermaidCard);
+                        target.Add(mermaidCard);
                         break;
                     }
 
@@ -424,7 +530,7 @@ public sealed partial class MarkdownPreviewControl : StackPanel
                     };
                     Folio.Docs.UI.Helpers.SyntaxHighlighter.PopulateInlines(codeTb.Inlines, cb.Code, cb.Language, textPrimary, isLight);
                     container.Children.Add(codeTb);
-                    Children.Add(new Border
+                    target.Add(new Border
                     {
                         Background = surface,
                         BorderBrush = border,
@@ -443,7 +549,7 @@ public sealed partial class MarkdownPreviewControl : StackPanel
 
                 case HorizontalRuleBlock:
                 {
-                    Children.Add(new Border
+                    target.Add(new Border
                     {
                         Height = 1,
                         Background = border,
@@ -459,7 +565,7 @@ public sealed partial class MarkdownPreviewControl : StackPanel
                         : (!string.IsNullOrEmpty(BaseDirectory) ? Path.Combine(BaseDirectory, imgBlock.Source) : imgBlock.Source);
                     if (File.Exists(resolved) && GetCachedImage(resolved) is { } bmp)
                     {
-                        Children.Add(new Border
+                        target.Add(new Border
                         {
                             CornerRadius = new CornerRadius(8),
                             ClipToBounds = true,
@@ -469,7 +575,7 @@ public sealed partial class MarkdownPreviewControl : StackPanel
                         });
                         break;
                     }
-                    Children.Add(new Border
+                    target.Add(new Border
                     {
                         Background = surface,
                         BorderBrush = border,
@@ -515,7 +621,7 @@ public sealed partial class MarkdownPreviewControl : StackPanel
                         row.Children.Add(tb);
                         list.Children.Add(row);
                     }
-                    Children.Add(list);
+                    target.Add(list);
                     break;
                 }
 
@@ -526,15 +632,25 @@ public sealed partial class MarkdownPreviewControl : StackPanel
                     for (var c = 0; c < cols; c++)
                         grid.ColumnDefinitions.Add(new ColumnDefinition(1, GridUnitType.Star));
                     grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+
+                    TextAlignment GetColAlign(int c) => c < (table.Alignments?.Count ?? 0) ? table.Alignments![c] switch
+                    {
+                        TableColumnAlignment.Center => TextAlignment.Center,
+                        TableColumnAlignment.Right => TextAlignment.Right,
+                        _ => TextAlignment.Left
+                    } : TextAlignment.Left;
+
                     for (var c = 0; c < cols; c++)
                     {
+                        var htb = BuildInlineTextBlock(MarkdownParser.ParseInlines(table.Headers[c]), 12.5, FontWeight.SemiBold, textPrimary, accent, accentSubtle);
+                        htb.TextAlignment = GetColAlign(c);
                         var cell = new Border
                         {
                             Background = surface,
                             BorderBrush = border,
                             BorderThickness = new Thickness(c == 0 ? 1 : 0, 1, 1, 1),
                             Padding = new Thickness(10, 7),
-                            Child = BuildInlineTextBlock(MarkdownParser.ParseInlines(table.Headers[c]), 12.5, FontWeight.SemiBold, textPrimary, accent, accentSubtle)
+                            Child = htb
                         };
                         Grid.SetRow(cell, 0);
                         Grid.SetColumn(cell, c);
@@ -546,19 +662,21 @@ public sealed partial class MarkdownPreviewControl : StackPanel
                         for (var c = 0; c < cols; c++)
                         {
                             var txt = c < table.Rows[r].Count ? table.Rows[r][c] : string.Empty;
+                            var ctb = BuildInlineTextBlock(MarkdownParser.ParseInlines(txt), 12.5, FontWeight.Normal, textSecondary, accent, accentSubtle);
+                            ctb.TextAlignment = GetColAlign(c);
                             var cell = new Border
                             {
                                 BorderBrush = border,
                                 BorderThickness = new Thickness(c == 0 ? 1 : 0, 0, 1, 1),
                                 Padding = new Thickness(10, 6),
-                                Child = BuildInlineTextBlock(MarkdownParser.ParseInlines(txt), 12.5, FontWeight.Normal, textSecondary, accent, accentSubtle)
+                                Child = ctb
                             };
                             Grid.SetRow(cell, r + 1);
                             Grid.SetColumn(cell, c);
                             grid.Children.Add(cell);
                         }
                     }
-                    Children.Add(grid);
+                    target.Add(grid);
                     break;
                 }
             }
@@ -583,30 +701,65 @@ public sealed partial class MarkdownPreviewControl : StackPanel
             Inlines = new InlineCollection()
         };
 
+        AppendInlinesRecursive(tb.Inlines, inlines, fontSize, primaryBrush, accentBrush, codeBgBrush, bold: false, italic: false, strike: false, highlight: false);
+        return tb;
+    }
+
+    private void AppendInlinesRecursive(
+        InlineCollection target,
+        IReadOnlyList<MarkdownInline> inlines,
+        double fontSize,
+        IBrush primaryBrush,
+        IBrush accentBrush,
+        IBrush codeBgBrush,
+        bool bold,
+        bool italic,
+        bool strike,
+        bool highlight)
+    {
+        Run StyleRun(string text)
+        {
+            var run = new Run(text);
+            if (bold) { run.FontWeight = FontWeight.SemiBold; run.Foreground = primaryBrush; }
+            if (italic) run.FontStyle = FontStyle.Italic;
+            if (strike) run.TextDecorations = TextDecorations.Strikethrough;
+            if (highlight)
+            {
+                run.Background = new SolidColorBrush(Color.FromArgb(115, 251, 191, 36));
+                run.Foreground = primaryBrush;
+            }
+            return run;
+        }
+
         foreach (var inline in inlines)
         {
             switch (inline)
             {
                 case TextInline t:
-                    tb.Inlines.Add(new Run(t.Text));
+                    target.Add(StyleRun(t.Text));
                     break;
                 case BoldInline b:
-                    tb.Inlines.Add(new Run(b.Text) { FontWeight = FontWeight.SemiBold, Foreground = primaryBrush });
+                    if (b.Children is { Count: > 0 }) AppendInlinesRecursive(target, b.Children, fontSize, primaryBrush, accentBrush, codeBgBrush, true, italic, strike, highlight);
+                    else target.Add(new Run(b.Text) { FontWeight = FontWeight.SemiBold, FontStyle = italic ? FontStyle.Italic : FontStyle.Normal, TextDecorations = strike ? TextDecorations.Strikethrough : null, Foreground = primaryBrush });
                     break;
                 case ItalicInline it:
-                    tb.Inlines.Add(new Run(it.Text) { FontStyle = FontStyle.Italic });
+                    if (it.Children is { Count: > 0 }) AppendInlinesRecursive(target, it.Children, fontSize, primaryBrush, accentBrush, codeBgBrush, bold, true, strike, highlight);
+                    else target.Add(new Run(it.Text) { FontWeight = bold ? FontWeight.SemiBold : FontWeight.Normal, FontStyle = FontStyle.Italic, TextDecorations = strike ? TextDecorations.Strikethrough : null });
                     break;
                 case BoldItalicInline bi:
-                    tb.Inlines.Add(new Run(bi.Text) { FontWeight = FontWeight.SemiBold, FontStyle = FontStyle.Italic, Foreground = primaryBrush });
+                    if (bi.Children is { Count: > 0 }) AppendInlinesRecursive(target, bi.Children, fontSize, primaryBrush, accentBrush, codeBgBrush, true, true, strike, highlight);
+                    else target.Add(new Run(bi.Text) { FontWeight = FontWeight.SemiBold, FontStyle = FontStyle.Italic, TextDecorations = strike ? TextDecorations.Strikethrough : null, Foreground = primaryBrush });
                     break;
                 case StrikethroughInline st:
-                    tb.Inlines.Add(new Run(st.Text) { TextDecorations = TextDecorations.Strikethrough });
+                    if (st.Children is { Count: > 0 }) AppendInlinesRecursive(target, st.Children, fontSize, primaryBrush, accentBrush, codeBgBrush, bold, italic, true, highlight);
+                    else target.Add(new Run(st.Text) { FontWeight = bold ? FontWeight.SemiBold : FontWeight.Normal, FontStyle = italic ? FontStyle.Italic : FontStyle.Normal, TextDecorations = TextDecorations.Strikethrough });
                     break;
                 case FootnoteRefInline fn:
-                    tb.Inlines.Add(new Run($"[{fn.Id}]") { FontSize = Math.Max(9.5, fontSize * 0.72), Foreground = accentBrush, BaselineAlignment = BaselineAlignment.Superscript });
+                    target.Add(new Run($"[{fn.Id}]") { FontSize = Math.Max(9.5, fontSize * 0.72), Foreground = accentBrush, BaselineAlignment = BaselineAlignment.Superscript });
                     break;
                 case HighlightInline hl:
-                    tb.Inlines.Add(new Run($" {hl.Text} ")
+                    if (hl.Children is { Count: > 0 }) AppendInlinesRecursive(target, hl.Children, fontSize, primaryBrush, accentBrush, codeBgBrush, bold, italic, strike, true);
+                    else target.Add(new Run($" {hl.Text} ")
                     {
                         Background = new SolidColorBrush(Color.FromArgb(115, 251, 191, 36)),
                         Foreground = primaryBrush,
@@ -614,21 +767,21 @@ public sealed partial class MarkdownPreviewControl : StackPanel
                     });
                     break;
                 case SuperscriptInline sup:
-                    tb.Inlines.Add(new Run(sup.Text)
+                    target.Add(new Run(sup.Text)
                     {
                         FontSize = Math.Max(9.5, fontSize * 0.74),
                         BaselineAlignment = BaselineAlignment.Superscript
                     });
                     break;
                 case SubscriptInline sub:
-                    tb.Inlines.Add(new Run(sub.Text)
+                    target.Add(new Run(sub.Text)
                     {
                         FontSize = Math.Max(9.5, fontSize * 0.74),
                         BaselineAlignment = BaselineAlignment.Subscript
                     });
                     break;
                 case MathInline mi:
-                    tb.Inlines.Add(new Run($" {FormatLatexExpression(mi.Expression)} ")
+                    target.Add(new Run($" {FormatLatexExpression(mi.Expression)} ")
                     {
                         FontFamily = MathFont,
                         FontStyle = FontStyle.Italic,
@@ -636,6 +789,45 @@ public sealed partial class MarkdownPreviewControl : StackPanel
                         Background = codeBgBrush
                     });
                     break;
+                case ImageInline img:
+                {
+                    var resolved = Path.IsPathRooted(img.Source)
+                        ? img.Source
+                        : (!string.IsNullOrEmpty(BaseDirectory) ? Path.Combine(BaseDirectory, img.Source) : img.Source);
+                    if (File.Exists(resolved) && GetCachedImage(resolved) is { } bmp)
+                    {
+                        target.Add(new InlineUIContainer(new Image
+                        {
+                            Source = bmp,
+                            MaxHeight = Math.Max(22, fontSize * 2.2),
+                            Stretch = Stretch.Uniform,
+                            Margin = new Thickness(3, 0)
+                        }));
+                    }
+                    else
+                    {
+                        target.Add(new Run($" [{img.AltText}] ") { FontStyle = FontStyle.Italic, Foreground = accentBrush });
+                    }
+                    break;
+                }
+                case TransclusionInline tr:
+                {
+                    var pillText = tr.Heading is not null ? $"↗ {tr.Target}#{tr.Heading}" : $"↗ {tr.Target}";
+                    var chip = new Button
+                    {
+                        Background = codeBgBrush,
+                        BorderThickness = new Thickness(0),
+                        CornerRadius = new CornerRadius(4),
+                        Padding = new Thickness(6, 1),
+                        MinHeight = 0,
+                        Cursor = new Cursor(StandardCursorType.Hand),
+                        Content = new TextBlock { Text = pillText, FontSize = Math.Max(11, fontSize - 1), Foreground = new SolidColorBrush(Color.Parse("#A78BFA")), FontWeight = FontWeight.Medium }
+                    };
+                    var targetNote = tr.Target;
+                    chip.Click += (_, _) => WikiLinkClicked?.Invoke(this, targetNote);
+                    target.Add(new InlineUIContainer(chip));
+                    break;
+                }
                 case LinkInline lk:
                 {
                     var linkBtn = new Button
@@ -657,7 +849,7 @@ public sealed partial class MarkdownPreviewControl : StackPanel
                     ToolTip.SetTip(linkBtn, lk.Url);
                     var url = lk.Url;
                     linkBtn.Click += (_, _) => LinkClicked?.Invoke(this, url);
-                    tb.Inlines.Add(new InlineUIContainer(linkBtn));
+                    target.Add(new InlineUIContainer(linkBtn));
                     break;
                 }
                 case WikiLinkInline wl:
@@ -680,13 +872,13 @@ public sealed partial class MarkdownPreviewControl : StackPanel
                         }
                     };
                     ToolTip.SetTip(wikiBtn, $"Open note: {wl.Target}");
-                    var target = wl.Target;
-                    wikiBtn.Click += (_, _) => WikiLinkClicked?.Invoke(this, target);
-                    tb.Inlines.Add(new InlineUIContainer(wikiBtn));
+                    var targetName = wl.Target;
+                    wikiBtn.Click += (_, _) => WikiLinkClicked?.Invoke(this, targetName);
+                    target.Add(new InlineUIContainer(wikiBtn));
                     break;
                 }
                 case CodeInline c:
-                    tb.Inlines.Add(new Run($" {c.Text} ")
+                    target.Add(new Run($" {c.Text} ")
                     {
                         FontFamily = MonoFont,
                         FontSize = Math.Max(11, fontSize - 1.5),
@@ -696,8 +888,6 @@ public sealed partial class MarkdownPreviewControl : StackPanel
                     break;
             }
         }
-
-        return tb;
     }
 
     private static string FormatLatexExpression(string expr)

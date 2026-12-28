@@ -189,7 +189,7 @@ public sealed class SlideCanvasControl : Control, ICustomHitTest
             return;
         }
 
-        if (el.Kind == SlideElementKind.Chart && el.ChartData.Count > 0)
+        if (el.Kind == SlideElementKind.Chart && (el.ChartData.Count > 0 || el.ChartSeries.Count > 0))
         {
             DrawChart(ctx, el, r, scale);
             return;
@@ -297,21 +297,24 @@ public sealed class SlideCanvasControl : Control, ICustomHitTest
                 break;
         }
 
-        if (!string.IsNullOrEmpty(el.Text))
+        if (!string.IsNullOrEmpty(el.Text) || el.RichRuns.Count > 0)
         {
             var padX = 8 * scale;
             var padY = 5 * scale;
             var textRect = el.Kind == SlideElementKind.Callout ? new Rect(r.X, r.Y, r.Width, r.Height * 0.80) : r;
             var maxTextW = Math.Max(4, textRect.Width - padX * 2);
-            var tf = new Typeface(
-                new FontFamily($"{el.FontFamily}, Segoe UI, Inter, Arial, sans-serif"),
+            var fam = new FontFamily($"{el.FontFamily}, Segoe UI, Inter, Arial, sans-serif");
+            var baseTf = new Typeface(
+                fam,
                 el.Italic ? FontStyle.Italic : FontStyle.Normal,
                 el.Bold ? FontWeight.Bold : FontWeight.Normal);
+            var paragraphs = SlideRichTextParser.GetParagraphs(el);
+            var plainText = string.Join("\n", paragraphs.Select(p => string.Concat(p.Select(run => run.Text))));
             var ft = new FormattedText(
-                el.Text,
+                plainText,
                 CultureInfo.InvariantCulture,
                 FlowDirection.LeftToRight,
-                tf,
+                baseTf,
                 Math.Max(2.5, el.FontSize * scale),
                 new SolidColorBrush(ParseColor(el.TextColorHex, Colors.White)))
             {
@@ -326,6 +329,27 @@ public sealed class SlideCanvasControl : Control, ICustomHitTest
             };
             if (el.Underline)
                 ft.SetTextDecorations(TextDecorations.Underline);
+
+            var offset = 0;
+            for (var pIdx = 0; pIdx < paragraphs.Count; pIdx++)
+            {
+                if (pIdx > 0) offset++; // '\n'
+                foreach (var run in paragraphs[pIdx])
+                {
+                    var len = run.Text.Length;
+                    if (len > 0)
+                    {
+                        if (run.Bold) ft.SetFontWeight(FontWeight.Bold, offset, len);
+                        if (run.Italic) ft.SetFontStyle(FontStyle.Italic, offset, len);
+                        if (run.Underline || !string.IsNullOrEmpty(run.HyperlinkUrl))
+                            ft.SetTextDecorations(TextDecorations.Underline, offset, len);
+                        var runHex = !string.IsNullOrEmpty(run.HyperlinkUrl) ? (run.ColorHex ?? "#38BDF8") : run.ColorHex;
+                        if (!string.IsNullOrEmpty(runHex) && !string.Equals(runHex, el.TextColorHex, StringComparison.OrdinalIgnoreCase))
+                            ft.SetForegroundBrush(new SolidColorBrush(ParseColor(runHex, Colors.White)), offset, len);
+                    }
+                    offset += len;
+                }
+            }
 
             var ty = el.Kind == SlideElementKind.Text
                 ? textRect.Y + padY
@@ -356,9 +380,118 @@ public sealed class SlideCanvasControl : Control, ICustomHitTest
             topOffset = 36 * scale;
         }
 
+        string[] defaultPalette = ["#2DD4BF", "#4F8CFF", "#A78BFA", "#F59E0B", "#34D399", "#F87171"];
+        var categories = el.ChartData.Count > 0
+            ? el.ChartData.Select(d => d.Label).ToList()
+            : Enumerable.Range(1, el.ChartSeries.FirstOrDefault()?.Values.Count ?? 1).Select(i => $"C{i}").ToList();
+        var seriesList = el.ChartSeries.Count > 0
+            ? el.ChartSeries
+            : [new SlideChartSeries("Series 1", el.ChartData.FirstOrDefault()?.ColorHex ?? "#2DD4BF", el.ChartData.Select(d => d.Value).ToList())];
+        var catCount = Math.Max(1, categories.Count);
+
+        // Multi-series legend
+        if (seriesList.Count > 1 && scale >= 0.35)
+        {
+            var lx = r.X + 14 * scale;
+            var ly = r.Y + topOffset - 4 * scale;
+            foreach (var ser in seriesList)
+            {
+                ctx.DrawRectangle(new SolidColorBrush(ParseColor(ser.ColorHex, Color.Parse("#2DD4BF"))), null, new Rect(lx, ly + 2 * scale, 9 * scale, 9 * scale), 2 * scale, 2 * scale);
+                var lft = new FormattedText(ser.Name, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, labelTf, Math.Max(4, 9.5 * scale), fg);
+                ctx.DrawText(lft, new Point(lx + 13 * scale, ly));
+                lx += 13 * scale + lft.Width + 14 * scale;
+            }
+            topOffset += 18 * scale;
+        }
+
         var plot = new Rect(r.X + 18 * scale, r.Y + topOffset, Math.Max(10, r.Width - 36 * scale), Math.Max(10, r.Height - topOffset - 28 * scale));
-        var maxPos = Math.Max(0.0, el.ChartData.Max(d => d.Value));
-        var minNeg = Math.Min(0.0, el.ChartData.Min(d => d.Value));
+
+        // Pie / Donut charts
+        if (el.ChartKind is SlideChartKind.Pie or SlideChartKind.Donut)
+        {
+            var vals = seriesList[0].Values.Select(v => Math.Max(0, v)).ToList();
+            var total = vals.Sum();
+            if (total <= 0) return;
+
+            var radius = Math.Min(plot.Width * 0.42, plot.Height * 0.46);
+            var center = new Point(plot.X + radius + 12 * scale, plot.Center.Y);
+            var angle = -Math.PI / 2;
+            for (var i = 0; i < vals.Count; i++)
+            {
+                var sweep = (vals[i] / total) * Math.PI * 2;
+                if (sweep <= 0.0001) continue;
+                var colHex = i < el.ChartData.Count ? el.ChartData[i].ColorHex : defaultPalette[i % defaultPalette.Length];
+                var segBrush = new SolidColorBrush(ParseColor(colHex, Color.Parse("#2DD4BF")));
+
+                var geo = new StreamGeometry();
+                using (var gc = geo.Open())
+                {
+                    var p1 = new Point(center.X + Math.Cos(angle) * radius, center.Y + Math.Sin(angle) * radius);
+                    var p2 = new Point(center.X + Math.Cos(angle + sweep) * radius, center.Y + Math.Sin(angle + sweep) * radius);
+                    gc.BeginFigure(center, true);
+                    gc.LineTo(p1);
+                    gc.ArcTo(p2, new Size(radius, radius), 0, sweep > Math.PI, SweepDirection.Clockwise);
+                    gc.EndFigure(true);
+                }
+                ctx.DrawGeometry(segBrush, null, geo);
+                angle += sweep;
+            }
+
+            if (el.ChartKind == SlideChartKind.Donut)
+            {
+                ctx.DrawEllipse(bg, null, center, radius * 0.54, radius * 0.54);
+                if (scale >= 0.35)
+                {
+                    var sumFt = new FormattedText(total.ToString("0.#", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture, FlowDirection.LeftToRight, titleTf, Math.Max(4, 13 * scale), fg);
+                    ctx.DrawText(sumFt, new Point(center.X - sumFt.Width / 2, center.Y - sumFt.Height / 2));
+                }
+            }
+
+            if (scale >= 0.35)
+            {
+                var legX = center.X + radius + 18 * scale;
+                var legY = plot.Y + 6 * scale;
+                for (var i = 0; i < vals.Count && i < categories.Count; i++)
+                {
+                    var colHex = i < el.ChartData.Count ? el.ChartData[i].ColorHex : defaultPalette[i % defaultPalette.Length];
+                    ctx.DrawRectangle(new SolidColorBrush(ParseColor(colHex, Color.Parse("#2DD4BF"))), null, new Rect(legX, legY + 2 * scale, 9 * scale, 9 * scale), 2 * scale, 2 * scale);
+                    var pct = vals[i] / total * 100.0;
+                    var itemFt = new FormattedText(string.Create(CultureInfo.InvariantCulture, $"{categories[i]} ({pct:0}%)"), CultureInfo.InvariantCulture, FlowDirection.LeftToRight, labelTf, Math.Max(4, 10 * scale), fg);
+                    ctx.DrawText(itemFt, new Point(legX + 14 * scale, legY));
+                    legY += 17 * scale;
+                }
+            }
+            return;
+        }
+
+        // Cartesian range
+        double maxPos = 0, minNeg = 0;
+        if (el.ChartKind == SlideChartKind.StackedBar)
+        {
+            for (var c = 0; c < catCount; c++)
+            {
+                double posSum = 0, negSum = 0;
+                foreach (var ser in seriesList)
+                {
+                    var v = c < ser.Values.Count ? ser.Values[c] : 0;
+                    if (v >= 0) posSum += v; else negSum += v;
+                }
+                maxPos = Math.Max(maxPos, posSum);
+                minNeg = Math.Min(minNeg, negSum);
+            }
+        }
+        else
+        {
+            foreach (var ser in seriesList)
+            {
+                foreach (var v in ser.Values)
+                {
+                    if (v > maxPos) maxPos = v;
+                    if (v < minNeg) minNeg = v;
+                }
+            }
+        }
+
         var range = Math.Max(1.0, maxPos - minNeg);
         var usableH = Math.Max(4, plot.Height - 18 * scale);
         var zeroY = plot.Y + 12 * scale + (maxPos / range) * usableH;
@@ -366,26 +499,88 @@ public sealed class SlideCanvasControl : Control, ICustomHitTest
         var axisPen = new Pen(new SolidColorBrush(Color.FromArgb(95, 148, 163, 184)), Math.Max(0.6, 1.0 * scale));
         ctx.DrawLine(axisPen, new Point(plot.X, zeroY), new Point(plot.Right, zeroY));
 
-        var slotW = plot.Width / el.ChartData.Count;
-        var barW = Math.Max(4, slotW * 0.56);
+        var slotW = plot.Width / catCount;
 
-        for (var i = 0; i < el.ChartData.Count; i++)
+        if (el.ChartKind == SlideChartKind.Line)
         {
-            var item = el.ChartData[i];
-            var barH = Math.Max(2, (Math.Abs(item.Value) / range) * usableH);
-            var bx = plot.X + i * slotW + (slotW - barW) / 2;
-            var by = item.Value >= 0 ? zeroY - barH : zeroY;
-            ctx.DrawRectangle(new SolidColorBrush(ParseColor(item.ColorHex, Color.Parse("#2DD4BF"))), null, new Rect(bx, by, barW, barH), 3 * scale, 3 * scale);
-
-            if (scale >= 0.35)
+            for (var s = 0; s < seriesList.Count; s++)
             {
-                var valFt = new FormattedText(item.Value.ToString("0.#", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture, FlowDirection.LeftToRight, labelTf, Math.Max(4, 10 * scale), fg);
-                var valY = item.Value >= 0
-                    ? Math.Max(plot.Y, by - valFt.Height - 2 * scale)
-                    : Math.Min(plot.Bottom - valFt.Height, by + barH + 2 * scale);
-                ctx.DrawText(valFt, new Point(bx + (barW - valFt.Width) / 2, valY));
+                var ser = seriesList[s];
+                var col = ParseColor(ser.ColorHex, Color.Parse(defaultPalette[s % defaultPalette.Length]));
+                var brush = new SolidColorBrush(col);
+                var pen = new Pen(brush, Math.Max(1.2, 2.4 * scale), lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round);
+                Point? prev = null;
+                for (var i = 0; i < catCount; i++)
+                {
+                    var v = i < ser.Values.Count ? ser.Values[i] : 0;
+                    var px = plot.X + i * slotW + slotW / 2;
+                    var py = zeroY - (v / range) * usableH;
+                    var pt = new Point(px, py);
+                    if (prev is { } p0) ctx.DrawLine(pen, p0, pt);
+                    prev = pt;
+                    ctx.DrawEllipse(brush, null, pt, Math.Max(2, 4 * scale), Math.Max(2, 4 * scale));
+                }
+            }
+        }
+        else if (el.ChartKind == SlideChartKind.StackedBar)
+        {
+            var barW = Math.Max(4, slotW * 0.56);
+            for (var i = 0; i < catCount; i++)
+            {
+                var bx = plot.X + i * slotW + (slotW - barW) / 2;
+                var posTop = zeroY;
+                var negBot = zeroY;
+                for (var s = 0; s < seriesList.Count; s++)
+                {
+                    var v = i < seriesList[s].Values.Count ? seriesList[s].Values[i] : 0;
+                    var segH = Math.Max(1, (Math.Abs(v) / range) * usableH);
+                    var col = seriesList.Count == 1 && i < el.ChartData.Count ? el.ChartData[i].ColorHex : seriesList[s].ColorHex;
+                    if (v >= 0)
+                    {
+                        posTop -= segH;
+                        ctx.DrawRectangle(new SolidColorBrush(ParseColor(col, Color.Parse("#2DD4BF"))), null, new Rect(bx, posTop, barW, segH), 2 * scale, 2 * scale);
+                    }
+                    else
+                    {
+                        ctx.DrawRectangle(new SolidColorBrush(ParseColor(col, Color.Parse("#F87171"))), null, new Rect(bx, negBot, barW, segH), 2 * scale, 2 * scale);
+                        negBot += segH;
+                    }
+                }
+            }
+        }
+        else // Clustered Bar
+        {
+            var groupW = Math.Max(4, slotW * 0.68);
+            var barW = Math.Max(3, groupW / seriesList.Count - (seriesList.Count > 1 ? 2 * scale : 0));
+            for (var i = 0; i < catCount; i++)
+            {
+                var startX = plot.X + i * slotW + (slotW - groupW) / 2;
+                for (var s = 0; s < seriesList.Count; s++)
+                {
+                    var v = i < seriesList[s].Values.Count ? seriesList[s].Values[i] : 0;
+                    var barH = Math.Max(2, (Math.Abs(v) / range) * usableH);
+                    var bx = startX + s * (barW + 2 * scale);
+                    var by = v >= 0 ? zeroY - barH : zeroY;
+                    var col = seriesList.Count == 1 && i < el.ChartData.Count ? el.ChartData[i].ColorHex : seriesList[s].ColorHex;
+                    ctx.DrawRectangle(new SolidColorBrush(ParseColor(col, Color.Parse("#2DD4BF"))), null, new Rect(bx, by, barW, barH), 3 * scale, 3 * scale);
 
-                var lblFt = new FormattedText(item.Label, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, labelTf, Math.Max(4, 10 * scale), fg);
+                    if (scale >= 0.35 && seriesList.Count == 1)
+                    {
+                        var valFt = new FormattedText(v.ToString("0.#", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture, FlowDirection.LeftToRight, labelTf, Math.Max(4, 10 * scale), fg);
+                        var valY = v >= 0
+                            ? Math.Max(plot.Y, by - valFt.Height - 2 * scale)
+                            : Math.Min(plot.Bottom - valFt.Height, by + barH + 2 * scale);
+                        ctx.DrawText(valFt, new Point(bx + (barW - valFt.Width) / 2, valY));
+                    }
+                }
+            }
+        }
+
+        if (scale >= 0.35)
+        {
+            for (var i = 0; i < catCount; i++)
+            {
+                var lblFt = new FormattedText(categories[i], CultureInfo.InvariantCulture, FlowDirection.LeftToRight, labelTf, Math.Max(4, 10 * scale), fg);
                 ctx.DrawText(lblFt, new Point(plot.X + i * slotW + (slotW - lblFt.Width) / 2, plot.Bottom + 4 * scale));
             }
         }

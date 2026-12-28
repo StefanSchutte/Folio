@@ -64,6 +64,7 @@ public sealed partial class DesignViewModel : ObservableObject, ISessionCommandC
     public static IReadOnlyList<string> RoutingOptions { get; } = ["Orthogonal", "Curved", "Straight"];
     public static IReadOnlyList<string> DashOptions { get; } = ["Solid", "Dashed", "Dotted"];
     public static IReadOnlyList<string> ArrowOptions { get; } = ["FilledArrow", "OpenArrow", "Circle", "Diamond", "None"];
+    public static IReadOnlyList<string> GradientKindOptions { get; } = ["Linear", "Radial"];
     public static IReadOnlyList<string> AutoLayoutOptions { get; } = ["None", "Horizontal", "Vertical"];
     public static IReadOnlyList<string> AlignOptions { get; } = ["Start", "Center", "End"];
     public static IReadOnlyList<string> TextAlignOptions { get; } = ["Left", "Center", "Right"];
@@ -114,6 +115,8 @@ public sealed partial class DesignViewModel : ObservableObject, ISessionCommandC
     [ObservableProperty] private string _newCommentText = string.Empty;
     [ObservableProperty] private bool _showGrid = true;
     [ObservableProperty] private bool _snapToGrid = true;
+    [ObservableProperty] private bool _showRulers = true;
+    [ObservableProperty] private string _newColorTokenHex = "#4F8CFF";
     [ObservableProperty] private string _zoomText = "100%";
     [ObservableProperty] private string _statusText = "Scroll to pan · Ctrl+Scroll to zoom · Hover shapes to wire connectors";
     [ObservableProperty] private bool _isDirty;
@@ -143,10 +146,16 @@ public sealed partial class DesignViewModel : ObservableObject, ISessionCommandC
     [ObservableProperty] private string _selFillHex = "#1E293B";
     [ObservableProperty] private string _selGradientEndHex = string.Empty;
     [ObservableProperty] private double _selGradientAngle = 135;
+    [ObservableProperty] private string _selGradientKind = "Linear";
     [ObservableProperty] private string _selStrokeHex = "#4F8CFF";
     [ObservableProperty] private double _selStrokeWidth = 1.5;
     [ObservableProperty] private string _selStrokeDash = "Solid";
     [ObservableProperty] private bool _selHasShadow;
+    [ObservableProperty] private string _selShadowColorHex = "#55000000";
+    [ObservableProperty] private double _selShadowBlur = 14;
+    [ObservableProperty] private double _selShadowOffsetX;
+    [ObservableProperty] private double _selShadowOffsetY = 6;
+    [ObservableProperty] private bool _selClipContent = true;
     [ObservableProperty] private string _selFontFamily = "Inter";
     [ObservableProperty] private double _selFontSize = 14;
     [ObservableProperty] private bool _selBold;
@@ -181,6 +190,7 @@ public sealed partial class DesignViewModel : ObservableObject, ISessionCommandC
     public ObservableCollection<StencilItem> FilteredStencils { get; } = [];
     public ObservableCollection<ComponentEntry> MasterComponents { get; } = [];
     public ObservableCollection<CommentRowViewModel> Comments { get; } = [];
+    public ObservableCollection<string> ColorTokens { get; } = [];
 
     public DesignPage CurrentPage =>
         _session.Model.Pages[Math.Clamp(ActivePageIndex, 0, Math.Max(0, _session.Model.Pages.Count - 1))];
@@ -193,7 +203,9 @@ public sealed partial class DesignViewModel : ObservableObject, ISessionCommandC
     public bool IsToolDiamond => ActiveTool == DesignTool.Diamond;
     public bool IsToolText => ActiveTool == DesignTool.Text;
     public bool IsToolConnector => ActiveTool == DesignTool.Connector;
+    public bool IsToolPen => ActiveTool == DesignTool.Pen;
     public bool IsToolPencil => ActiveTool == DesignTool.Pencil;
+    public bool IsToolEyedropper => ActiveTool == DesignTool.Eyedropper;
     public bool IsToolSticky => ActiveTool == DesignTool.Sticky;
     public bool IsToolComment => ActiveTool == DesignTool.Comment;
 
@@ -212,7 +224,9 @@ public sealed partial class DesignViewModel : ObservableObject, ISessionCommandC
         OnPropertyChanged(nameof(IsToolDiamond));
         OnPropertyChanged(nameof(IsToolText));
         OnPropertyChanged(nameof(IsToolConnector));
+        OnPropertyChanged(nameof(IsToolPen));
         OnPropertyChanged(nameof(IsToolPencil));
+        OnPropertyChanged(nameof(IsToolEyedropper));
         OnPropertyChanged(nameof(IsToolSticky));
         OnPropertyChanged(nameof(IsToolComment));
     }
@@ -237,6 +251,11 @@ public sealed partial class DesignViewModel : ObservableObject, ISessionCommandC
         if (CanvasControl is not null) CanvasControl.SnapToGrid = value;
     }
 
+    partial void OnShowRulersChanged(bool value)
+    {
+        if (CanvasControl is not null) { CanvasControl.ShowRulers = value; CanvasControl.InvalidateVisual(); }
+    }
+
     partial void OnActivePageIndexChanged(int value)
     {
         if (CanvasControl is not null)
@@ -252,7 +271,9 @@ public sealed partial class DesignViewModel : ObservableObject, ISessionCommandC
 
     // Live-apply hooks for instant Figma-style Inspector edits
     partial void OnSelStrokeDashChanged(string value) => LiveApplyStyle();
+    partial void OnSelGradientKindChanged(string value) => LiveApplyStyle();
     partial void OnSelHasShadowChanged(bool value) => LiveApplyStyle();
+    partial void OnSelClipContentChanged(bool value) => LiveApplyStyle();
     partial void OnSelFontFamilyChanged(string value) => LiveApplyStyle();
     partial void OnSelBoldChanged(bool value) => LiveApplyStyle();
     partial void OnSelItalicChanged(bool value) => LiveApplyStyle();
@@ -450,10 +471,16 @@ public sealed partial class DesignViewModel : ObservableObject, ISessionCommandC
                 n.FillHex = SelFillHex;
                 n.GradientEndHex = string.IsNullOrWhiteSpace(SelGradientEndHex) ? null : SelGradientEndHex.Trim();
                 n.GradientAngle = SelGradientAngle;
+                if (Enum.TryParse<DesignGradientKind>(SelGradientKind, out var gk)) n.GradientKind = gk;
                 n.StrokeHex = SelStrokeHex;
                 n.StrokeWidth = Math.Clamp(SelStrokeWidth, 0, 20);
                 n.StrokeDash = SelStrokeDash;
                 n.HasShadow = SelHasShadow;
+                n.ShadowColorHex = string.IsNullOrWhiteSpace(SelShadowColorHex) ? "#55000000" : SelShadowColorHex.Trim();
+                n.ShadowBlur = Math.Clamp(SelShadowBlur, 0, 64);
+                n.ShadowOffsetX = Math.Clamp(SelShadowOffsetX, -64, 64);
+                n.ShadowOffsetY = Math.Clamp(SelShadowOffsetY, -64, 64);
+                n.ClipContent = SelClipContent;
                 n.FontFamily = string.IsNullOrWhiteSpace(SelFontFamily) ? "Inter" : SelFontFamily;
                 n.FontSize = Math.Clamp(SelFontSize, 8, 96);
                 n.Bold = SelBold;
@@ -480,6 +507,92 @@ public sealed partial class DesignViewModel : ObservableObject, ISessionCommandC
         if (string.IsNullOrWhiteSpace(hex)) return;
         SelFillHex = hex;
         ApplyInspectorChanges();
+    }
+
+    public void OnColorSampledFromCanvas(string hex)
+    {
+        if (string.IsNullOrWhiteSpace(hex)) return;
+        NewColorTokenHex = hex;
+        if (HasSelection)
+        {
+            SelFillHex = hex;
+            ApplyInspectorChanges();
+            StatusText = $"Sampled {hex} and applied to selection";
+        }
+        else
+        {
+            StatusText = $"Sampled color {hex}";
+        }
+    }
+
+    [RelayCommand] public void AddColorToken()
+    {
+        var hex = (HasSelection && !string.IsNullOrWhiteSpace(SelFillHex) ? SelFillHex : NewColorTokenHex).Trim();
+        if (string.IsNullOrWhiteSpace(hex) || !hex.StartsWith('#')) return;
+        if (_session.Model.ColorTokens.Contains(hex, StringComparer.OrdinalIgnoreCase)) return;
+        _session.ExecuteMutation("Add Color Token", doc => doc.ColorTokens.Add(hex));
+        StatusText = $"Saved color token {hex}";
+    }
+
+    [RelayCommand] public void RemoveColorToken(string? hex)
+    {
+        if (string.IsNullOrWhiteSpace(hex)) return;
+        _session.ExecuteMutation("Remove Color Token", doc => doc.ColorTokens.RemoveAll(c => string.Equals(c, hex, StringComparison.OrdinalIgnoreCase)));
+    }
+
+    [RelayCommand] public void ClearPageGuides()
+    {
+        var pageId = CurrentPage.Id;
+        _session.ExecuteMutation("Clear Ruler Guides", doc =>
+        {
+            var p = doc.Pages.FirstOrDefault(x => x.Id == pageId);
+            if (p is null) return;
+            p.VerticalGuides.Clear();
+            p.HorizontalGuides.Clear();
+        });
+        StatusText = "Cleared page ruler guides";
+    }
+
+    [RelayCommand] public void BooleanOp(string? opName)
+    {
+        if (CanvasControl is null || CanvasControl.SelectedIds.Count < 2 || string.IsNullOrWhiteSpace(opName))
+        {
+            StatusText = "Select 2 or more shapes to run a Boolean operation";
+            return;
+        }
+        if (!Enum.TryParse<VectorBooleanOp>(opName, true, out var op)) return;
+
+        var selectedNodes = CurrentPage.Nodes
+            .Where(n => CanvasControl.SelectedIds.Contains(n.Id) && !n.IsConnector && !n.IsFrame && !n.IsLocked)
+            .ToList();
+        if (selectedNodes.Count < 2)
+        {
+            StatusText = "Select at least 2 unlocked vector shapes for Boolean operations";
+            return;
+        }
+
+        var result = DesignVectorEngine.PerformBooleanOp(selectedNodes, op);
+        if (result is null)
+        {
+            StatusText = $"Boolean {op} produced an empty path";
+            return;
+        }
+
+        var pageId = CurrentPage.Id;
+        var removeIds = selectedNodes.Select(n => n.Id).ToHashSet(StringComparer.Ordinal);
+        _session.ExecuteMutation($"Boolean {op}", doc =>
+        {
+            var p = doc.Pages.FirstOrDefault(x => x.Id == pageId);
+            if (p is null) return;
+            p.Nodes.RemoveAll(n => removeIds.Contains(n.Id));
+            p.Nodes.Add(result.Clone());
+        });
+
+        CanvasControl.SelectedIds.Clear();
+        CanvasControl.SelectedIds.Add(result.Id);
+        RefreshLayersAndInspector();
+        CanvasControl.InvalidateVisual();
+        StatusText = $"Applied Boolean {op} → editable Bézier path ({result.BezierAnchors.Count} anchors)";
     }
 
     [RelayCommand] public void ApplyAutoLayoutNow()
@@ -1173,10 +1286,16 @@ public sealed partial class DesignViewModel : ObservableObject, ISessionCommandC
                 SelFillHex = sel.FillHex;
                 SelGradientEndHex = sel.GradientEndHex ?? string.Empty;
                 SelGradientAngle = sel.GradientAngle;
+                SelGradientKind = sel.GradientKind.ToString();
                 SelStrokeHex = sel.StrokeHex;
                 SelStrokeWidth = sel.StrokeWidth;
                 SelStrokeDash = sel.StrokeDash;
                 SelHasShadow = sel.HasShadow;
+                SelShadowColorHex = sel.ShadowColorHex;
+                SelShadowBlur = sel.ShadowBlur;
+                SelShadowOffsetX = sel.ShadowOffsetX;
+                SelShadowOffsetY = sel.ShadowOffsetY;
+                SelClipContent = sel.ClipContent;
                 SelFontFamily = sel.FontFamily;
                 SelFontSize = sel.FontSize;
                 SelBold = sel.Bold;
@@ -1214,6 +1333,8 @@ public sealed partial class DesignViewModel : ObservableObject, ISessionCommandC
 
         PageNames.Clear();
         foreach (var p in _session.Model.Pages) PageNames.Add(p.Name);
+        ColorTokens.Clear();
+        foreach (var tok in _session.Model.ColorTokens) ColorTokens.Add(tok);
         if (ActivePageIndex >= _session.Model.Pages.Count)
             ActivePageIndex = Math.Max(0, _session.Model.Pages.Count - 1);
         CanDeletePage = _session.Model.Pages.Count > 1;

@@ -52,7 +52,168 @@ public sealed record SlideMasterSettings(
     string FooterText = "",
     string AccentHex = "#2DD4BF");
 
+public enum SlideChartKind
+{
+    Bar,
+    StackedBar,
+    Line,
+    Pie,
+    Donut
+}
+
 public sealed record SlideChartItem(string Label, double Value, string ColorHex);
+
+public sealed record SlideChartSeries(string Name, string ColorHex, List<double> Values)
+{
+    public SlideChartSeries DeepCopy() => new(Name, ColorHex, [.. Values]);
+}
+
+public sealed record SlideTextRun(
+    string Text,
+    bool Bold = false,
+    bool Italic = false,
+    bool Underline = false,
+    string? ColorHex = null,
+    string? HyperlinkUrl = null);
+
+public static class SlideRichTextParser
+{
+    /// <summary>
+    /// Resolves paragraph-grouped rich inline runs for a slide element.
+    /// Uses explicit <see cref="SlideElement.RichRuns"/> when present, otherwise parses inline rich markup
+    /// (<c>**bold**</c>, <c>*italic*</c>, <c>__underline__</c>, <c>[label](url)</c>, <c>[#HEX]text[/]</c>).
+    /// </summary>
+    public static List<List<SlideTextRun>> GetParagraphs(SlideElement el)
+    {
+        if (el.RichRuns.Count > 0)
+        {
+            var paras = new List<List<SlideTextRun>> { new() };
+            foreach (var run in el.RichRuns)
+            {
+                var parts = (run.Text ?? string.Empty).Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+                for (var i = 0; i < parts.Length; i++)
+                {
+                    if (i > 0) paras.Add([]);
+                    if (parts[i].Length > 0 || parts.Length == 1)
+                        paras[^1].Add(run with { Text = parts[i] });
+                }
+            }
+            return paras;
+        }
+
+        var result = new List<List<SlideTextRun>>();
+        var lines = (el.Text ?? string.Empty).Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+        foreach (var line in lines)
+            result.Add(ParseInlineLine(line, el.Bold, el.Italic, el.Underline, el.TextColorHex));
+        return result;
+    }
+
+    public static List<SlideTextRun> ParseInlineLine(string line, bool baseBold, bool baseItalic, bool baseUnderline, string baseColorHex)
+    {
+        var runs = new List<SlideTextRun>();
+        if (string.IsNullOrEmpty(line))
+        {
+            runs.Add(new SlideTextRun(string.Empty, baseBold, baseItalic, baseUnderline, baseColorHex));
+            return runs;
+        }
+
+        var i = 0;
+        var plainStart = 0;
+        void FlushPlain(int end)
+        {
+            if (end > plainStart)
+                runs.Add(new SlideTextRun(line[plainStart..end], baseBold, baseItalic, baseUnderline, baseColorHex));
+        }
+
+        while (i < line.Length)
+        {
+            // Bold: **text**
+            if (i + 1 < line.Length && line[i] == '*' && line[i + 1] == '*')
+            {
+                var close = line.IndexOf("**", i + 2, StringComparison.Ordinal);
+                if (close > i + 2)
+                {
+                    FlushPlain(i);
+                    runs.Add(new SlideTextRun(line[(i + 2)..close], true, baseItalic, baseUnderline, baseColorHex));
+                    i = close + 2;
+                    plainStart = i;
+                    continue;
+                }
+            }
+
+            // Underline: __text__
+            if (i + 1 < line.Length && line[i] == '_' && line[i + 1] == '_')
+            {
+                var close = line.IndexOf("__", i + 2, StringComparison.Ordinal);
+                if (close > i + 2)
+                {
+                    FlushPlain(i);
+                    runs.Add(new SlideTextRun(line[(i + 2)..close], baseBold, baseItalic, true, baseColorHex));
+                    i = close + 2;
+                    plainStart = i;
+                    continue;
+                }
+            }
+
+            // Italic: *text*
+            if (line[i] == '*' && (i + 1 >= line.Length || line[i + 1] != '*'))
+            {
+                var close = line.IndexOf('*', i + 1);
+                if (close > i + 1)
+                {
+                    FlushPlain(i);
+                    runs.Add(new SlideTextRun(line[(i + 1)..close], baseBold, true, baseUnderline, baseColorHex));
+                    i = close + 1;
+                    plainStart = i;
+                    continue;
+                }
+            }
+
+            // Color tag: [#RRGGBB]text[/]
+            if (line[i] == '[' && i + 8 < line.Length && line[i + 1] == '#' && line[i + 8] == ']')
+            {
+                var hex = line[(i + 1)..(i + 8)];
+                var close = line.IndexOf("[/]", i + 9, StringComparison.Ordinal);
+                if (close > i + 9)
+                {
+                    FlushPlain(i);
+                    runs.Add(new SlideTextRun(line[(i + 9)..close], baseBold, baseItalic, baseUnderline, hex));
+                    i = close + 3;
+                    plainStart = i;
+                    continue;
+                }
+            }
+
+            // Hyperlink: [label](url)
+            if (line[i] == '[')
+            {
+                var mid = line.IndexOf("](", i + 1, StringComparison.Ordinal);
+                if (mid > i + 1)
+                {
+                    var close = line.IndexOf(')', mid + 2);
+                    if (close > mid + 2)
+                    {
+                        var label = line[(i + 1)..mid];
+                        var url = line[(mid + 2)..close];
+                        FlushPlain(i);
+                        runs.Add(new SlideTextRun(label, baseBold, baseItalic, true, "#38BDF8", url));
+                        i = close + 1;
+                        plainStart = i;
+                        continue;
+                    }
+                }
+            }
+
+            i++;
+        }
+
+        FlushPlain(line.Length);
+        return runs;
+    }
+
+    public static string StripToPlainText(SlideElement el)
+        => string.Join("\n", GetParagraphs(el).Select(p => string.Concat(p.Select(r => r.Text))));
+}
 
 public enum SlideAlignment
 {
@@ -89,6 +250,9 @@ public sealed class SlideElement
     public byte[]? ImageBytes { get; set; }
     public List<List<string>> TableRows { get; set; } = [];
     public List<SlideChartItem> ChartData { get; set; } = [];
+    public SlideChartKind ChartKind { get; set; } = SlideChartKind.Bar;
+    public List<SlideChartSeries> ChartSeries { get; set; } = [];
+    public List<SlideTextRun> RichRuns { get; set; } = [];
 
     public SlideElement Clone(bool newId = false) => new()
     {
@@ -114,7 +278,10 @@ public sealed class SlideElement
         Alignment = Alignment,
         ImageBytes = ImageBytes is not null ? (byte[])ImageBytes.Clone() : null,
         TableRows = TableRows.Select(r => new List<string>(r)).ToList(),
-        ChartData = ChartData.Select(d => d with { }).ToList()
+        ChartData = ChartData.Select(d => d with { }).ToList(),
+        ChartKind = ChartKind,
+        ChartSeries = ChartSeries.Select(s => s.DeepCopy()).ToList(),
+        RichRuns = RichRuns.Select(r => r with { }).ToList()
     };
 }
 
