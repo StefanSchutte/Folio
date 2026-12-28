@@ -64,7 +64,7 @@ Every module is split into a UI-agnostic `*.Core` engine and a thin `*.UI` Avalo
 
 ```text
 Folio/
-├── .github/workflows/          # ci.yml (Windows + Ubuntu + macOS-14) & release.yml (4 targets)
+├── .github/workflows/          # ci.yml (Windows + Ubuntu + macOS) & release.yml (4 targets)
 ├── installer/                  # FolioSetup.iss, linux-install.sh & macos/ (.app/.dmg + Info.plist)
 ├── docs/                       # architecture.md + screenshots
 ├── src/

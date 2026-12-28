@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ windows-latest, ubuntu-latest, macos-14 ]
+        os: [ windows-latest, ubuntu-latest, macos-latest ]
 
     runs-on: ${{ matrix.os }}
 
@@ -60,7 +60,7 @@ jobs:
           fi
 
       - name: Package & Verify macOS .app Bundle (osx-arm64)
-        if: matrix.os == 'macos-14'
+        if: matrix.os == 'macos-latest'
         run: |
           chmod +x installer/macos/package-macos.sh
           bash installer/macos/package-macos.sh osx-arm64 12.0.0 skip-dmg
