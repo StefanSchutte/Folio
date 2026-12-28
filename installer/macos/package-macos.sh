@@ -61,14 +61,17 @@ echo "==> Signing nested native libraries and Folio.app..."
 if [ -n "${MACOS_CODESIGN_IDENTITY:-}" ]; then
   SIGN_ARGS=(--force --options runtime --timestamp --sign "${MACOS_CODESIGN_IDENTITY}")
 else
-  SIGN_ARGS=(--force --sign -)
+  SIGN_ARGS=(--force --timestamp=none --sign -)
 fi
 
-# Inside-out signing: sign nested native Mach-O binaries first, then main executable & bundle
+# Strip pre-existing vendor signatures (e.g., .NET runtime dylibs) before inside-out signing
+# so codesign never trips over stale embedded signature timestamps on CI runners.
 find "${MACOS_DIR}" -type f \( -name "*.dylib" -o -name "*.so" -o -name "createdump" \) -print0 | while IFS= read -r -d '' bin; do
+  codesign --remove-signature "${bin}" 2>/dev/null || true
   codesign "${SIGN_ARGS[@]}" "${bin}"
 done
 
+codesign --remove-signature "${MACOS_DIR}/Folio" 2>/dev/null || true
 codesign "${SIGN_ARGS[@]}" --entitlements "${SCRIPT_DIR}/entitlements.plist" "${MACOS_DIR}/Folio"
 codesign "${SIGN_ARGS[@]}" --entitlements "${SCRIPT_DIR}/entitlements.plist" "${APP_BUNDLE}"
 
